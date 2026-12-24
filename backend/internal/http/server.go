@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -172,7 +173,7 @@ func newAgentService(database *repository.Repository, decisions *decisions.CodeD
 
 // StartBackground запускает фоновые задачи: антидемпинговые меры из файла программы (если их ещё
 // не загружали), миниатюры записей базы решений без неё, описания фото для поиска похожих и
-// переводы документов, прерванные перезапуском; с R2 — перенос старых фото в R2 и сборку мусора в R2.
+// переводы документов, прерванные перезапуском, снятие зависшего «обрабатывается» с заказов маркировок; с R2 — перенос старых фото в R2 и сборку мусора в R2.
 func (s *Server) StartBackground(ctx context.Context) {
 	photojobs.Start(ctx, s.actions, s.photos)
 	if err := s.antiDumping.SeedIfEmpty(ctx); err != nil {
@@ -182,6 +183,7 @@ func (s *Server) StartBackground(ctx context.Context) {
 	go s.decisions.FillMissingThumbs(ctx)
 	s.agent.StartPhotoWorker(ctx)
 	go s.agent.WarmGeneralActs(ctx)
+	s.marking.StartParsingCleanup(ctx)
 	if err := s.translator.ResumeInterrupted(ctx); err != nil {
 		log.Printf("translator: resume interrupted translations: %v", err)
 	}
@@ -189,9 +191,10 @@ func (s *Server) StartBackground(ctx context.Context) {
 	s.nct.Start(ctx)
 }
 
-// RecoverInterrupted помечает ошибкой подборы ИИ, прерванные перезапуском сервера.
+// RecoverInterrupted помечает ошибкой подборы ИИ, прерванные перезапуском сервера, и снимает «обрабатывается» с заказов
+// маркировок, разбор которых он прервал. Ошибка одного шага не отменяет другой.
 func (s *Server) RecoverInterrupted(ctx context.Context) error {
-	return s.agent.RecoverInterrupted(ctx)
+	return errors.Join(s.marking.RecoverInterrupted(ctx), s.agent.RecoverInterrupted(ctx))
 }
 
 func (s *Server) Router() *gin.Engine {
@@ -468,7 +471,8 @@ func (s *Server) Router() *gin.Engine {
 		s.requireMarkingFile, s.returnMarkingFile)
 	// Закрепление за импортером — без requireMarkingFile (взять свободный заказ — изменение, которое тот запретил бы):
 	// кто и что может, проверяет сам условный UPDATE. Взять — импортер, снять — импортер, за которым закреплён, или
-	// администратор, закрепить за импортером — администратор.
+	// администратор, закрепить за импортером — администратор; пока файл обрабатывается, администратору — 409 (markingParsed в
+	// обработчиках; импортёр такой заказ ещё не видит).
 	markingRoutes.POST("/files/:id/take", requireRoles("Взять заказ в работу может только импортер", repository.RoleImporter), s.takeMarkingFile)
 	// Отозвать заказ на правку — тоже без requireMarkingFile (клиенту на отправленный заказ он отвечает 409): право
 	// проверяет сам условный UPDATE — только владелец, чужой заказ — 404, в том числе администратору (у него «вернуть»).
@@ -573,7 +577,9 @@ func (s *Server) Router() *gin.Engine {
 	cargoSender := requireRoles("Отправка импортёру доступна только логистике", repository.RoleCargo)
 	importerOnly := requireRoles("Принять, отклонить передачу логистики или отменить приёмку может только импортёр", repository.RoleImporter)
 	shipmentRoutes.GET("/cargo-stock", cargoSender, s.markingCargoStock)
-	shipmentRoutes.GET("/importers", cargoSender, s.markingImporters)
+	// Список импортёров — ещё и поставщику: он выбирает импортёра, загружая заказ.
+	shipmentRoutes.GET("/importers", requireRoles("Список импортёров доступен логистике и поставщику", repository.RoleCargo, repository.RoleSupplier),
+		s.markingImporters)
 	shipmentRoutes.POST("/importer-shipments", cargoSender, s.createMarkingImporterShipment)
 	shipmentRoutes.POST("/importer-shipments/recall", cargoSender, s.recallMarkingImporterShipmentRows)
 	shipmentRoutes.GET("/importer-shipments/by-key/:key", cargoSender, s.markingImporterShipmentByKey)

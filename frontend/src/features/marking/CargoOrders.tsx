@@ -59,7 +59,7 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
   const [page, setPage] = useState(1)
   // Заказ, накладные которого принимают (0 — нет), и заказ, который отправляют (строки — на момент открытия окна).
   const [accepting, setAccepting] = useState(0)
-  const [sending, setSending] = useState<Pick<CargoOrder, 'fileId' | 'toSend'> | null>(null)
+  const [sending, setSending] = useState<Pick<CargoOrder, 'fileId' | 'toSend' | 'file'> | null>(null)
   // fileId — принята накладная этого заказа: ждущих больше нет — тост предлагает отправить его импортёру.
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'error'; fileId?: number } | null>(null)
 
@@ -83,7 +83,7 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
   }, [])
 
   function openAccept(fileId: number) { setToast(null); setAccepting(fileId) }
-  function openSend({ fileId, toSend }: CargoOrder) { setToast(null); setSending({ fileId, toSend }) }
+  function openSend({ fileId, toSend, file }: CargoOrder) { setToast(null); setSending({ fileId, toSend, file }) }
 
   async function decided(bill: Shipment, result: 'accepted' | 'rejected') {
     await load()
@@ -167,7 +167,7 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
     </section>
     {accepting !== 0 && <AcceptBillDialog key={accepting} bills={all.find((order) => order.fileId === accepting)?.bills ?? []} onDone={decided} onChanged={load}
       onClose={(error) => { setAccepting(0); if (error) setToast({ text: error, tone: 'error' }) }} />}
-    {sending && <SendDialog fileId={sending.fileId} items={sending.toSend} unapplied={0} shipped={0} toImporter title={`строк: ${sending.toSend.length}`}
+    {sending && <SendDialog fileId={sending.fileId} items={sending.toSend} unapplied={0} shipped={0} toImporter importerId={sending.file?.importerId} title={`строк: ${sending.toSend.length}`}
       onClose={() => setSending(null)} onSent={() => void sent()} onStale={() => void load()} />}
     {toast && <Toast tone={toast.tone} onClose={() => setToast(null)} action={next && { label: 'Отправить импортёру', onClick: () => openSend(next) }}>{toast.text}</Toast>}
   </main>

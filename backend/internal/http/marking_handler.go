@@ -64,11 +64,11 @@ func markingError(c *gin.Context, err error) {
 // и «Наименование», а коды строк — только открытые ему (решение есть у каждой строки заказа).
 func markingClient(c *gin.Context) bool { return repository.OrderAuthorRole(currentUser(c).Role) }
 
-// markingView — ответ «файл» (marking.FileView); клиенту — без полей правила и «Наименования», а маркировки — только
-// открытые ему (marking.ClientView).
+// markingView — ответ «файл» (marking.FileView); клиенту и поставщику — без полей правила и «Наименования», а маркировки —
+// только открытые ему (marking.ClientView).
 func markingView(c *gin.Context, code int, view *marking.FileView) {
 	if markingClient(c) {
-		marking.ClientView(view)
+		marking.ClientView(view, currentUser(c).Role)
 	}
 	c.JSON(code, view)
 }
@@ -138,7 +138,9 @@ func (s *Server) setMarkingClient(c *gin.Context) {
 }
 
 // createMarkingFile — multipart: file (.xlsx/.xls до markingMaxFileBytes), необязательный sheet, clientId — клиент
-// заказа (обязателен всем, кроме клиента: у него — он сам; проверяет marking.Service.CreateFile до разбора).
+// заказа (обязателен всем, кроме клиента: у него — он сам), importerId — импортёр заказа (обязателен поставщику, у
+// остальных не смотрится); проверяет marking.Service.CreateFile до разбора. Ответ — файл после разбора словарём; parsing —
+// остальное ещё решает ИИ в фоне.
 func (s *Server) createMarkingFile(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, markingMaxFileBytes+(1<<20))
 	file, header, err := c.Request.FormFile("file")
@@ -158,7 +160,8 @@ func (s *Server) createMarkingFile(c *gin.Context) {
 	// multipart.File — io.ReaderAt: разбор читает его напрямую, в R2 он же пишется потоком, без копии в памяти.
 	user := currentUser(c)
 	clientID, _ := strconv.ParseInt(c.PostForm("clientId"), 10, 64) // неверное — 0: «Выберите клиента»
-	view, err := s.marking.CreateFile(c.Request.Context(), file, header.Size, header.Filename, c.PostForm("sheet"), user.ID, user.Role, clientID)
+	importerID, _ := strconv.ParseInt(c.PostForm("importerId"), 10, 64)
+	view, err := s.marking.CreateFile(c.Request.Context(), file, header.Size, header.Filename, c.PostForm("sheet"), user.ID, user.Role, clientID, importerID)
 	if err != nil {
 		markingError(c, err)
 		return
@@ -615,10 +618,14 @@ func (s *Server) withdrawMarkingFile(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// releaseMarkingFile — снять закрепление: импортер — своё (чужое — 403), администратор — любое: 204.
+// releaseMarkingFile — снять закрепление: импортер — своё (чужое — 403, ни разу не отправленный заказ — 404),
+// администратор — любое (файл ещё обрабатывается — 409): 204.
 func (s *Server) releaseMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
+		return
+	}
+	if currentUser(c).IsAdmin() && !s.markingParsed(c, id) {
 		return
 	}
 	err := s.marking.Release(c.Request.Context(), id, estimateScope(c))
@@ -634,10 +641,10 @@ func (s *Server) releaseMarkingFile(c *gin.Context) {
 }
 
 // assignMarkingFile — JSON {"userId": 12}: администратор закрепляет заказ за импортером: 204; не импортер, нет такого
-// сотрудника или заказ импортера — 400.
+// сотрудника или заказ импортера — 400, файл ещё обрабатывается — 409.
 func (s *Server) assignMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
-	if !ok {
+	if !ok || !s.markingParsed(c, id) {
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)

@@ -40,6 +40,17 @@ describe('orderStages', () => {
   })
 })
 
+describe('файл обрабатывается (parsing)', () => {
+  it('«Обрабатывается», без шагов, внимания и ответов; только во вкладке «Все»; этапы — как есть', () => {
+    const order = item({ parsing: true, ready: 4, ask: 9 })
+    const viewer = { id: order.createdBy ?? 0, role: 'admin' as const }
+    expect(orderBadge(order)).toEqual({ tone: 'info', label: 'Обрабатывается' })
+    expect([orderSteps(order, viewer), orderNotes(order, viewer)]).toEqual([[], []])
+    expect(orderCounts([order], viewer)).toEqual({ all: 1, action: 0, done: 0, moderation: 0, waiting: 0 })
+    expect(orderStages(order)[0]).toEqual({ done: 4, total: 10 })
+  })
+})
+
 describe('этапы и статус логистики (cargo)', () => {
   it('четыре этапа «сделано/всего строк»: принято логистикой, у импортёра, введено в оборот, у клиента; части в «сделано» не входят', () => {
     expect(CARGO_STAGE_TITLES).toEqual(['Принято', 'У импортёра', 'Введено в оборот', 'У клиента'])

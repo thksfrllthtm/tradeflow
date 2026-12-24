@@ -411,9 +411,9 @@ func TestPrintsIgnoreName(t *testing.T) {
 func TestClientView(t *testing.T) {
 	view := &FileView{Result: &Result{Fields: Fields(), Rows: []Row{{SourceRow: 2, Cells: map[string]Cell{
 		"brand": {Value: "BONAVI"}, "gpc": {Value: "10001076"}, "document": {Value: "Декларация"}, "conformityMark": {Value: "Нет"},
-		"name": {Value: "Ботинки женские", Status: StatusFixed, By: ByHuman}}}}},
+		"name": {Value: "Ботинки женские", Status: StatusFixed, By: ByHuman}}}}}, Rule: defaultRules().values(),
 		Check: &CheckResponse{Remarks: []Remark{{Rows: []int{2}, Field: "tnved"}, {Rows: []int{2}, Field: "color"}, {Rows: []int{2}, Field: "name"}}}}
-	ClientView(view)
+	ClientView(view, repository.RoleClient)
 	if len(view.Fields) != len(fieldOrder)+len(markFields)-1 || slices.ContainsFunc(view.Fields, func(f Field) bool { return f.Rule || f.Key == "name" }) {
 		t.Errorf("поля %+v", view.Fields)
 	}
@@ -428,7 +428,12 @@ func TestClientView(t *testing.T) {
 	if len(view.Check.Remarks) != 1 || view.Check.Remarks[0].Field != "color" {
 		t.Errorf("замечания %+v", view.Check.Remarks)
 	}
-	ClientView(&FileView{Result: &Result{}}) // без проверки — не падает
+	for _, role := range []string{repository.RoleClient, repository.RoleSupplier, repository.RoleCargo} {
+		other := &FileView{Result: &Result{}, Rule: defaultRules().values()} // без проверки — не падает
+		if ClientView(other, role); other.Rule != nil {
+			t.Errorf("%s: значения правила %+v", role, other.Rule)
+		}
+	}
 }
 
 // remarkFiles — файл в памяти, запись которого сохраняет и замечания (withRemarks) и запоминает, были ли они в записи.

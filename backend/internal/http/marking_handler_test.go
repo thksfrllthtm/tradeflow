@@ -156,6 +156,10 @@ func (r *markingRepository) noLogin(file *repository.MarkingFile) bool {
 // orderClient — клиент, которого markingServer заводит в users, а multipartRequest указывает клиентом заказа.
 const orderClient int64 = 900
 
+// orderImporter — импортёр, которого markingServer заводит в users, а multipartRequest указывает импортёром заказа (его
+// смотрят только у поставщика).
+const orderImporter int64 = 901
+
 // MarkingClients — как SQL репозитория: действующие клиенты по имени, затем id.
 func (r *markingRepository) MarkingClients(context.Context) ([]repository.MarkingClient, error) {
 	clients := []repository.MarkingClient{}
@@ -207,7 +211,8 @@ func (r *markingRepository) WithdrawMarkingFile(_ context.Context, id, userID in
 	return nil
 }
 
-// ReleaseMarkingFile — как UPDATE репозитория: импортеру — только закреплённый за ним, AllUsers — любой.
+// ReleaseMarkingFile — как UPDATE репозитория: импортеру — только закреплённый за ним и уже отправленный или
+// возвращённый, AllUsers — любой.
 func (r *markingRepository) ReleaseMarkingFile(_ context.Context, id, userID int64) error {
 	file, err := r.file(id)
 	if err != nil {
@@ -215,6 +220,9 @@ func (r *markingRepository) ReleaseMarkingFile(_ context.Context, id, userID int
 	}
 	if userID != repository.AllUsers && (file.AssigneeID == nil || *file.AssigneeID != userID) {
 		return repository.ErrMarkingNotAssignee
+	}
+	if userID != repository.AllUsers && file.SentCount == 0 && file.ReturnedAt == nil {
+		return repository.ErrNotFound
 	}
 	file.AssigneeID = nil
 	return nil
@@ -279,14 +287,46 @@ func (r *markingRepository) SetMarkingFileSource(_ context.Context, id int64, ke
 	return err
 }
 
-// MarkingFiles — как SQL репозитория: только файлы userID (importer — и закреплённые за ним, отправленные на модерацию,
+func (r *markingRepository) MarkingFileParsing(_ context.Context, id int64) (bool, error) {
+	file, ok := r.files[id]
+	return ok && file.Parsing, nil
+}
+
+// FinishMarkingParse — как условный UPDATE репозитория: только пока у файла стоит parsing.
+func (r *markingRepository) FinishMarkingParse(_ context.Context, in *repository.MarkingFile) error {
+	if file, ok := r.files[in.ID]; ok && file.Parsing {
+		file.TableRows, file.RowCount, file.ReadyCount, file.AskCount = in.TableRows, in.RowCount, in.ReadyCount, in.AskCount
+		file.CheckAI, file.Parsing, file.UpdatedAt = in.CheckAI, false, time.Now()
+	}
+	return nil
+}
+
+func (r *markingRepository) StopMarkingParsing(_ context.Context, id int64) error {
+	for _, file := range r.files {
+		if file.Parsing && (id == repository.AllMarkingFiles || file.ID == id) {
+			file.Parsing, file.UpdatedAt = false, time.Now()
+		}
+	}
+	return nil
+}
+
+func (r *markingRepository) StopStaleMarkingParsing(_ context.Context, before time.Time) error {
+	for _, file := range r.files {
+		if file.Parsing && file.CreatedAt.Before(before) {
+			file.Parsing, file.UpdatedAt = false, time.Now()
+		}
+	}
+	return nil
+}
+
+// MarkingFiles — как SQL репозитория: только файлы userID (importer — и закреплённые за ним возвращённые, отправленные на модерацию,
 // заказы импортеров и те, коды которых он принял, клиенту — и заказы сотрудников, коды которых ведёт он), новые сверху, имена — userName.
 func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, importer bool) ([]repository.MarkingFileSummary, error) {
 	items := []repository.MarkingFileSummary{}
 	for _, id := range slices.Backward(slices.Sorted(maps.Keys(r.files))) {
 		f := r.files[id]
 		own := sameID(f.CreatedBy, &userID) || sameID(r.holder(f), &userID)
-		assigned := f.AssigneeID != nil && *f.AssigneeID == userID
+		assigned := f.AssigneeID != nil && *f.AssigneeID == userID && f.ReturnedAt != nil
 		if userID != repository.AllUsers && !own && !(importer && (assigned || f.SentCount > 0 || r.role(f.CreatedBy) == repository.RoleImporter || r.holdsCodes(userID, id))) {
 			continue
 		}
@@ -295,7 +335,7 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, import
 		items = append(items, repository.MarkingFileSummary{ID: f.ID, Name: f.Name, Sheet: f.Sheet, Rows: f.RowCount, AISkipped: ai.Skipped > 0,
 			Ready: f.ReadyCount, Ask: f.AskCount, Checked: f.CheckedAt != nil, Remarks: f.RemarkCount, CheckedRows: f.CheckedCount,
 			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount, Rejected: f.RejectedCount,
-			ReturnedAt: f.ReturnedAt, HasSource: f.SourceKey != "", CreatedBy: f.CreatedBy, CreatedByName: r.userName(f.CreatedBy), CreatedAt: f.CreatedAt,
+			ReturnedAt: f.ReturnedAt, HasSource: f.SourceKey != "", Parsing: f.Parsing, CreatedBy: f.CreatedBy, CreatedByName: r.userName(f.CreatedBy), CreatedAt: f.CreatedAt,
 			CreatedByRole: r.role(f.CreatedBy), AssigneeID: f.AssigneeID, AssigneeName: r.userName(f.AssigneeID), MarksOpenedAt: f.MarksOpenedAt,
 			ClientID: f.ClientID, ClientName: r.userName(f.ClientID), ClientNoLogin: r.noLogin(f)})
 	}
@@ -336,8 +376,8 @@ func (r *markingRepository) MarkingFileAccess(_ context.Context, id int64) (repo
 	if file.CreatedBy == nil {
 		return repository.MarkingAccess{}, repository.ErrNotFound
 	}
-	return repository.MarkingAccess{Owner: *file.CreatedBy, OwnerRole: r.role(file.CreatedBy), Sent: file.SentCount > 0, Assignee: file.AssigneeID,
-		Holder: r.holder(file), ClientNoLogin: r.noLogin(file)}, nil
+	return repository.MarkingAccess{Owner: *file.CreatedBy, OwnerRole: r.role(file.CreatedBy), Sent: file.SentCount > 0, Returned: file.ReturnedAt != nil,
+		Assignee: file.AssigneeID, Holder: r.holder(file), ClientNoLogin: r.noLogin(file)}, nil
 }
 
 // MarkMarkingSent — как условный UPDATE репозитория: только если updated_at файла — updatedAt (прочитанное при
@@ -525,6 +565,9 @@ func (r *markingRepository) ReplaceMarkingSheet(_ context.Context, in *repositor
 	file.RowCount, file.ReadyCount, file.AskCount = in.RowCount, in.ReadyCount, in.AskCount
 	file.Remarks, file.RemarkCount, file.CheckCount, file.CheckAI = repository.JSON("[]"), 0, 0, repository.JSON("{}")
 	file.CheckedAt, file.CheckedCount, file.CheckedRows = nil, 0, nil
+	if file.SentCount > 0 && file.AssigneeID != nil {
+		file.ReturnedAt = new(time.Now())
+	}
 	file.SentCount, file.ProcessingCount, file.ReceivedCount, file.RejectedCount, file.RulesAppliedAt = 0, 0, 0, 0, nil
 	file.MarksOpenedAt = nil
 	// Как транзакция репозитория: коды прежнего листа удаляются той же записью.
@@ -1247,7 +1290,8 @@ func markingServer(role string) (*Server, *markingRepository) {
 	server := NewServer(nil, config.Config{SessionCookieName: "test_session", SessionTTL: time.Hour})
 	server.auth = auth.NewAuthService(sessionUser{user: repository.User{ID: 1, Email: "a@test", Role: role}}, time.Hour)
 	repo := &markingRepository{settings: map[string]string{}, files: map[int64]*repository.MarkingFile{}, store: photostore.NewMemory(),
-		users: map[int64]repository.User{orderClient: {ID: orderClient, Name: "Клиент заказа", Role: repository.RoleClient}}}
+		users: map[int64]repository.User{orderClient: {ID: orderClient, Name: "Клиент заказа", Role: repository.RoleClient},
+			orderImporter: {ID: orderImporter, Name: "Импортёр заказа", Role: repository.RoleImporter}}}
 	useSlots(server, repo, &markingSlot{name: "first"}, &markingSlot{name: "second"})
 	return server, repo
 }
@@ -1261,10 +1305,12 @@ func as(repo *markingRepository, id int64, role string) *Server {
 }
 
 // useSlots — сервис маркировок сервера поверх repo с этими слотами ИИ; имитация модерации после отправки заказа клиента
-// выключена (заказ остаётся на модерации у импортера), включает её moderateNow.
+// выключена (заказ остаётся на модерации у импортера), включает её moderateNow. Фоновый разбор ИИ идёт сразу, в запросе
+// создания.
 func useSlots(server *Server, repo *markingRepository, first, second marking.SlotModel, chosen ...marking.SlotModel) {
 	server.marking = marking.NewService(repo, repo, repo.store, slotSource(first, second, chosen...))
 	server.marking.Moderate = func(func()) {}
+	server.marking.Background = func(run func()) { run() }
 }
 
 // moderateNow — server, у которого имитация модерации после отправки заказа клиента идёт сразу, в запросе отправки.
@@ -1444,6 +1490,7 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 		writer.WriteField("sheet", sheet)
 	}
 	writer.WriteField("clientId", strconv.FormatInt(orderClient, 10))
+	writer.WriteField("importerId", strconv.FormatInt(orderImporter, 10))
 	writer.Close()
 	request := httptest.NewRequest(http.MethodPost, "/api/marking/files", &body)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
@@ -1453,9 +1500,9 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
 	fileKeys = []string{"ai", "check", "clientId", "clientName", "clientNoLogin", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
-		"importerId", "importerName", "marksOpenedAt", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets", "shippedRows", "updatedAt"}
+		"importerId", "importerName", "marksOpenedAt", "parsing", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets", "shippedRows", "updatedAt"}
 	listKeys = []string{"accepted", "acceptedPart", "aiSkipped", "applied", "ask", "cargoWaiting", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "clientNoLogin", "clientWaiting", "createdAt", "createdBy", "createdByName", "free",
-		"handed", "handedPart", "hasSource", "holdsCodes", "id", "importer", "importerId", "importerName", "importerPart", "marksOpened", "name", "processing", "ready", "received",
+		"handed", "handedPart", "hasSource", "holdsCodes", "id", "importer", "importerId", "importerName", "importerPart", "marksOpened", "name", "parsing", "processing", "ready", "received",
 		"rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart", "updatedAt", "waiting"}
 )
 
@@ -1522,7 +1569,8 @@ type fileResponse struct {
 }
 
 // decodeFile — ответ «файл»: ключи — fileKeys; после «Заполнить по правилу» может быть ещё producers (клиенту
-// rulesApplied всегда false — у него producers не допускается).
+// rulesApplied всегда false — у него producers не допускается). rule — значения правила, только сотруднику: кому он
+// приходит, проверяет TestMarkingFileRuleValues.
 func decodeFile(t *testing.T, response *httptest.ResponseRecorder, code int) fileResponse {
 	t.Helper()
 	if response.Code != code {
@@ -1532,7 +1580,7 @@ func decodeFile(t *testing.T, response *httptest.ResponseRecorder, code int) fil
 	if err := json.Unmarshal(response.Body.Bytes(), &file); err != nil {
 		t.Fatal(err)
 	}
-	keys := jsonKeys(t, response.Body.Bytes())
+	keys := slices.DeleteFunc(jsonKeys(t, response.Body.Bytes()), func(key string) bool { return key == "rule" })
 	if file.RulesApplied {
 		keys = slices.DeleteFunc(keys, func(key string) bool { return key == "producers" })
 	}
@@ -1667,6 +1715,12 @@ func TestCreateMarkingFile(t *testing.T) {
 
 // uploadFor — загрузка как multipartRequest, но clientId — client (nil — поля нет).
 func uploadFor(t *testing.T, content []byte, sheet string, client *string) *http.Request {
+	importer := strconv.FormatInt(orderImporter, 10)
+	return uploadWith(t, content, sheet, client, &importer)
+}
+
+// uploadWith — uploadFor с importerId — importer (nil — поля нет).
+func uploadWith(t *testing.T, content []byte, sheet string, client, importer *string) *http.Request {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -1680,6 +1734,9 @@ func uploadFor(t *testing.T, content []byte, sheet string, client *string) *http
 	}
 	if client != nil {
 		writer.WriteField("clientId", *client)
+	}
+	if importer != nil {
+		writer.WriteField("importerId", *importer)
 	}
 	writer.Close()
 	request := httptest.NewRequest(http.MethodPost, "/api/marking/files", &body)
@@ -3465,6 +3522,8 @@ func assigneeSetup(t *testing.T) (*markingRepository, assigneeOrders) {
 		file.CreatedBy, file.AssigneeID = &owner, assignee
 		if sent {
 			file.SentCount = file.RowCount
+		} else if assignee != nil {
+			file.ReturnedAt = new(time.Now())
 		}
 		return id
 	}
@@ -4272,4 +4331,48 @@ func TestMarkingFileProducers(t *testing.T) {
 	if got, ok := producersIn(markingGet(client, path)); ok {
 		t.Errorf("клиент: producers %+v", got)
 	}
+}
+
+// Значения правила (rule) — сотруднику и до, и после «Заполнить по правилу»; клиенту, поставщику и логисту ключа нет.
+func TestMarkingFileRuleValues(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	id := addFile(t, repo, "заказ.xlsx", leatherBootsRow(t, "Женский", "36-1, 38-1", `,"name":{"value":"Ботинки","status":"fixed","by":"человек"}`), "")
+	path := markingPath(id)
+	ruleIn := func(response *httptest.ResponseRecorder) *marking.RuleValues {
+		t.Helper()
+		if response.Code != http.StatusOK {
+			t.Fatalf("%d %s", response.Code, response.Body.String())
+		}
+		var body struct {
+			Rule *marking.RuleValues `json:"rule"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Rule
+	}
+	check := func(when string) {
+		t.Helper()
+		for _, role := range []string{repository.RoleAdmin, repository.RoleImporter, repository.RoleModerator} {
+			rule := ruleIn(markingGet(as(repo, 1, role), path))
+			if rule == nil || len(rule.Groups) == 0 || rule.Groups[0].KPVED != "15.20.13" {
+				t.Fatalf("%s, %s: rule %+v", when, role, rule)
+			}
+			// Документ — готовым текстом, как в ячейке правила; у детской обуви во встроенном правиле его нет.
+			if !strings.HasPrefix(rule.Adult.Document, "Декларация ЕАЭС") || !strings.HasSuffix(rule.Adult.Document, ", 10.07.2026 – 13.07.2028") ||
+				rule.Adult.Producer == "" || rule.Child.Document != "" || rule.Child.Producer == "" {
+				t.Errorf("%s, %s: профили %+v %+v", when, role, rule.Adult, rule.Child)
+			}
+		}
+		for _, role := range []string{repository.RoleClient, repository.RoleSupplier} {
+			if rule := ruleIn(markingGet(as(repo, 1, role), path)); rule != nil {
+				t.Errorf("%s, %s: rule %+v", when, role, rule)
+			}
+		}
+	}
+	check("до правила")
+	if ruleIn(markingSend(server, http.MethodPost, path+"/rules", "")) == nil {
+		t.Error("ответ «Заполнить по правилу»: rule нет")
+	}
+	check("после правила")
 }

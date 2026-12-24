@@ -7,10 +7,19 @@ import { Shipment, itemState } from './shipmentsApi'
 
 // Список заказов маркировок: десять этапов, статус и вкладка, внимание, поиск и сводные цифры — без React.
 
-type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt' | 'applied' | 'shipped' | 'accepted' | 'importer' | 'circulated' | 'handed'>
+type Order = Pick<MarkingFileSummary, 'rows' | 'ready' | 'waiting' | 'sent' | 'processing' | 'received' | 'rejected' | 'returnedAt' | 'applied' | 'shipped' | 'accepted' | 'importer' | 'circulated' | 'handed' | 'parsing'>
 
 // Названия этапов — заголовки колонок и начало подсказок.
 export const STAGE_TITLES = ['Создано заявок', 'Модерировано', 'Коды создаются', 'Коды получены', 'Коды нанесены', 'Отправлено логистике', 'Принято логистикой', 'У импортёра', 'Введено в оборот', 'У клиента']
+
+// Пока ИИ подбирает значения в заказе (parsing), список и страница заказа перечитываются (load): следующий запрос — через 4
+// секунды после ответа или ошибки прежнего, два сразу не идут. Возвращает отмену.
+export function pollParsing(load: () => Promise<unknown>): () => void {
+  let timer = 0, stopped = false
+  const wait = () => { timer = window.setTimeout(() => void load().finally(() => { if (!stopped) wait() }), 4000) }
+  wait()
+  return () => { stopped = true; window.clearTimeout(timer) }
+}
 
 export type OrderStage = { done: number; total: number }
 export type OrderStatus = 'action' | 'done' | 'moderation' | 'work'
@@ -104,8 +113,10 @@ export const orderDraft = (item: Pick<MarkingFileSummary, 'returnedAt' | 'sent' 
 
 // Плашка статуса: черновик — серая «Черновик» (вкладка — по orderStatus: с вопросами — «Нужно действие»; чужой заказ
 // клиента, foreign, черновиком не бывает); у возвращённого на доработку — «Возвращён на доработку» вместо «Нужно действие»
-// (тон тот же). idle — у зрителя нет шагов (orderSteps): плашка — как вкладка (viewerStatus).
+// (тон тот же). idle — у зрителя нет шагов (orderSteps): плашка — как вкладка (viewerStatus). ИИ ещё подбирает значения
+// (parsing) — «Обрабатывается»: ни действий, ни вкладок, кроме «Все», у заказа пока нет.
 export function orderBadge(item: Order & Pick<MarkingFileSummary, 'remarks'>, foreign = false, idle = false): { tone: string; label: string } {
+  if (item.parsing) return { tone: 'info', label: 'Обрабатывается' }
   if (!foreign && orderDraft(item)) return { tone: '', label: 'Черновик' }
   return !foreign && orderReturned(item) ? { tone: 'warn', label: 'Возвращён на доработку' } : STATUSES[viewerStatus(item, foreign, idle)]
 }
@@ -149,8 +160,9 @@ export type Viewer = Pick<User, 'id' | 'role'>
 type Stepped = Order & Pick<MarkingFileSummary, 'ask' | 'remarks' | 'createdBy' | 'importerId' | 'marksOpened' | 'clientNoLogin'>
 
 // Может ли зритель править таблицу (и ответить на вопросы): клиент и поставщик — свой неотправленный, импортёр — свой или
-// взятый и отправленный, прочие — свой, администратор — любой.
-function canEdit(item: Pick<Stepped, 'createdBy' | 'importerId' | 'sent'>, { id, role }: Viewer): boolean {
+// взятый и отправленный, прочие — свой, администратор — любой; пока файл обрабатывается (parsing) — никто.
+function canEdit(item: Pick<Stepped, 'createdBy' | 'importerId' | 'sent' | 'parsing'>, { id, role }: Viewer): boolean {
+  if (item.parsing) return false
   const author = item.createdBy === id
   if (role === 'client' || role === 'supplier') return author && item.sent === 0
   return role === 'admin' || author || role === 'importer' && item.importerId === id && item.sent > 0
@@ -161,6 +173,7 @@ function canEdit(item: Pick<Stepped, 'createdBy' | 'importerId' | 'sent'>, { id,
 // созданных для клиента сотрудником); за клиента без входа (clientNoLogin) коды наносит и отправляет сотрудник, который ведёт заказ.
 // Ввод в оборот и передача клиенту — не здесь: их импортёр делает по накладным в «Приёмке» (importerBill).
 export function orderSteps(item: Stepped, viewer: Viewer): { label: string; tip?: string; stage?: number }[] {
+  if (item.parsing) return []
   const steps: { label: string; tip?: string; stage?: number }[] = []
   const owner = viewer.role === 'client' || viewer.role === 'supplier', edits = canEdit(item, viewer)
   if (edits) steps.push(...orderAttention({ ...item, aiSkipped: false }))
@@ -179,6 +192,7 @@ export const stepStages = (item: Stepped, viewer: Viewer): number[] => orderStep
 // Колонка «Внимание»: плашки-сведения и шаги зрителя, которых среди них нет. «Ждут ответа» (этап 0) в заказе, который ведёт
 // другой, не показывается: ответить нельзя; в своём и в свободном — видно.
 export function orderNotes(item: MarkingFileSummary, viewer: Viewer, foreign = false) {
+  if (item.parsing) return []
   const own = canEdit(item, viewer) || item.createdBy === viewer.id || item.free
   const chips = orderAttention(item, foreign).filter((chip) => own || chip.stage !== 0)
   return [...chips, ...orderSteps(item, viewer).filter((step) => !chips.some((chip) => chip.label === step.label))]
@@ -190,6 +204,7 @@ export type OrderTab = 'all' | Exclude<OrderStatus, 'work'>
 
 export function inOrderTab(item: MarkingFileSummary, tab: OrderTab, viewer: Viewer, foreign = false): boolean {
   if (tab === 'all') return true
+  if (item.parsing) return false
   const mine = orderSteps(item, viewer).length > 0
   if (tab === 'action') return mine
   return viewerStatus(item, foreign, !mine) === tab

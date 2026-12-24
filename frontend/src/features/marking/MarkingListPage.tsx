@@ -20,7 +20,7 @@ import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/sh
 import { CargoOrders } from './CargoOrders'
 import { ClientDialog } from './ClientDialog'
 import { MarkingFileSummary, markingApi } from './markingApi'
-import { OrderScope, OrderStage, OrderTab, STAGE_TITLES, inOrderTab, orderBadge, orderCounts, orderDraft, orderInScope, orderMatches, orderNotes, orderStages, orderSteps, orderTakeable, scopeCounts, stageDetails, stepStages } from './markingList'
+import { OrderScope, OrderStage, OrderTab, STAGE_TITLES, inOrderTab, orderBadge, orderCounts, orderDraft, orderInScope, orderMatches, orderNotes, orderStages, orderSteps, orderTakeable, pollParsing, scopeCounts, stageDetails, stepStages } from './markingList'
 import '@/shared/styles/drawer.css'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
@@ -40,6 +40,8 @@ export function MarkingListPage(props: { user: User; onLogout: () => void }) {
 function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const admin = isAdmin(user)
   const staff = admin || user.role === 'importer'
+  // Столбец «Импортёр» — ещё и у поставщика: импортёра он выбирает при создании заказа.
+  const showImporter = staff || user.role === 'supplier'
   const [items, setItems] = useState<MarkingFileSummary[]>([])
   const [scope, setScope] = useState<OrderScope>(admin ? 'all' : 'mine')
   // Импортеры для выбора у администратора; null — ещё не пришли или запрос упал (тогда просто имя).
@@ -53,18 +55,22 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<OrderTab>('all')
   const [page, setPage] = useState(1)
-  // Имя файла, который сейчас разбирается; пусто — разбора нет.
-  const [parsing, setParsing] = useState('')
+  // Имя файла, который сейчас загружается; пусто — загрузки нет.
+  const [uploading, setUploading] = useState('')
   const [parseError, setParseError] = useState('')
-  // Файл, для которого выбирают клиента (окно «Клиент заказа»); null — окна нет.
+  // Файл, для которого выбирают клиента (поставщик — и импортёра; ClientDialog); null — окна нет.
   const [pending, setPending] = useState<File | null>(null)
   const ask = useConfirm()
   const [removing, setRemoving] = useState(0)
   const fileInput = useRef<HTMLInputElement>(null)
 
-  const load = () => markingApi.files()
-    .then((list) => { setItems(list); setLoadError('') })
-    .catch((reason) => setLoadError(errorMessage(reason)))
+  // Ответ, запрошенный раньше уже показанного, отбрасывается: запоздавший не затирает новый.
+  const asked = useRef(0), shownRun = useRef(0)
+  function load() {
+    const run = ++asked.current
+    const show = (apply: () => void) => { if (run > shownRun.current) { shownRun.current = run; apply() } }
+    return markingApi.files().then((list) => show(() => { setItems(list); setLoadError('') }), (reason) => show(() => setLoadError(errorMessage(reason))))
+  }
 
   // Первая загрузка и «Повторить».
   function reload() {
@@ -76,7 +82,11 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
     if (admin) employeesApi.list().then((list) => setImporters(list.filter((item) => item.role === 'importer' && !item.disabled)), () => {})
   }, [admin])
 
-  // Выбранный файл: клиенту — сразу на разбор (клиент заказа — он сам); остальным — сначала окно выбора клиента.
+  // Есть заказ, который ещё обрабатывается, — список перечитывается сам, без «Загружаем…».
+  const processing = items.some((item) => item.parsing)
+  useEffect(() => processing ? pollParsing(load) : undefined, [processing])
+
+  // Выбранный файл: клиенту — сразу загрузка (клиент заказа — он сам); остальным — сначала окно выбора клиента.
   function picked(upload: File) {
     if (!/\.xlsx?$/i.test(upload.name)) { setParseError('Нужен файл Excel .xlsx или .xls'); return }
     setParseError('')
@@ -84,16 +94,23 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
     else setPending(upload)
   }
 
-  // Новый заказ; после разбора — страница файла.
-  async function create(upload: File, clientId?: number) {
-    setPending(null); setParsing(upload.name)
+  // Страницу закрыли, пока файл загружался, — после ответа списка не запрашиваем.
+  const opened = useRef(false)
+  useEffect(() => { opened.current = true; return () => { opened.current = false } }, [])
+
+  // Новый заказ: появляется сверху списка (вкладка, поиск, страница и «Свободные» его бы спрятали — сбрасываются), значения ИИ
+  // подбирает в фоне.
+  async function create(upload: File, clientId?: number, importerId?: number) {
+    setPending(null); setUploading(upload.name)
     try {
-      const created = await markingApi.createFile(upload, { clientId })
-      navigate(paths.marking(created.id))
+      await markingApi.createFile(upload, { clientId, importerId })
+      if (!opened.current) return
+      setTab('all'); setQuery(''); setPage(1); setScope((was) => was === 'free' ? 'mine' : was)
+      await load()
     } catch (reason) {
       setParseError(errorMessage(reason))
-      setParsing('')
     }
+    setUploading('')
   }
 
   // Список перечитывается и после ошибки: заказ могли уже взять, удалить или отправить.
@@ -149,7 +166,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
       // Текущий импортер выключен — всё равно виден в списке.
       const options: Pick<Employee, 'id' | 'name' | 'company'>[] = importers.some((option) => option.id === item.importerId) || item.importerId === null ? importers
         : [...importers, { id: item.importerId, name: item.importerName }]
-      return <select className="sm" aria-label={`Импортёр заказа «${item.name}»`} value={item.importerId ?? ''} disabled={pinning !== 0} onChange={(event) => {
+      return <select className="sm" aria-label={`Импортёр заказа «${item.name}»`} value={item.importerId ?? ''} disabled={pinning !== 0 || item.parsing} onChange={(event) => {
           const id = Number(event.target.value)
           void pin(item, () => id ? markingApi.assignFile(item.id, id) : markingApi.releaseFile(item.id))
         }}>
@@ -178,7 +195,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
             { value: 'all', label: 'Все', count: scopes.all },
           ]} />}
           {canMarkingRules(user) && <Button variant="secondary" onClick={() => navigate(paths.markingRules)}>Правила маркировок</Button>}
-          <Button className="with-icon" icon={<PlusIcon />} onClick={pick} loading={parsing !== ''} loadingText="Разбираем файл…">Создать заказ на маркировку</Button>
+          <Button className="with-icon" icon={<PlusIcon />} onClick={pick} loading={uploading !== ''} loadingText="Загружаем файл…">Создать заказ на маркировку</Button>
         </>} />
       {/* Поле для кнопки в шапке. Значение сбрасывается — тот же файл можно выбрать снова. */}
       <input ref={fileInput} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={(event) => {
@@ -186,10 +203,10 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
         event.target.value = ''
         if (upload) picked(upload)
       }} />
-      {pending && <ClientDialog admin={admin} subtitle={pending.name} action="Создать заказ" onCancel={() => setPending(null)} onPick={(picked) => void create(pending, picked.id)} />}
+      {pending && <ClientDialog admin={admin} withImporter={user.role === 'supplier'} subtitle={pending.name} action="Создать заказ" onCancel={() => setPending(null)} onPick={(client, importerId) => void create(pending, client.id, importerId)} />}
       {loadError && <Alert action={<Button variant="secondary" size="sm" onClick={reload}>Повторить</Button>}>{loadError}</Alert>}
       {parseError && <Alert onClose={() => setParseError('')}>{parseError}</Alert>}
-      {parsing && <p className="loading-text" role="status">Разбираем файл «{parsing}»: словарь и ИИ подбирают значения — это может занять до двух минут</p>}
+      {uploading && <p className="loading-text" role="status">Загружаем файл «{uploading}»: не закрывайте вкладку, пока он не загрузится</p>}
       {/* Первая загрузка — только «Загружаем…», не пришёл — только ошибка; пустой список — та же таблица без строк. */}
       {noList ? loading && <p className="loading-text">Загружаем…</p>
         : <>
@@ -206,11 +223,11 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
               <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск заказов" placeholder="Клиент или имя файла" />
             </div>
             <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
-              <table className="sheet dir-table tall mkl-table mkl-orders">
+              <table className={`sheet dir-table tall mkl-table mkl-orders${showImporter && !staff ? ' mkl-importer-text' : ''}`}>
                 <thead><tr>
                   <th className="mkl-num-col">№</th>
                   <th className="mkl-client-col">Клиент</th>
-                  {staff && <th className="mkl-importer-col">Импортёр</th>}
+                  {showImporter && <th className="mkl-importer-col">Импортёр</th>}
                   <th className="mkl-file-col">Файл</th>
                   {STAGE_TITLES.map((title) => <th key={title} className="mkl-stage-col">{stageTitle(title)}</th>)}
                   <th className="mkl-attention-col">Внимание</th>
@@ -218,7 +235,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
                   <th className="mkl-menu-col" aria-label="Удаление" />
                 </tr></thead>
                 <tbody>
-                  {shown.length === 0 ? <EmptyRow colSpan={staff ? 17 : 16}>{loading ? 'Загружаем…' : items.length === 0 ? 'Заказов пока нет' : undefined}</EmptyRow>
+                  {shown.length === 0 ? <EmptyRow colSpan={showImporter ? 17 : 16}>{loading ? 'Загружаем…' : items.length === 0 ? 'Заказов пока нет' : undefined}</EmptyRow>
                     : shown.map((item, index) => {
                       const foreign = isForeign(item)
                       const state = orderBadge(item, foreign, orderSteps(item, user).length === 0)
@@ -231,14 +248,14 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
                         {/* Клиент заказа; нет — «—». */}
                         <td className="mkl-client-col">{item.clientName ? <span className="mkl-client">{item.clientName}</span> : <span className="dir-none">—</span>}</td>
                         {/* Щелчок по «Взять» и выбору импортера не открывает заказ (и когда они уже недоступны — идёт запрос). */}
-                        {staff && <td className="mkl-importer-col" onClick={(event) => { if ((event.target as Element).closest('button, select')) event.stopPropagation() }}>{importerCell(item)}</td>}
+                        {showImporter && <td className="mkl-importer-col" onClick={(event) => { if ((event.target as Element).closest('button, select')) event.stopPropagation() }}>{importerCell(item)}</td>}
                         <td className="mkl-file-col">
                           <Link className="mkl-name" href={paths.marking(item.id)} onClick={(event) => event.stopPropagation()}>{item.name}</Link>
                           <span className="mkl-sub">{sub}</span>
                         </td>
                         <Stages stages={orderStages(item)} details={stageDetails(item, foreign)} mine={stepStages(item, user)} />
                         <td className="mkl-attention-col">
-                          {attention.length === 0 ? <span className="dir-none">Всё в порядке</span>
+                          {attention.length === 0 ? <span className="dir-none">{item.parsing ? '—' : 'Всё в порядке'}</span>
                             : <div className="mkl-attention">{attention.map((chip) => <span key={chip.label} className="badge warn" data-tip={chip.tip}>{chip.label}</span>)}</div>}
                         </td>
                         <td className="mkl-state-col"><span className={state.tone ? `badge ${state.tone}` : 'badge'}>{state.label}</span></td>

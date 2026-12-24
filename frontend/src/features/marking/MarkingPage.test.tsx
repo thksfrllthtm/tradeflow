@@ -17,7 +17,7 @@ import { dateTimeText } from './stock/stockModel'
 
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('./markingApi', () => ({ markingApi: {
-  file: vi.fn(), takeCreated: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(),
+  file: vi.fn(), saveFile: vi.fn(), changeSheet: vi.fn(), checkFile: vi.fn(),
   photos: vi.fn(), photoUrl: vi.fn(), photoKinds: vi.fn(), photoNames: vi.fn(), applyRules: vi.fn(), submitFile: vi.fn(), returnFile: vi.fn(),
   takeFile: vi.fn(), releaseFile: vi.fn(), withdrawFile: vi.fn(), setStages: vi.fn(), marks: vi.fn(), setApplied: vi.fn(), setAppliedRows: vi.fn(), rowCodesUrl: vi.fn(), codesUrl: vi.fn(),
   addOption: vi.fn(), renameOption: vi.fn(), deleteOption: vi.fn(), clients: vi.fn(), setClient: vi.fn(),
@@ -117,7 +117,6 @@ function counts(): MarkingFile {
 }
 
 const file = vi.mocked(markingApi.file)
-const takeCreated = vi.mocked(markingApi.takeCreated)
 const saveFile = vi.mocked(markingApi.saveFile)
 const changeSheet = vi.mocked(markingApi.changeSheet)
 const photoKinds = vi.mocked(markingApi.photoKinds)
@@ -415,8 +414,8 @@ const pickWhere = (user: Ev, start: string) => user.click(whereRadio(start))
 const pickWhereSync = (start: string) => fireEvent.click(whereRadio(start))
 // Ответ одной ячейке: выбрать «Эта ячейка» явно — чтобы тест не зависел от начального варианта (окошко и так открывается
 // на нём; переключателя нет — ячейка и так одна). Начальный вариант проверяют тесты с whereOn() сразу после открытия.
-const thisCell = async (user: Ev) => { if (whereGroup()) await pickWhere(user, 'Эта ячейка') }
-const thisCellSync = () => { if (whereGroup()) pickWhereSync('Эта ячейка') }
+const thisCell = async (user: Ev) => { if (whereGroup()) await pickWhere(user, 'Эта ') }
+const thisCellSync = () => { if (whereGroup()) pickWhereSync('Эта ') }
 const popNote = () => document.querySelector('.mk-pop-cell .mk-pop-note')?.textContent ?? null
 // Кнопок «Заполнить…» в окошке нет.
 const noFillButton = () => expect(screen.queryByRole('button', { name: /^Заполнить/ })).toBeNull()
@@ -513,6 +512,7 @@ function expectViewPop(title: string, sourceRow: number) {
   expect(pop.classList.contains('mk-pop-view')).toBe(true)
   expect(pop.querySelector('.mk-pop-head')).toBeTruthy()
   expect(pop.querySelector('.mk-pop-source')).toBeTruthy()
+  expect(pop.querySelector('.mk-pop-hint')).toBeNull()
   for (const role of ['combobox', 'textbox', 'listbox', 'radiogroup', 'button'] as const) expect(within(pop).queryAllByRole(role)).toEqual([])
 }
 // Ячеек без ответа — сумма бейджей вопросов в заголовках видимых столбцов; вопросов нет — null.
@@ -763,21 +763,54 @@ describe('MarkingPage', () => {
       expect(screen.getByText('ИИ не ответил: таймаут DeepSeek, нерешённое оставлено человеку')).toBeTruthy()
     })
 
-    it('сразу после загрузки — ответ создания без лишнего GET, предупреждение ИИ видно; повторное открытие — GET', async () => {
-      takeCreated.mockReturnValueOnce(sample({ ai: { used: [], error: 'таймаут DeepSeek' } }))
-      file.mockResolvedValue(sample())
+    it.each([['на всё ответили', answered], ['файл ещё обрабатывается', (extra: Partial<MarkingFile>) => sample({ ...extra, parsing: true })]])('%s — предупреждения об ошибке ИИ нет', async (_, table) => {
+      await openFile(table({ ai: { used: [], error: 'таймаут DeepSeek' } }))
 
-      render(<MarkingPage user={admin} fileId={12} onLogout={() => undefined} />)
-      await screen.findByRole('grid')
-
-      expect(takeCreated).toHaveBeenCalledWith(12)
-      expect(file).not.toHaveBeenCalled()
-      expect(screen.getByText('ИИ не ответил: таймаут DeepSeek, нерешённое оставлено человеку')).toBeTruthy()
-      cleanup()
-
-      await openFile()
-      expect(file).toHaveBeenCalledWith(12)
       expect(screen.queryByText(/ИИ не ответил/)).toBeNull()
+    })
+
+    it('файл обрабатывается — плашка, только просмотр, вопросов и меню нет; перечитывается через 4 секунды после ответа, готовый открывается для правки', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const note = 'Файл обрабатывается: ИИ подбирает значения. Править заказ можно будет, когда он закончит'
+        file.mockResolvedValue(sample({ parsing: true }))
+        render(<MarkingPage user={admin} fileId={12} onLogout={() => undefined} />)
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(screen.getByText(note)).toBeTruthy()
+        expect(screen.queryByRole('tab', { name: /^Вопросы/ })).toBeNull()
+        expect(screen.queryByRole('button', { name: /^Ответить на/ })).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Ещё действия' })).toBeNull()
+        fireEvent.keyDown(document.body, { key: 'F8' })
+        expect(screen.queryByRole('dialog')).toBeNull()
+
+        let answer: (value: MarkingFile) => void = () => undefined
+        file.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+        await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+        expect(file).toHaveBeenCalledTimes(2)
+        // Ответа ещё нет — второго запроса тоже.
+        await act(async () => { await vi.advanceTimersByTimeAsync(12_000) })
+        expect(file).toHaveBeenCalledTimes(2)
+        await act(async () => answer(sample({ parsing: true })))
+        expect(screen.getByText(note)).toBeTruthy()
+
+        file.mockResolvedValue(sample())
+        await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+        expect(screen.queryByText(note)).toBeNull()
+        expect(screen.getByRole('tab', { name: /^Вопросы/ })).toBeTruthy()
+        expect(screen.getByRole('button', { name: /^Ответить на/ })).toBeTruthy()
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+        expect(file).toHaveBeenCalledTimes(3)
+      } finally { vi.useRealTimers() }
+    })
+
+    it('поставщик видит импортёра своего заказа в подписи шапки, клиент — нет', async () => {
+      const chosen = sample({ importerId: 30, importerName: 'ТОО Импорт' })
+      await openFile(chosen, { ...admin, id: 9, role: 'supplier' })
+      expect(document.querySelector('.mk-head-kind')?.textContent).toBe('Заказ на маркировку · импортёр ТОО Импорт')
+      cleanup()
+      await openFile(chosen, { ...admin, id: 9, role: 'client' })
+      expect(document.querySelector('.mk-head-kind')?.textContent).toBe('Заказ на маркировку')
     })
 
     it('без ошибки ИИ предупреждения нет', async () => {
@@ -4678,6 +4711,49 @@ describe('MarkingPage', () => {
       expect(qty()).toBeNull()
     })
 
+    // Подсказка под полем окошка — описание поля (aria-describedby); нет — null.
+    const hint = () => {
+      const input = within(cellPop()).queryByRole('textbox')
+      return input && document.getElementById(input.getAttribute('aria-describedby') ?? '')
+    }
+    const hintLines = () => Array.from(hint()?.children ?? [], (line) => line.textContent)
+
+    it('размерный ряд: подсказка расшифровывает набранное при вводе; с предупреждением Enter сохраняет', async () => {
+      const { user } = await openFile()
+      await openCell(user, 'Размеры', 5)
+      const input = within(cellPop()).getByRole('textbox')
+      expect(hint()?.querySelector('.warn')?.textContent).toMatch(/^Не понятно, сколько пар каждого размера/)
+
+      await user.clear(input)
+      expect(hintLines()).toEqual(['Размер-пары через запятую', 'Например: 40-1, 41-2, 42-1'])
+      await user.type(input, '40-1, 41-2')
+      expect(hintLines()).toEqual(['Размер-пары через запятую', '40 — 1 пара · 41 — 2 пары', 'Всего 3 пары'])
+      expect(hint()?.querySelector('.warn')).toBeNull()
+
+      await user.type(input, ', 42')
+      expect(hint()?.querySelector('.warn')).not.toBeNull()
+      await user.keyboard('{Enter}')
+      expect(tableCell(5, 'Размеры')).toBe('40-1, 41-2, 42')
+    })
+
+    it('количества: подсказка поля, у итого — по числам строки; не число — предупреждение, «Сохранить» доступна', async () => {
+      const { user } = await openFile(counts())
+      allColumns()
+      await openCell(user, 'Итого пар', 3)
+      expect(hintLines()).toEqual(['Коробки × пары в коробке: 5 × 6 = 30'])
+      // Ответ пойдёт и в другие строки — чисел этой строки нет.
+      await pickWhere(user, 'Весь столбец')
+      expect(hintLines()).toEqual(['Коробки × пары в коробке'])
+      await user.keyboard('{Escape}')
+
+      await openCell(user, 'Количество коробок', 3)
+      expect(hintLines()).toEqual(['Сколько коробок в этой строке, только число'])
+      await user.type(within(cellPop()).getByRole('textbox'), ' шт')
+      expect(hintLines()).toEqual(['Нужно число, например: 4'])
+      await user.click(within(cellPop()).getByRole('button', { name: 'Сохранить' }))
+      expect(tableCell(3, 'Коробок')).toContain('шт')
+    })
+
     it('фильтр строк внизу фильтрует как прежние вкладки: все шесть, числа строк; «Показано X из Y» и «Снять фильтр» — только при фильтре', async () => {
       // Строка 3 — правка человека; строка 5 — ИИ заменил по фото пол и замечание к верху; ИИ — строки 2 и 5.
       const data = sample({ check: checked([remarks[1]]) })
@@ -6803,18 +6879,19 @@ describe('MarkingPage', () => {
       openCellSync('ТН ВЭД по размерам', 2)
       // В файле поле пустое во всех строках — правка только этой ячейки.
       thisCellSync()
-      const input = within(dialog('ТН ВЭД по размерам')).getByRole('textbox')
-      fireEvent.change(input, { target: { value: '6403999999' } })
-      fireEvent.keyDown(input, { key: 'Enter' })
+      const [size, code] = within(dialog('ТН ВЭД по размерам')).getAllByRole('textbox')
+      fireEvent.change(size, { target: { value: '37' } })
+      fireEvent.change(code, { target: { value: '6403999999' } })
+      fireEvent.keyDown(code, { key: 'Enter' })
       await act(async () => first.resolve())
 
       expect(saveFile).toHaveBeenCalledTimes(2)
-      expect(tableCell(2, 'ТН ВЭД')).toBe('6403999999')
+      expect(tableCell(2, 'ТН ВЭД')).toBe('37: 6403999999')
       expect(tableCell(4, 'ТН ВЭД')).toBe('36–37: 6403911100')
 
       await act(async () => second.resolve())
 
-      expect(tableCell(2, 'ТН ВЭД')).toBe('6403999999')
+      expect(tableCell(2, 'ТН ВЭД')).toBe('37: 6403999999')
       expect(tableCell(4, 'ТН ВЭД')).toBe('36–37: 6403911100')
     })
 
@@ -7698,11 +7775,10 @@ describe('MarkingPage: поля правила маркировок', () => {
     await selectColumn(user, 'Документ соответствия', 2)
     await user.keyboard('{Enter}')
     const input = within(dialog('Документ соответствия')).getByRole('textbox')
-    // Все четыре пустые в файле — выделение совпадает с «С таким текстом · 4» («Весь столбец» не повторяется), строки
-    // «Выбор заполнит…» нет; заполняются всё равно только вопросы.
-    expect(whereOptions()).toEqual(['Эта ячейка', 'С таким текстом · 4'])
-    expect(whereOn()).toBe('С таким текстом · 4')
-    expect(popNote()).toBeNull()
+    // Детская обувь или нет, в строках не указано — строк «с таким же» нет. Заполняются только вопросы — это и подписано.
+    expect(whereOptions()).toEqual(['Эта строка', 'Все строки · 4'])
+    expect(whereOn()).toBe('Все строки · 4')
+    expect(popNote()).toBe('Выбор заполнит 2 строки')
     noFillButton()
     await user.type(input, 'ЕАЭС RU Д-2{Enter}')
     expect(screen.getByText('Заполнены 2 ячейки')).toBeTruthy()
@@ -7714,21 +7790,19 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(tableCell(5, 'Документ')).toBe('ЕАЭС RU Д-1')
   })
 
-  it('весь столбец правила без вопросов — Enter ничего не меняет, окошко закрывается', async () => {
+  it('весь столбец правила без вопросов — меняется только открытая ячейка: её и правят, заполненные и ждущие данных остаются', async () => {
     const { user } = await openFile(withDocument([rule('Д-1'), cell('', '', 'ok'), rule('Д-1'), rule('Д-1')]))
-    const before = tabs()
 
     await selectColumn(user, 'Документ соответствия', 2)
     await user.keyboard('{Enter}')
-    // Строки «N вопросов из M выделенных» больше нет; выделение совпадает с «С таким текстом · 4».
-    expect(whereOn()).toBe('С таким текстом · 4')
-    expect(popNote()).toBeNull()
-    await user.type(within(dialog('Документ соответствия')).getByRole('textbox'), 'Д-2{Enter}')
+    expect(whereOn()).toBe('Все строки · 4')
+    expect(popNote()).toBe('Выбор заполнит 1 строку')
+    const input = within(dialog('Документ соответствия')).getByRole('textbox')
+    await user.clear(input)
+    await user.type(input, 'Д-2{Enter}')
 
-    noDialog()
-    expect(screen.queryByText(/^Заполнен. \d/)).toBeNull()
-    expect([2, 3, 4, 5].map((row) => tableCell(row, 'Документ'))).toEqual(['Д-1', '—', 'Д-1', 'Д-1'])
-    expect(tabs()).toBe(before)
+    await backToTable(user)
+    expect([2, 3, 4, 5].map((row) => tableCell(row, 'Документ'))).toEqual(['Д-2', '—', 'Д-1', 'Д-1'])
   })
 
   it('решение поля правила — фильтр по тексту не ставится, прежний снят; все его ячейки выделены, окошко первой открыто', async () => {
@@ -7788,6 +7862,131 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(peekMore(() => moreItem('Проверить').disabled)).toBe(true)
     expect(asksLeft()).toBe(4)
     expect(tabCount('С вопросами')).toBe(4)
+  })
+
+  // Заказ до «Заполнить по правилу»: строки 2 и 3 — кожаные ботинки (женские 36–38, мужские 42), 4 — текстиль, 5 — GPC уже вписан.
+  function beforeRule(extra: Partial<MarkingFile> = {}): MarkingFile {
+    const base = answered()
+    const keys = ['document', 'producer', 'kpved', 'tnved', 'gpc']
+    const titles = ['Документ соответствия', 'Компания-производитель', 'Категория КП ВЭД', 'ТН ВЭД по размерам', 'GPC']
+    base.fields = [...base.fields, ...keys.map((key, i) => ({ key, title: titles[i], rule: true }))]
+    const rows = [['Кожа', 'Женский', '36-1, 37-1, 38-1', 'Нет'], ['Кожа', 'Мужской', '42-1', 'Нет'], ['Текстиль', 'Женский', '40-1', 'Да'], ['Кожа', 'Женский', '40-1', 'Нет']]
+    base.rows.forEach((row, i) => {
+      const [upper, gender, sizes, child] = rows[i]
+      for (const [key, value] of Object.entries({ upper, gender, sizes, child, kind: 'Ботинки' })) row.cells[key] = cell(value, value, 'ok')
+      for (const key of keys) row.cells[key] = cell('', '', 'ok')
+    })
+    base.rows[3].cells.gpc = cell('', '10009999', 'fixed', { by: 'человек' })
+    return { ...base, rulesApplied: false, rule: {
+      groups: [
+        { upper: ['Текстиль'], kinds: ['Ботинки'], kpved: '15.20.14', gpc: '10001076', small: '6404199000', women: '6404199000', men: '6404199000' },
+        { upper: ['Кожа'], kinds: ['Ботинки'], kpved: '15.20.13', gpc: '10001076', small: '6403911100', women: '6403911800', men: '6403911600' },
+      ],
+      adult: { document: 'Декларация 1', producer: 'Завод' }, child: { document: '', producer: 'Завод для детей' },
+    }, ...extra }
+  }
+
+  it('КП ВЭД: коды правила под полем — щелчок ставит код, строкам с тем же материалом и видом — сразу всем', async () => {
+    const { user } = await openFile(beforeRule())
+    const popup = await openCell(user, 'Категория КП ВЭД', 2)
+    const list = within(popup).getByRole('group', { name: 'Из правила' })
+    expect(within(list).getAllByRole('button').map((button) => button.textContent)).toEqual(['15.20.13', '15.20.14'])
+    expect(whereOptions()).toEqual(['Эта строка', 'Тот же материал и вид · 3', 'Все строки · 4'])
+    await pickWhere(user, 'Тот же материал')
+    await user.click(within(list).getByRole('button', { name: '15.20.13' }))
+
+    noDialog()
+    expect(screen.getByText('Заполнены 3 ячейки')).toBeTruthy()
+    expect([2, 3, 4, 5].map((row) => tableCell(row, 'КП ВЭД'))).toEqual(['15.20.13', '15.20.13', '—', '15.20.13'])
+    // Меняется только открытый столбец.
+    expect([tableCell(2, 'ТН ВЭД'), tableCell(2, 'GPC')]).toEqual(['—', '—'])
+  })
+
+  const lineValues = () => within(dialog('ТН ВЭД по размерам')).getAllByRole('textbox').map((input) => (input as HTMLInputElement).value)
+  const lineField = (label: string) => within(dialog('ТН ВЭД по размерам')).getByLabelText(new RegExp(`^${label},`))
+
+  it('ТН ВЭД: размеры строки уже стоят, фокус в коде; не всё заполнено — не сохраняется, фокус в незаполненном', async () => {
+    const { user } = await openFile(beforeRule())
+    await openCell(user, 'ТН ВЭД по размерам', 2)
+    expect(lineValues()).toEqual(['36–37', '', '38', ''])
+    expect(document.activeElement).toBe(lineField('Код 1'))
+    await user.type(lineField('Код 1'), '6403 9111 00{Enter}')
+    expect(document.activeElement).toBe(lineField('Код 2'))
+    expect(screen.getByText('Нужны размер и код из 10 цифр')).toBeTruthy()
+    await user.type(lineField('Код 2'), '6403911800{Enter}')
+
+    noDialog()
+    expect(tableCell(2, 'ТН ВЭД')).toBe('36–37: 6403911100; 38: 6403911800')
+    await openCell(user, 'ТН ВЭД по размерам', 2)
+    expect(lineValues()).toEqual(['36–37', '6403911100', '38', '6403911800'])
+  })
+
+  it('ТН ВЭД: размер можно поменять и добавить ещё одну строку; пустая добавленная строка не мешает', async () => {
+    const { user } = await openFile(beforeRule())
+    await openCell(user, 'ТН ВЭД по размерам', 2)
+    await user.clear(lineField('Размер 1'))
+    await user.type(lineField('Размер 1'), '36')
+    await user.type(lineField('Код 1'), '1111111111')
+    await user.type(lineField('Код 2'), '2222222222')
+    await user.click(screen.getByRole('button', { name: '+ Добавить размер' }))
+    expect(document.activeElement).toBe(lineField('Размер 3'))
+    await user.keyboard('37')
+    await user.type(lineField('Код 3'), '3333333333')
+    await user.click(screen.getByRole('button', { name: '+ Добавить размер' }))
+    await user.click(within(dialog('ТН ВЭД по размерам')).getByRole('button', { name: 'Сохранить' }))
+    noDialog()
+    expect(tableCell(2, 'ТН ВЭД')).toBe('36: 1111111111; 38: 2222222222; 37: 3333333333')
+  })
+
+  it('ТН ВЭД всем строкам: размеров, которых нет в окошке, «Сохранить» просит строкой; код встаёт каждой по её размерам', async () => {
+    const { user } = await openFile(beforeRule())
+    await openCell(user, 'ТН ВЭД по размерам', 3)
+    await pickWhere(user, 'Все строки')
+    await user.type(lineField('Код 1'), '3333333333{Enter}')
+    expect(lineValues()).toEqual(['42', '3333333333', '36–37', '', '38–40', ''])
+    expect(document.activeElement).toBe(lineField('Код 2'))
+    await user.type(lineField('Код 2'), '1111111111')
+    await user.type(lineField('Код 3'), '2222222222{Enter}')
+    expect([2, 3, 4, 5].map((row) => tableCell(row, 'ТН ВЭД'))).toEqual(['36–37: 1111111111; 38: 2222222222', '42: 3333333333', '40: 2222222222', '40: 2222222222'])
+  })
+
+  it('ТН ВЭД вопроса с «?»: пустой код — не ответ; печатный символ начинает пустой код, готовый не затирает', async () => {
+    const base = beforeRule({ rulesApplied: true })
+    base.rows[0].cells.tnved = cell('', '36–37: 6403911100; 38: ?', 'ask', { note: 'нет кода' })
+    const { user } = await openFile(base)
+    await user.click(cellButton('ТН ВЭД по размерам', 2))
+    await user.keyboard('6')
+    expect(lineValues()).toEqual(['36–37', '6403911100', '38', '6'])
+    await user.keyboard('{Enter}')
+    expect(screen.getByText('Нужны размер и код из 10 цифр')).toBeTruthy()
+    expect(tableCell(2, 'ТН ВЭД')).toBe('36–37: 6403911100; 38: ?')
+  })
+
+  it('до правила заполнение столбца не открывает посторонний вопрос', async () => {
+    const base = beforeRule()
+    base.rows[1].cells.brand = cell('найк', '', 'ask')
+    const { user } = await openFile(base)
+    const popup = await openCell(user, 'Категория КП ВЭД', 2)
+    await pickWhere(user, 'Все строки')
+    await user.click(within(popup).getByRole('button', { name: '15.20.13' }))
+    noDialog()
+  })
+
+  it('производитель: варианты из правила, у детской строки детский — первым; щелчок ставит точное название только этой строке', async () => {
+    const { user } = await openFile(beforeRule())
+    const popup = await openCell(user, 'Компания-производитель', 4)
+    const list = within(popup).getByRole('group', { name: 'Из правила' })
+    expect(within(list).getAllByRole('button').map((button) => button.textContent)).toEqual(['Завод для детейДля детской обуви', 'ЗаводДля взрослой обуви'])
+    await user.click(within(list).getByRole('button', { name: /^Завод для детей/ }))
+    expect([3, 4].map((row) => tableCell(row, 'Производитель'))).toEqual(['—', 'Завод для детей'])
+  })
+
+  it('правило не пришло (старый сервер) — вариантов нет, вписать руками можно', async () => {
+    const { user } = await openFile(beforeRule({ rule: undefined }))
+    const popup = await openCell(user, 'Категория КП ВЭД', 2)
+    expect(within(popup).queryByRole('group', { name: 'Из правила' })).toBeNull()
+    await user.type(within(popup).getByRole('textbox'), '15.20.13{Enter}')
+    expect(tableCell(2, 'КП ВЭД')).toBe('15.20.13')
   })
 
   it('тон ячеек правила: посчитано правилом (by «правило» или from «по правилу») — mk-by-rule; исправленное человеком — mk-fixed', async () => {
@@ -8002,10 +8201,10 @@ describe('MarkingPage: поля правила маркировок', () => {
     expectOpen('GPC', 2)
   })
 
-  it('поле правила, ответ одной ячейке — следующее решение вкладки, но выделена одна ячейка («Эта ячейка»): та же строка, если она в нём есть, иначе первая', async () => {
+  it('поле правила, ответ одной ячейке — следующее решение вкладки, но выделена одна ячейка («Эта строка»): та же строка, если она в нём есть, иначе первая', async () => {
     const { user } = await openFile(twoCombos('dense'))
     await openCell(user, 'Документ соответствия', 2)
-    expect(whereOn()).toBe('Эта ячейка')
+    expect(whereOn()).toBe('Эта строка')
 
     await typeAndFill(user, 'ДС-1')
 
@@ -8018,7 +8217,7 @@ describe('MarkingPage: поля правила маркировок', () => {
 
     // Дальше A в КП ВЭД — строки 2 и 3; открыта та же строка 3, выделена только она.
     expectOpen('Код КП ВЭД', 3)
-    expect(whereOn()).toBe('Эта ячейка')
+    expect(whereOn()).toBe('Эта строка')
     expect(selected()).toEqual(['Код КП ВЭД, строка 2'])
     expect(filterChip()).toBeNull()
     await typeAndFill(user, '15.21')
@@ -8516,6 +8715,15 @@ describe('MarkingPage: заказ клиента и модерация', () => {
 
     await openFile(sample({ createdBy: importer.id }), importer)
     expect(queryMoreItem('Оценить по фото')).toBeTruthy()
+  })
+
+  it('поставщик с выбранным импортёром отправил заказ: он только для просмотра, «Вернуть на правку» не предлагается', async () => {
+    const { user } = await openFile(answered({ check: clean, clientOrder: true, importerId: 30, importerName: 'ТОО Импорт' }), { ...client, role: 'supplier' })
+
+    await user.click(submitButton())
+
+    expect(await screen.findByText(notice)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Вернуть на правку' })).toBeNull()
   })
 
   it('клиент: ошибка отправки — сообщение сервера, заказ остаётся редактируемым', async () => {

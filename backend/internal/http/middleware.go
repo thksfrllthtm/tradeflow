@@ -39,7 +39,8 @@ func (s *Server) requireUser(c *gin.Context) {
 // «Маркировок» (только чтение своих строк: cargoMarkingRoutes в requireMarking), передачи от клиентов (приёмка по
 // строкам, накладная) и отправка импортёру с экрана заказа (склад логиста cargo-stock, список импортёров, отправка и
 // передача по ключу; список передач импортёру — только импортёру; склада клиента нет). Поставщик: вход и «Маркировки»
-// (свои заказы как у клиента до модерации; склад, передачи и коды закрывают requireRoles). Клиенту, карго и поставщику
+// (свои заказы как у клиента до модерации; склад, передачи и коды закрывают requireRoles; список импортёров — выбрать
+// импортёра заказа — открыт). Клиенту, карго и поставщику
 // записи администратора белые списки не расширяют.
 var sectionPrefixes = map[string][]string{
 	repository.RoleImporter: {
@@ -139,22 +140,27 @@ func (s *Server) requireMarking(c *gin.Context) {
 // uploader (any role) with own files, sent for moderation or not — except a client or a supplier
 // (repository.OrderAuthorRole): on an own order sent for moderation they only read (GET), any change answers 409. An
 // importer works with another user's order only while it is assigned to him and sent for moderation, but neither
-// deletes it nor changes its sheet (403); assigned but returned to the client — reads only (changes 409). Another importer's own order and any order sent for moderation the importer
+// deletes it nor changes its sheet (403); assigned but returned to the client — reads only (changes 409); assigned but never
+// sent (a supplier chose him on upload) — not visible yet, 404. Another importer's own order and any order sent for moderation the importer
 // only reads: changes answer 403 (taken by another importer, or free — take it first); so does any other order whose codes the
 // importer accepted from cargo (marking.Service.ImporterHolds). Any other file (or one without
 // an uploader) answers 404 like a missing one. The client of an order uploaded by staff who holds its codes
 // (repository.MarkingAccess.Holder: marks are opened to him or his codes are already shipped) only reads it: any change
 // answers 409; before that — 404. Cargo (reads only — requireMarking) sees an order only with own rows
-// (marking.Service.CargoRows): they go to the context (markingCargoRows) for the handlers; none — 404.
+// (marking.Service.CargoRows): they go to the context (markingCargoRows) for the handlers; none — 404. While the file is
+// still being parsed in the background any change that passed these checks answers 409 to everyone, administrators too;
+// only the deletion is allowed (markingParsed).
 func (s *Server) requireMarkingFile(c *gin.Context) {
 	user := currentUser(c)
-	if user.IsAdmin() {
-		c.Next()
-		return
-	}
 	id, ok := nctID(c)
 	if !ok {
 		c.Abort()
+		return
+	}
+	if user.IsAdmin() {
+		if s.markingParsed(c, id) {
+			c.Next()
+		}
 		return
 	}
 	if user.Role == repository.RoleCargo {
@@ -185,7 +191,7 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 		}
 	case user.Role != repository.RoleImporter:
 		err = repository.ErrNotFound
-	case access.Assignee != nil && *access.Assignee == user.ID:
+	case access.Assignee != nil && *access.Assignee == user.ID && (access.Sent || access.Returned):
 		if !access.Sent && !read {
 			err = &marking.ConflictError{Message: "Заказ на доработке у клиента"}
 		} else if path := c.FullPath(); c.Request.Method == http.MethodDelete && path == "/api/marking/files/:id" || path == "/api/marking/files/:id/sheet" {
@@ -216,7 +222,28 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	c.Next()
+	if s.markingParsed(c, id) {
+		c.Next()
+	}
+}
+
+// markingParsed — заказ id можно менять: ИИ его в фоне уже не разбирает; чтение и удаление заказа — всегда. Иначе ответ 409
+// (сбой БД — 500), и цепочка прервана.
+func (s *Server) markingParsed(c *gin.Context, id int64) bool {
+	method := c.Request.Method
+	if method == http.MethodGet || method == http.MethodDelete && c.FullPath() == "/api/marking/files/:id" {
+		return true
+	}
+	parsing, err := s.marking.Parsing(c.Request.Context(), id)
+	if err == nil && parsing {
+		err = &marking.ConflictError{Message: "Файл ещё обрабатывается: дождитесь окончания"}
+	}
+	if err != nil {
+		markingError(c, err)
+		c.Abort()
+		return false
+	}
+	return true
 }
 
 // requireRoles follows requireMarking (or requireUser) on a route open only to these roles; anyone else gets 403 with message.

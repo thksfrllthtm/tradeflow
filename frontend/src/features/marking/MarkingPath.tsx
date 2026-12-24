@@ -25,7 +25,7 @@ export const Line = ({ done }: { done: boolean }) => <span className={done ? 'mk
 
 // Путь файла в шапке: «Вопросы» → «Проверка» (checkNote — «N замечаний» внутри её плашки; замечаний нет — без подписи) → остановки
 // stops (не кнопки, как и «Вопросы» без onAsks, «Проверка» без onCheck — делать там нечего; клиенту — «На модерацию», сотруднику — «Наименование» → «По правилу»).
-// disabled — идёт разбор листа или оценка по фото (таблицы нет): остановки не нажимаются.
+// disabled — идёт разбор листа или оценка по фото (таблицы нет) либо ИИ ещё обрабатывает файл: остановки не нажимаются.
 export function MarkingPath({ asks, check, stops, checkNote, disabled, onAsks, onCheck }: {
   asks: PathStop; check: PathStop
   stops: { title: string; stop: PathStop }[]

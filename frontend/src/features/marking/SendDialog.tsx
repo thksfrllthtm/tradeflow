@@ -14,10 +14,11 @@ import { dateText, newKey } from './stock/stockModel'
 // выбранных строк с кодами не вошло: коды не нанесены (у логиста — всегда 0), уже отправлены целиком.
 export type SendOf = { items: { index: number; sourceRow: number; count: number }[]; unapplied: number; shipped: number }
 
-// Окно «Отправить логистике» для строки или выбранных строк: выбор логистики (одна — выбрана сразу), одна передача на
+// Окно «Отправить логистике» для строки или выбранных строк: выбор логистики, одна передача на
 // все позиции; ошибка — в окне, успех — onSent. Пока идёт отправка, окно не закрывается.
 // Отказ 409 — на странице уже не то, что на сервере: склад и заказ перечитываются (onStale).
-// toImporter — окно логиста «Отправить импортёру»: получатели — импортёры, передача — importerShipmentsApi. Кодов у
+// toImporter — окно логиста «Отправить импортёру»: получатели — импортёры, передача — importerShipmentsApi; importerId —
+// импортёр заказа: выбран заранее, если он есть в списке. Кодов у
 // логиста меньше, чем в окне (409 с short), — количество уменьшается до остатка (строка без остатка убирается), ключ
 // повтора — новый: состав другой.
 // acting — сотрудник отправляет за клиента без входа: свои передачи он видит только по заказу.
@@ -25,7 +26,7 @@ export type SendOf = { items: { index: number; sourceRow: number; count: number 
 // коды досылаются в неё (addItems); кроме накладных, где одну из этих строк логистика уже решила (сервер ответит 409). Ключа повтора у досылки нет: ответ потерян или 409 (повтор: коды уже в накладной) —
 // накладная перечитывается, и если каждая строка в ней выросла на отправленное, это успех.
 // title — хвост заголовка вместо «строка N» или «строк: N».
-export function SendDialog({ fileId, items: initial, unapplied, shipped, title, toImporter, acting, bills, onClose, onSent, onStale }: SendOf & { fileId: number; title?: string; toImporter?: boolean; acting?: boolean; bills?: Shipment[] | null; onClose: () => void; onSent: () => void; onStale?: () => void }) {
+export function SendDialog({ fileId, items: initial, unapplied, shipped, title, toImporter, importerId, acting, bills, onClose, onSent, onStale }: SendOf & { fileId: number; title?: string; toImporter?: boolean; importerId?: number | null; acting?: boolean; bills?: Shipment[] | null; onClose: () => void; onSent: () => void; onStale?: () => void }) {
   const [cargos, setCargos] = useState<Cargo[] | null>(null)
   const [cargoId, setCargoId] = useState<number | null>(null)
   // Накладная, куда дослать (0 — новая); пропала из ждущих (перечитали передачи) — снова новая.
@@ -45,6 +46,8 @@ export function SendDialog({ fileId, items: initial, unapplied, shipped, title, 
     ;(toImporter ? importerShipmentsApi.importers() : shipmentsApi.cargos()).then((list) => {
       if (!current) return
       setCargos(list)
+      const own = toImporter && list.find((importer) => importer.id === importerId)
+      if (own) setCargoId((was) => was ?? own.id)
     }, (reason) => { if (current) setLoadError(errorMessage(reason)) })
     return () => { current = false }
   }, [toImporter])

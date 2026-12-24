@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfirmProvider } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { Employee, employeesApi } from '@/features/employees/employeesApi'
 import { User } from '@/shared/types/user'
+import { importerShipmentsApi } from './importerShipmentsApi'
 import { MarkingFile, MarkingFileSummary, markingApi } from './markingApi'
 import { MarkingListPage } from './MarkingListPage'
 
@@ -12,6 +13,7 @@ import { MarkingListPage } from './MarkingListPage'
 vi.mock('./markingApi', () => ({ markingApi: { files: vi.fn(), createFile: vi.fn(), clients: vi.fn(), deleteFile: vi.fn(), takeFile: vi.fn(), releaseFile: vi.fn(), assignFile: vi.fn() } }))
 vi.mock('@/features/employees/employeesApi', () => ({ employeesApi: { list: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
+vi.mock('./importerShipmentsApi', () => ({ importerShipmentsApi: { importers: vi.fn() } }))
 // Список логиста — свои тесты (CargoOrders.test.tsx).
 vi.mock('./CargoOrders', () => ({ CargoOrders: () => <p>Заказы логиста</p> }))
 
@@ -21,6 +23,7 @@ const importer: User = { ...admin, role: 'importer' }
 const files = vi.mocked(markingApi.files)
 const createFile = vi.mocked(markingApi.createFile)
 const clients = vi.mocked(markingApi.clients)
+const importers = vi.mocked(importerShipmentsApi.importers)
 const deleteFile = vi.mocked(markingApi.deleteFile)
 const takeFile = vi.mocked(markingApi.takeFile)
 const releaseFile = vi.mocked(markingApi.releaseFile)
@@ -59,6 +62,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/marking')
   files.mockResolvedValue(list())
   clients.mockResolvedValue([{ id: 5, name: 'ИП Сёмин' }, { id: 6, name: 'ТОО Ромашка' }])
+  importers.mockResolvedValue([{ id: 8, name: 'ТОО Импорт' }, { id: 9, name: 'Ли Импорт' }])
   deleteFile.mockResolvedValue(undefined)
   takeFile.mockResolvedValue(undefined)
   releaseFile.mockResolvedValue(undefined)
@@ -643,7 +647,7 @@ describe('MarkingListPage', () => {
       expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
     })
 
-    it('у клиента выбран файл — заказ создаётся сразу, без окна клиента; во время разбора кнопка недоступна и строка статуса; после — страница файла', async () => {
+    it('у клиента выбран файл — заказ создаётся сразу, без окна клиента; во время загрузки кнопка недоступна и строка статуса; после — заказ сверху списка, вкладка и поиск сброшены', async () => {
       const { user } = await openList({ ...admin, id: 3, role: 'client' })
       let finish: (value: MarkingFile) => void = () => undefined
       createFile.mockReturnValue(new Promise((resolve) => { finish = resolve }))
@@ -658,16 +662,69 @@ describe('MarkingListPage', () => {
       expect(createFile.mock.calls[0][1]?.clientId).toBeUndefined()
       // Значение поля сброшено — тот же файл можно выбрать снова.
       expect(fileInput().value).toBe('')
-      expect((screen.getByRole('button', { name: 'Разбираем файл…' }) as HTMLButtonElement).disabled).toBe(true)
+      expect((screen.getByRole('button', { name: 'Загружаем файл…' }) as HTMLButtonElement).disabled).toBe(true)
       expect(screen.queryByRole('button', { name: 'Создать заказ на маркировку' })).toBeNull()
       expect(screen.getByRole('status').textContent)
-        .toBe('Разбираем файл «новый.xlsx»: словарь и ИИ подбирают значения — это может занять до двух минут')
+        .toBe('Загружаем файл «новый.xlsx»: не закрывайте вкладку, пока он не загрузится')
       expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
       expect(window.location.pathname).toBe('/marking')
 
+      await user.click(within(statusTabs()).getByRole('radio', { name: /^На модерации/ }))
+      await user.type(screen.getByRole('searchbox', { name: 'Поиск заказов' }), 'обувь')
+      files.mockResolvedValue([summary({ id: 15, name: 'новый.xlsx', createdBy: 3, parsing: true }), ...list()])
       await act(async () => finish({ id: 15 } as MarkingFile))
 
-      expect(window.location.pathname).toBe('/marking/15')
+      expect(window.location.pathname).toBe('/marking')
+      expect(bodyRows()[0]).toBe('новый.xlsx')
+      expect(row('новый.xlsx').querySelector('.mkl-state-col')?.textContent).toBe('Обрабатывается')
+      expect(row('новый.xlsx').querySelector('.mkl-attention-col')?.textContent).toBe('—')
+      expect(screen.getByRole('button', { name: 'Создать заказ на маркировку' })).toBeTruthy()
+    })
+
+    it('страницу закрыли, пока файл загружался, — ответ ничего не запрашивает и никуда не переводит', async () => {
+      const { user } = await openList({ ...admin, id: 3, role: 'client' })
+      let finish: (value: MarkingFile) => void = () => undefined
+      createFile.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+      await user.upload(fileInput(), excel())
+      cleanup()
+
+      await act(async () => finish({ id: 15 } as MarkingFile))
+
+      expect(files).toHaveBeenCalledTimes(1)
+      expect(window.location.pathname).toBe('/marking')
+    })
+
+    it('есть обрабатываемый заказ — список перечитывается через 4 секунды после ответа; запоздавший ответ не затирает новый, сбой убирает следующий успешный; готов — больше не перечитывается', async () => {
+      vi.useRealTimers()
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+      const order = (parsing: boolean) => [summary({ id: 15, name: 'новый.xlsx', parsing })]
+      const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+      const state = () => row('новый.xlsx').querySelector('.mkl-state-col')?.textContent
+      files.mockResolvedValue(order(true))
+      render(<MarkingListPage user={{ ...admin, role: 'client' }} onLogout={() => undefined} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+      files.mockRejectedValueOnce(new Error('сеть недоступна'))
+      await tick()
+      expect(screen.getByRole('alert').textContent).toContain('сеть недоступна')
+      expect(state()).toBe('Обрабатывается')
+
+      let late: (value: MarkingFileSummary[]) => void = () => undefined
+      files.mockReturnValueOnce(new Promise((resolve) => { late = resolve }))
+      await tick()
+      // Ответа ещё нет — следующего запроса тоже.
+      await tick()
+      expect(files).toHaveBeenCalledTimes(3)
+      files.mockResolvedValue(order(false))
+      createFile.mockResolvedValue({ id: 15 } as MarkingFile)
+      await act(async () => { fireEvent.change(fileInput(), { target: { files: [excel()] } }) })
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(state()).toBe('Черновик')
+
+      await act(async () => late(order(true)))
+      expect(state()).toBe('Черновик')
+      await tick()
+      expect(files).toHaveBeenCalledTimes(4)
     })
 
     it('ошибка разбора — Alert под шапкой с крестиком, список виден, кнопка снова доступна', async () => {
@@ -700,7 +757,7 @@ describe('MarkingListPage', () => {
   })
 
   describe('клиент заказа', () => {
-    for (const actor of [admin, importer, { ...admin, id: 4, role: 'supplier' }] as User[]) {
+    for (const actor of [admin, importer] as User[]) {
       it(`${actor.role}: после файла — окно с именем файла; без клиента «Создать заказ» недоступна, с клиентом — createFile с clientId`, async () => {
         const { user } = await openList(actor)
         createFile.mockReturnValue(new Promise(() => undefined))
@@ -723,9 +780,42 @@ describe('MarkingListPage', () => {
         expect(createFile).toHaveBeenCalledTimes(1)
         expect(createFile).toHaveBeenCalledWith(upload, { clientId: 6 })
         expect(screen.queryByRole('dialog')).toBeNull()
-        expect(screen.getByRole('status').textContent).toContain('Разбираем файл «новый.xlsx»')
+        expect(importers).not.toHaveBeenCalled()
+        expect(screen.getByRole('status').textContent).toContain('Загружаем файл «новый.xlsx»')
       })
     }
+
+    const supplier: User = { ...admin, id: 4, role: 'supplier' }
+    const supplierDialog = () => screen.findByRole('dialog', { name: 'Клиент и импортёр' })
+
+    it('поставщик: «Создать заказ» — только когда выбраны и клиент, и импортёр', async () => {
+      const { user } = await openList(supplier)
+      createFile.mockReturnValue(new Promise(() => undefined))
+      const upload = excel()
+      await user.upload(fileInput(), upload)
+
+      const dialog = await supplierDialog()
+      await user.selectOptions(await within(dialog).findByLabelText('Клиент'), 'ТОО Ромашка')
+      expect(createButton(dialog).disabled).toBe(true)
+      await user.selectOptions(within(dialog).getByLabelText('Импортёр'), 'Ли Импорт')
+      await user.click(createButton(dialog))
+
+      expect(createFile).toHaveBeenCalledWith(upload, { clientId: 6, importerId: 9 })
+    })
+
+    it('поставщик: один импортёр выбран сразу; импортёров нет — подсказка', async () => {
+      importers.mockResolvedValueOnce([{ id: 8, name: 'ТОО Импорт' }]).mockResolvedValueOnce([])
+      const { user } = await openList(supplier)
+      await user.upload(fileInput(), excel())
+      const dialog = await supplierDialog()
+      expect((await within(dialog).findByLabelText('Импортёр') as HTMLSelectElement).value).toBe('8')
+      await user.click(within(dialog).getByRole('button', { name: 'Отмена' }))
+
+      await user.upload(fileInput(), excel())
+      const empty = await supplierDialog()
+      expect(await within(empty).findByText('Импортёров пока нет — попросите администратора добавить импортёра')).toBeTruthy()
+      expect(createButton(empty).disabled).toBe(true)
+    })
 
     it('«Отмена» — окно закрыто, на сервер ничего не уходит', async () => {
       const { user } = await openList()
@@ -978,8 +1068,19 @@ describe('MarkingListPage: закрепление заказов за импор
     expect(within(importerCell('готов.xlsx')).queryByRole('button')).toBeNull()
   })
 
-  it('клиент, поставщик и модератор: ни переключателя, ни столбца «Импортёр» — все заказы', async () => {
-    for (const actor of [{ ...admin, id: 3, role: 'client' }, { ...admin, id: 3, role: 'supplier' }, { ...admin, id: 3, role: 'moderator' }] as User[]) {
+  it('поставщик: столбец «Импортёр» — компания просто текстом, нет — «—»; переключателя списков нет', async () => {
+    files.mockResolvedValue([summary({ id: 41, name: 'с импортёром.xlsx', createdBy: 3, importerId: 8, importerName: 'ТОО Импорт' }), summary({ id: 42, name: 'старый.xlsx', createdBy: 3 })])
+    await openList({ ...admin, id: 3, role: 'supplier' }, 'старый.xlsx')
+    expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).toContain('Импортёр')
+    expect(importerCell('с импортёром.xlsx').textContent).toBe('ТОО Импорт')
+    expect(importerCell('старый.xlsx').textContent).toBe('—')
+    expect(within(importerCell('с импортёром.xlsx')).queryByRole('combobox')).toBeNull()
+    expect(scopeGroup()).toBeNull()
+    expect(employees).not.toHaveBeenCalled()
+  })
+
+  it('клиент и модератор: ни переключателя, ни столбца «Импортёр» — все заказы', async () => {
+    for (const actor of [{ ...admin, id: 3, role: 'client' }, { ...admin, id: 3, role: 'moderator' }] as User[]) {
       await openList(actor, 'свой.xlsx')
       expect(scopeGroup()).toBeNull()
       expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).not.toContain('Импортёр')
@@ -996,7 +1097,8 @@ describe('MarkingListPage: закрепление заказов за импор
     for (const actor of [{ ...admin, id: 3, role: 'client' }, { ...admin, id: 3, role: 'supplier' }] as User[]) {
       await openList(actor, 'партия.xlsx')
       const heads = screen.getAllByRole('columnheader').map((head) => head.textContent?.replace(/\u00AD/g, ''))
-      expect(heads.slice(7, 12)).toEqual(['Коды нанесены', 'Отправлено логистике', 'Принято логистикой', 'У импортёра', 'Введено в оборот'])
+      const from = heads.indexOf('Коды нанесены') // у поставщика перед ним ещё «Импортёр»
+      expect(heads.slice(from, from + 5)).toEqual(['Коды нанесены', 'Отправлено логистике', 'Принято логистикой', 'У импортёра', 'Введено в оборот'])
       expect(stageCells('партия.xlsx').slice(5)).toEqual(['4 100%', '3 75%', '1 25%', '0 0%', '0 0%'])
       expect(stageTips('партия.xlsx').slice(5, 8)).toEqual(['Отправлено логистике: 4 из 4 строк', 'Принято логистикой: 3 из 4 строк · частично: 1', 'У импортёра: 1 из 4 строк · частично: 2'])
       for (const old of ['Коды высланы', 'Введены в оборот', 'В обороте', 'Передано клиенту']) expect(document.querySelector('table')?.textContent).not.toContain(old)
@@ -1019,6 +1121,12 @@ describe('MarkingListPage: закрепление заказов за импор
     })
     const pick = (name: string) => within(importerCell(name)).queryByRole('combobox') as HTMLSelectElement | null
     const optionsOf = (select: HTMLSelectElement) => [...select.options].map((option) => option.textContent)
+
+    it('пока файл обрабатывается, импортёра не сменить', async () => {
+      files.mockResolvedValue([summary({ id: 15, name: 'новый.xlsx', createdBy: 4, importerId: 8, importerName: 'ТОО Импорт', parsing: true })])
+      await openList(admin, 'новый.xlsx')
+      await vi.waitFor(() => expect(pick('новый.xlsx')?.disabled).toBe(true))
+    })
 
     it('по умолчанию «Все»; выбор импортера — у свободных и принятых заказов, у своего заказа импортера и черновика — текст', async () => {
       await openList(admin, 'свой.xlsx')

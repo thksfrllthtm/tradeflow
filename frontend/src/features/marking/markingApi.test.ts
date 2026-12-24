@@ -51,23 +51,22 @@ describe('markingApi.saveFile', () => {
   })
 })
 
-describe('markingApi.takeCreated', () => {
-  it('ответ создания (с итогом ИИ) забирается один раз и только по своему id', async () => {
-    fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [],
-      ai: { used: [], error: 'таймаут DeepSeek' } }, 201))
-    await markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'))
-
-    expect(markingApi.takeCreated(13)).toBeUndefined()
-    expect(markingApi.takeCreated(12)).toMatchObject({ id: 12, ai: { used: [], error: 'таймаут DeepSeek' } })
-    expect(markingApi.takeCreated(12)).toBeUndefined()
-  })
-})
-
 describe('markingApi.file', () => {
   it('404 — ошибка со status 404 и понятным текстом', async () => {
     fetchMock.mockResolvedValue(json({ error: { message: 'not found' } }, 404))
 
     await expect(markingApi.file(12)).rejects.toMatchObject({ status: 404, message: 'Файл не найден: его удалили или ссылка неверная' })
+  })
+
+  it('пока файл обрабатывается, у ячеек-вопросов нет пояснения («ИИ не ответил»); обработан — есть', async () => {
+    const rows = [{ sourceRow: 2, cells: { kind: { source: 'кеды', value: '', status: 'ask', note: 'ИИ не ответил' }, size: { source: '36', value: '36', status: 'fixed', note: 'исправлено' } } }]
+    const notes = async (parsing: boolean) => {
+      fetchMock.mockResolvedValue(json({ id: 12, rows, parsing }))
+      const { cells } = (await markingApi.file(12)).rows[0]
+      return [cells.kind.note, cells.size.note]
+    }
+    expect(await notes(true)).toEqual([undefined, 'исправлено'])
+    expect(await notes(false)).toEqual(['ИИ не ответил', 'исправлено'])
   })
 
   it('старый сервер без новых полей — запасные значения', async () => {
@@ -134,7 +133,7 @@ describe('markingApi.files', () => {
 
     expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, waiting: 0, ask: 0, checked: false, remarks: 0,
       checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0,
-      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', clientId: null, clientName: '', createdAt: '', updatedAt: '', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, clientNoLogin: false, marksOpened: false, clientWaiting: 0, importerId: null, importerName: '', free: false }])
+      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', clientId: null, clientName: '', createdAt: '', updatedAt: '', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, clientNoLogin: false, marksOpened: false, clientWaiting: 0, parsing: false, importerId: null, importerName: '', free: false }])
   })
 
   it('кто ведёт заказ и свободен ли он — из ответа', async () => {
@@ -228,16 +227,18 @@ describe('markingApi.createFile', () => {
     const form = request.body as FormData
     expect((form.get('file') as File).name).toBe('заказ.xlsx')
     expect(form.has('clientId')).toBe(false)
+    expect(form.has('importerId')).toBe(false)
     expect(form.get('sheet')).toBe('Лист1')
   })
 
-  it('clientId — полем формы вместе с листом', async () => {
+  it('clientId и importerId — полями формы вместе с листом', async () => {
     fetchMock.mockResolvedValue(json({ id: 12, fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1', fields: [], rows: [] }, 201))
 
-    await markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'), { sheet: 'Лист1', clientId: 5 })
+    await markingApi.createFile(new File(['xlsx'], 'заказ.xlsx'), { sheet: 'Лист1', clientId: 5, importerId: 8 })
 
     const form = sent().body as FormData
     expect(form.get('clientId')).toBe('5')
+    expect(form.get('importerId')).toBe('8')
     expect(form.get('sheet')).toBe('Лист1')
   })
 

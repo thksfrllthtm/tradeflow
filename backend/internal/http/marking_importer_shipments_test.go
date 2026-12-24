@@ -542,7 +542,7 @@ func TestMarkingImporterShipmentUndoHTTP(t *testing.T) {
 }
 
 // Права на 8 маршрутов склада карго и передач импортёру: карго — склад, импортёры, отправка, по ключу (ключа нет —
-// 404); импортёру — список, принять, отклонить, отменить приёмку (ждущую — 409); клиенту, модератору, администратору и инвойсеру — 403,
+// 404); список импортёров — ещё и поставщику; импортёру — список, принять, отклонить, отменить приёмку (ждущую — 409); клиенту, поставщику, модератору, администратору и инвойсеру — 403,
 // данные не меняются; без входа — 401.
 func TestMarkingImporterShipmentRoutesAccess(t *testing.T) {
 	routes := []struct {
@@ -551,7 +551,7 @@ func TestMarkingImporterShipmentRoutesAccess(t *testing.T) {
 		code               int
 	}{
 		{http.MethodGet, "/api/marking/cargo-stock", "", []string{repository.RoleCargo}, http.StatusOK},
-		{http.MethodGet, "/api/marking/importers", "", []string{repository.RoleCargo}, http.StatusOK},
+		{http.MethodGet, "/api/marking/importers", "", []string{repository.RoleCargo, repository.RoleSupplier}, http.StatusOK},
 		{http.MethodPost, "/api/marking/importer-shipments", `[{"fileId":{file},"sourceRow":6,"count":1}]`, []string{repository.RoleCargo}, http.StatusCreated},
 		{http.MethodGet, "/api/marking/importer-shipments/by-key/missing", "", []string{repository.RoleCargo}, http.StatusNotFound},
 		{http.MethodGet, "/api/marking/importer-shipments", "", []string{repository.RoleImporter}, http.StatusOK},
@@ -560,7 +560,7 @@ func TestMarkingImporterShipmentRoutesAccess(t *testing.T) {
 		{http.MethodPost, importerShipmentPath(1, "undo"), "", []string{repository.RoleImporter}, http.StatusConflict},
 	}
 	users := map[string]int64{repository.RoleClient: shipClient, repository.RoleCargo: shipCargo, repository.RoleImporter: shipImporter,
-		repository.RoleModerator: 4, repository.RoleAdmin: 5, repository.RoleInvoicer: 10}
+		repository.RoleModerator: 4, repository.RoleAdmin: 5, repository.RoleInvoicer: 10, repository.RoleSupplier: 11}
 	for _, route := range routes {
 		for role, user := range users {
 			repo, id := cargoOrder(t)
@@ -637,6 +637,7 @@ func TestMarkingImporterShipmentFlow(t *testing.T) {
 	if got := cargoStock(t, repo, shipCargo); !maps.Equal(got, map[int][3]int{5: {3, 0, 0}, 6: {2, 0, 0}}) {
 		t.Errorf("склад карго до отправки: %v", got)
 	}
+	delete(repo.users, orderImporter)
 	response := markingGet(cargo, "/api/marking/importers")
 	if response.Code != http.StatusOK || response.Body.String() != `{"importers":[{"id":3,"name":"petr@test"},{"id":2,"name":"Иван"}]}` {
 		t.Errorf("импортёры: %d %s", response.Code, response.Body.String())

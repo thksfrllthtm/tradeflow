@@ -104,6 +104,26 @@ const button = (name: string) => screen.getByRole('button', { name: (text) => pl
 const search = () => screen.getByRole('searchbox', { name: 'Поиск заказов' })
 const dialog = () => within(screen.getByRole('dialog'))
 
+describe('CargoOrders: импортёр заказа', () => {
+  it.each([[9, 'ТОО Импорт'], [77, undefined], [null, undefined]])('импортёр заказа %s — выбран заранее, если он есть в списке', async (importerId, name) => {
+    files.mockResolvedValue([file(5, 'ТОО Алтын', 2, { accepted: 2, importerId })])
+    const actor = await openAll()
+    await actor.click(button('Отправить заказ: накладная № 85'))
+    await dialog().findByRole('radio', { name: 'ТОО Импорт' })
+    expect(dialog().queryAllByRole('radio', { checked: true }).map((one) => one.closest('label')?.textContent)).toEqual(name ? [name] : [])
+  })
+
+  it('логист выбрал другого — коды уходят выбранному, а не импортёру заказа', async () => {
+    files.mockResolvedValue([file(5, 'ТОО Алтын', 2, { accepted: 2, importerId: 9 })])
+    const actor = await openAll()
+    await actor.click(button('Отправить заказ: накладная № 85'))
+    await actor.click(await dialog().findByRole('radio', { name: 'Ли Импорт' }))
+    await actor.click(dialog().getByRole('button', { name: 'Отправить' }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0][0]).toBe(10)
+  })
+})
+
 describe('CargoOrders: таблица', () => {
   it('столбцы, подписи поиска и вкладок; ждущие первыми, дальше — как отдал сервер, отклонённый целиком — в конце; создания и подзаголовка нет', async () => {
     await openAll()

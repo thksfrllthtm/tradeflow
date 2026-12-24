@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, RowReject, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, lockedChange, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, selectOptions, stepAsk, toClipboardText, NO_CODES, waybillGroups } from './markingGroups'
+import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, cellHint, parseCount, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, RowReject, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, lockedChange, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, selectOptions, stepAsk, toClipboardText, NO_CODES, waybillGroups } from './markingGroups'
 import { Shipment, ShipmentItem } from './shipmentsApi'
 
 const fields = [
@@ -1060,6 +1060,11 @@ describe('clearToAsk', () => {
     expect(clearToAsk(before, 'name').cells.name).toEqual({ source: '', value: '', status: 'ok' })
     expect(clearToAsk(before, 'article').cells.article).toEqual({ source: 'A-1', value: '', status: 'ask' })
   })
+
+  it('высота каблука необязательна: очистка — пустая ok-ячейка, не вопрос', () => {
+    const before: MarkingRow = { sourceRow: 2, cells: { heel: cell('3', '3 см', 'fixed', { by: BY_HUMAN }) } }
+    expect(clearToAsk(before, 'heel').cells.heel).toEqual({ source: '3', value: '', status: 'ok' })
+  })
 })
 
 describe('пересчёт количеств при ответе', () => {
@@ -1298,30 +1303,6 @@ describe('fillRows', () => {
     expect(none.result).toBe(before)
     expect([none.filled, none.skipped]).toEqual([0, 1])
     expect(fillRows(before, 'upper', [], 'Текстиль')).toEqual({ result: before, filled: 0, skipped: 0 })
-  })
-
-  it('поле правила — заполняются только вопросы, остальные ячейки не трогаются и идут в пропущенные', () => {
-    const before = { ...result([
-      { document: cell('', '', 'ask') },
-      { document: cell('', 'ЕАЭС RU Д-1', 'ok', { by: 'правило' }) },
-      { document: cell('', '36–37: 1; 40–45: ?', 'ask', { note: 'нет правила для 40–45' }) },
-      { document: cell('', 'ЕАЭС RU Д-2', 'fixed', { by: BY_HUMAN }) },
-      { document: cell('', '', 'ok') },
-    ]), fields: [...fields, { key: 'document', title: 'Документ соответствия', rule: true }] }
-    const { result: next, filled, skipped } = fillRows(before, 'document', [0, 1, 2, 3, 4], 'ЕАЭС RU Д-3')
-    expect([filled, skipped]).toEqual([2, 3])
-    expect(next.rows[0].cells.document).toEqual({ source: '', value: 'ЕАЭС RU Д-3', status: 'fixed', by: 'человек' })
-    expect(next.rows[2].cells.document).toEqual({ source: '', value: 'ЕАЭС RU Д-3', status: 'fixed', by: 'человек', note: 'нет правила для 40–45' })
-    expect(next.rows[1]).toBe(before.rows[1])
-    expect(next.rows[3]).toBe(before.rows[3])
-    expect(next.rows[4]).toBe(before.rows[4])
-  })
-
-  it('поле правила без вопросов среди выбранных — тот же объект', () => {
-    const before = { ...result([{ document: cell('', 'ЕАЭС RU Д-1', 'ok', { by: 'правило' }) }]),
-      fields: [...fields, { key: 'document', title: 'Документ соответствия', rule: true }] }
-    expect(fillRows(before, 'document', [0], 'X')).toEqual({ result: before, filled: 0, skipped: 1 })
-    expect(fillRows(before, 'document', [0], 'X').result).toBe(before)
   })
 
   it('не мутирует исходный объект', () => {
@@ -1706,6 +1687,74 @@ describe('waybillGroups', () => {
     expect(waybillGroups(file, [shipment(4, 13, [item(2, 1)], 'accepted'), shipment(5, 14, [item(3, 1)], 'rejected')], null).map(({ id, indexes, accepted }) => [id, indexes, accepted]))
       .toEqual([[4, [0], 1], [0, [1], 0]])
   })
+})
+
+describe('parseCount', () => {
+  it.each<[string, number | null]>([
+    ['4', 4], [' 1 200 ', 1200], ['0', 0], ['8.0', 8], ['16,00', 16], ['1000000', 1_000_000],
+    ['', null], ['4 шт', null], ['-4', null], ['1,5', null], ['1,000', null], ['1000001', null],
+  ])('«%s» → %s — как на сервере', (text, n) => expect(parseCount(text)).toBe(n))
+})
+
+describe('cellHint', () => {
+  const row = (boxes: string, pairsPerBox: string, totalPairs: string) => result([{
+    boxes: cell('', boxes, 'ok'), pairsPerBox: cell('', pairsPerBox, 'ok'), totalPairs: cell('', totalPairs, 'ok'),
+  }]).rows[0]
+  // Строки подсказки после первой (формата); ✓ и ! — тон.
+  const sizes = (text: string, of?: MarkingRow, many?: boolean) => {
+    const [format, ...rest] = cellHint('sizes', text, of, many)
+    expect(format).toEqual({ text: 'Размер-пары через запятую' })
+    return rest.map((line) => `${line.tone === 'ok' ? '✓ ' : line.tone === 'warn' ? '! ' : ''}${line.text}`)
+  }
+  const unread = ['! Не понятно, сколько пар каждого размера. Напишите так: 40-1, 41-2, 42-1']
+  const three = '40 — 1 пара · 41 — 2 пары · 42 — 1 пара'
+
+  it.each<[string, string, MarkingRow | undefined, string[]]>([
+    ['пусто — пример', ' ', undefined, ['Например: 40-1, 41-2, 42-1']],
+    ['сумма — итого', '40-1, 41-2, 42-1', row('1', '4', '4'), [three, '✓ Всего 4, как в «Итого пар»']],
+    ['сумма × коробки — итого', '40-1, 41-2, 42-1', row('2', '4', '8'), [three, '✓ В коробке 4, коробок 2 — итого 8']],
+    ['не сходится', '40-1, 41-4', row('1', '4', '4'), ['40 — 1 пара · 41 — 4 пары', '! По размерам 5 пар, а итого 4']],
+    ['итого пусто', '40-1, 41-2, 42-1', row('2', '4', ''), [three, 'Всего 4 пары']],
+    ['итого не число', '40-5', row('', '', '4 шт'), ['40 — 5 пар', 'Всего 5 пар']],
+    ['сдвоенный', '40-41-4', undefined, ['40-41 — 4 пары', 'Всего 4 пары']],
+    ['длинное тире, пробелы, дробный, лишняя запятая', '36 – 2,37.5—1,', undefined, ['36 — 2 пары · 37.5 — 1 пара', 'Всего 3 пары']],
+    ['похоже на диапазон', '36–41', row('1', '6', '6'), unread],
+    ['похоже на диапазон, но сошлось с итого', '36–41', row('', '', '41'), ['36 — 41 пара', '✓ Всего 41, как в «Итого пар»']],
+    ['похоже на диапазон, но сошлось с парами в коробке', '36-41', row('2', '41', '82'), ['36 — 41 пара', '✓ В коробке 41, коробок 2 — итого 82']],
+    ['количество больше 50 — не диапазон', '36-60', undefined, ['36 — 60 пар', 'Всего 60 пар']],
+    ['диапазон', '40-42', undefined, unread],
+    ['без количества', '40', undefined, unread],
+    ['другой знак', '40=1', undefined, unread],
+    ['количество 0', '40-0', undefined, unread],
+    ['размер вне 10–50', '51-1', undefined, unread],
+    ['не читается одна часть', '40-1, 41', undefined, unread],
+  ])('размерный ряд: %s', (_name, text, of, lines) => expect(sizes(text, of)).toEqual(lines))
+
+  it('ответ в несколько строк — без сверки с итого и коробками; «36-41» — по открытой строке', () => {
+    expect(sizes('40-1, 41-4', row('1', '4', '4'), true)).toEqual(['40 — 1 пара · 41 — 4 пары', 'Всего 5 пар'])
+    expect(sizes('36-41', row('1', '41', '41'), true)).toEqual(['36 — 41 пара', 'Всего 41 пара'])
+    expect(cellHint('totalPairs', '', row('1', '4', ''), true)).toEqual([{ text: 'Коробки × пары в коробке' }])
+  })
+
+  it('количества: пояснение, у итого — по числам строки; не число — предупреждение; у прочих полей подсказки нет', () => {
+    expect(cellHint('totalPairs', '4', row('1', '4', '4'))).toEqual([{ text: 'Коробки × пары в коробке: 1 × 4 = 4' }])
+    expect(cellHint('totalPairs', '', row('1', '', ''))).toEqual([{ text: 'Коробки × пары в коробке' }])
+    for (const key of ['boxes', 'pairsPerBox', 'totalPairs']) expect(cellHint(key, '4 шт')).toEqual([{ text: 'Нужно число, например: 4', tone: 'warn' }])
+    expect(cellHint('boxes', '8.0')).toEqual([{ text: 'Сколько коробок в этой строке, только число' }])
+    expect(cellHint('brand', '')).toEqual([])
+  })
+
+  it('столбцы правила: формат и пример; код не того вида — предупреждение, «?» сервера — нет', () => {
+    const last = (key: string, text: string) => { const line = cellHint(key, text).at(-1); return `${line?.tone === 'warn' ? '! ' : ''}${line?.text}` }
+    expect(last('document', '')).toBe('Вид, номер и срок. Например: Декларация ЕАЭС № …, 10.07.2026 – 13.07.2028')
+    expect(last('producer', 'x')).toBe('Название точно как в правиле, иначе на сайт не попадут его налоговый номер и адрес')
+    for (const ok of ['', ' 15.20.13 ']) expect(last('kpved', ok)).toBe('Шесть цифр с точками. Например: 15.20.13')
+    for (const bad of ['152013', '15.20.1']) expect(last('kpved', bad)).toBe('! Нужен код вида 15.20.13')
+    for (const ok of ['', '10001076']) expect(last('gpc', ok)).toBe('Восемь цифр. Например: 10001076')
+    expect(last('gpc', '1000107')).toBe('! Нужно 8 цифр, например: 10001076')
+    expect(cellHint('tnved', '')).toEqual([])
+  })
+
 })
 
 describe('initialFields', () => {

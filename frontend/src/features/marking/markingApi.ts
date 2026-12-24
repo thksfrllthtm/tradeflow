@@ -1,4 +1,5 @@
 import { request } from '@/shared/api/client'
+import { RuleGroup } from '../markingRules/markingRulesApi'
 
 // Ячейка результата: source — что было в файле; status: ok — подошло как есть, fixed — исправил словарь,
 // прошлое решение человека или пересчёт, ai — решил ИИ (by — модели), ask — нужен человек (options — варианты,
@@ -32,20 +33,23 @@ export type MarkingResult = { fileName: string; sheets: string[]; sheet: string;
 // сочетаний проверил ИИ; stale — после проверки таблицу изменили, нужно проверить заново (нет — false).
 export type MarkingRemark = { rows: number[]; field: string; text: string; suggestion?: string; byPhoto?: boolean }
 export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: MarkingAI; stale?: boolean }
-// Кто ведёт заказ: importerId, importerName — принявший его импортер или сам владелец-импортер (нет — null и '');
-// free — отправлен на модерацию, владелец не импортер и никто не взял. Клиенту сервер отдаёт null и '', а free —
-// настоящий (в файле: можно вернуть на правку).
+// Готовые тексты документа и производителя — как их ставит правило ('' — не заданы).
+export type MarkingRuleValues = { groups: RuleGroup[]; adult: { document: string; producer: string }; child: { document: string; producer: string } }
+// Кто ведёт заказ: importerId, importerName — принявший его импортер (у заказа поставщика — выбранный при создании) или
+// сам владелец-импортер (нет — null и ''); free — отправлен на модерацию, владелец не импортер и никто не взял. Клиенту
+// сервер отдаёт null и '', а free — настоящий (в файле: можно вернуть на правку).
 export type MarkingAssignee = { importerId: number | null; importerName: string; free: boolean }
 // Сколько кодов строки дошло до каждого шага: отправлено логистике, принято логистикой, принято импортёром, введено
 // в оборот (вместе с переданными дальше), у клиента; clientWaiting — передано клиенту и ждёт его приёмки (нет — 0).
 export type CodePath = { shipped: number; accepted: number; importer: number; circulated: number; handed: number; clientWaiting?: number }
-// Файл на сервере: таблица (ai — итог ИИ при разборе, при повторном открытии пустой), последняя проверка (null — не
+// Файл на сервере: таблица (ai — итог ИИ при разборе, до первой проверки), последняя проверка (null — не
 // проверяли; remarks — только неразобранные), хранится ли исходный Excel (без него лист не сменить),
 // sent — заказ отправлен на модерацию (клиенту-владельцу — только чтение, пока импортер не вернёт); createdBy — id
 // владельца (null — нет); returnedAt — когда вернули на доработку (null — не возвращали или отправлен снова);
 // updatedAt — когда заказ последний раз сохраняли (старый сервер не присылает — пусто). clientNoLogin — клиент заказа сам
 // войти не может (нет входа или отключён): коды за него наносит и отправляет сотрудник (клиенту и логисту — false);
-// shippedRows — строки (sourceRow), хоть один код которых в передаче логистике (старый сервер — нет поля).
+// shippedRows — строки (sourceRow), хоть один код которых в передаче логистике (старый сервер — нет поля);
+// parsing — ИИ ещё подбирает значения: сервер отклоняет любое изменение заказа, кроме удаления (409; старый сервер — false).
 export type MarkingFile = MarkingResult & {
   id: number
   check: MarkingCheck | null
@@ -56,6 +60,8 @@ export type MarkingFile = MarkingResult & {
   rulesApplied: boolean
   // Реквизиты производителей из правила — для «Скопировать для сайта» (только сотруднику; старый сервер и клиент — нет).
   producers?: { name: string; taxId: string; address: string }[]
+  // Значения правила для ручного заполнения его столбцов — и до «Заполнить по правилу» (клиенту, поставщику и логисту — нет).
+  rule?: MarkingRuleValues
   sent: boolean
   createdBy: number | null
   returnedAt: string | null
@@ -74,6 +80,7 @@ export type MarkingFile = MarkingResult & {
   codePath: Record<number, CodePath>
   clientNoLogin?: boolean
   shippedRows?: number[]
+  parsing?: boolean
 } & MarkingAssignee
 // Строка списка файлов (заказ): rows — строк, ready — строк без вопросов, ask — ячеек
 // с вопросом, checked — проверку запускали, checkedRows — строк проверено программой, remarks — неразобранных замечаний;
@@ -88,7 +95,7 @@ export type MarkingFile = MarkingResult & {
 // Логистике (cargo) rows — строк из её передач (кроме отклонённых), cargoWaiting — из них ждут её приёмки
 // (остальным и старому серверу — 0); этапы — по её кодам. holdsCodes — импортёр держит коды этого заказа, даже если ведёт его
 // не он (остальным и старому серверу — false). clientNoLogin — как в файле; marksOpened — маркировки открыты клиенту;
-// clientWaiting — строк, все или часть кодов которых ждут приёмки клиентом заказа.
+// clientWaiting — строк, все или часть кодов которых ждут приёмки клиентом заказа; parsing — как в файле.
 export type MarkingFileSummary = {
   id: number
   name: string
@@ -129,6 +136,7 @@ export type MarkingFileSummary = {
   clientNoLogin?: boolean
   marksOpened?: boolean
   clientWaiting?: number
+  parsing?: boolean
 } & MarkingAssignee
 // Переключатели моделей ИИ маркировок; available: false — у сервера нет ключа. models — из чего можно выбрать
 // модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
@@ -148,23 +156,24 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   shipped: item.shipped ?? 0, shippedPart: item.shippedPart ?? 0, accepted: item.accepted ?? 0, acceptedPart: item.acceptedPart ?? 0, importer: item.importer ?? 0, importerPart: item.importerPart ?? 0,
   circulated: item.circulated ?? 0, circulatedPart: item.circulatedPart ?? 0, handed: item.handed ?? 0, handedPart: item.handedPart ?? 0, applied: item.applied ?? 0,
   cargoWaiting: item.cargoWaiting ?? 0, holdsCodes: item.holdsCodes ?? false,
-  clientNoLogin: item.clientNoLogin ?? false, marksOpened: item.marksOpened ?? false, clientWaiting: item.clientWaiting ?? 0,
+  clientNoLogin: item.clientNoLogin ?? false, marksOpened: item.marksOpened ?? false, clientWaiting: item.clientWaiting ?? 0, parsing: item.parsing ?? false,
   importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
 })
 
+// ИИ ещё подбирает значения (parsing): пояснение ячейки-вопроса («ИИ не ответил») пока неправда — не показываем нигде.
+const withoutAskNotes = (rows: MarkingRow[]) => rows.map((row) => ({ ...row, cells: Object.fromEntries(Object.entries(row.cells)
+  .map(([key, cell]) => [key, cell.status === 'ask' ? { ...cell, note: undefined } : cell])) }))
+
 const file = (body: MarkingFile): MarkingFile => ({
-  ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
+  ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.parsing ? withoutAskNotes(body.rows ?? []) : body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
   check: body.check ?? null, hasSource: body.hasSource ?? false,
   photoKinds: body.photoKinds ?? true, rulesApplied: body.rulesApplied ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null,
   clientOrder: body.clientOrder ?? false, marksOpenedAt: body.marksOpenedAt ?? null, createdByName: body.createdByName ?? '', clientId: body.clientId ?? null, clientName: body.clientName ?? '', createdAt: body.createdAt ?? '', updatedAt: body.updatedAt ?? '',
   importerId: body.importerId ?? null, importerName: body.importerName ?? '', free: body.free ?? false, codePath: body.codePath ?? {},
-  clientNoLogin: body.clientNoLogin ?? false, shippedRows: body.shippedRows ?? [],
+  clientNoLogin: body.clientNoLogin ?? false, shippedRows: body.shippedRows ?? [], parsing: body.parsing ?? false,
 })
 
 const filePath = (id: number) => `/api/marking/files/${id}`
-
-// Только что созданный файл (с итогом ИИ, которого нет в GET): страница файла забирает его один раз вместо GET.
-let created: MarkingFile | null = null
 
 // Маркировки (только администратор): Excel поставщика → строки в порядке столбцов m-ark.asia; каждый файл хранится на сервере.
 export const markingApi = {
@@ -173,25 +182,19 @@ export const markingApi = {
   clients: () => request<MarkingClient[]>('/api/marking/clients').then((list) => Array.isArray(list) ? list : []),
   // Клиент созданного заказа — сотруднику; уже не сменить (заказ создал он сам, маркировки открыты, коды отправлены) — 409.
   setClient: (id: number, clientId: number) => request<void>(`${filePath(id)}/client`, { method: 'PUT', body: JSON.stringify({ clientId }) }),
-  // Новый заказ. clientId — клиент заказа: обязателен всем, кроме клиента (у него сервер берёт его самого).
-  // Разбор (словарь, ИИ, фото) идёт до двух минут; ответ — уже сохранённый файл.
-  createFile: async (upload: File, { sheet, clientId }: { sheet?: string; clientId?: number } = {}): Promise<MarkingFile> => {
+  // Новый заказ. clientId — клиент заказа: обязателен всем, кроме клиента (у него сервер берёт его самого); importerId —
+  // импортёр: обязателен поставщику, остальным не нужен. Ответ — сохранённый файл сразу после чтения таблицы; значения ИИ
+  // подбирает в фоне (parsing).
+  createFile: async (upload: File, { sheet, clientId, importerId }: { sheet?: string; clientId?: number; importerId?: number } = {}): Promise<MarkingFile> => {
     const form = new FormData()
     form.append('file', upload)
     if (sheet) form.append('sheet', sheet)
     if (clientId !== undefined) form.append('clientId', String(clientId))
+    if (importerId !== undefined) form.append('importerId', String(importerId))
     const response = await fetch('/api/marking/files', { method: 'POST', credentials: 'include', body: form })
     const body = await response.json().catch(() => ({})) as MarkingFile & { error?: { message?: string } }
     if (!response.ok) throw new Error(body.error?.message ?? 'Не удалось разобрать файл')
-    created = file(body)
-    return created
-  },
-  // Ответ создания этого файла, если его ещё не забрали; второй раз — undefined (обычное открытие — через file).
-  takeCreated: (id: number): MarkingFile | undefined => {
-    if (created?.id !== id) return undefined
-    const taken = created
-    created = null
-    return taken
+    return file(body)
   },
   // Нет такого файла — ошибка со status 404 и понятным текстом (удалили или ссылка неверная).
   file: (id: number) => request<MarkingFile>(filePath(id)).then(file, (reason: Error & { status?: number }) => {

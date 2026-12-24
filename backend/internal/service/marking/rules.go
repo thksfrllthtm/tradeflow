@@ -91,6 +91,27 @@ type Rules struct {
 	Child  RuleProfile `json:"child"`
 }
 
+// RuleValues — значения правила для выбора в окошке ячейки правила (FileView): коды по сочетаниям и готовые тексты
+// документа и производителя, как их ставит правило ("" — не заданы).
+type RuleValues struct {
+	Groups []RuleGroup       `json:"groups"`
+	Adult  RuleProfileValues `json:"adult"`
+	Child  RuleProfileValues `json:"child"`
+}
+
+type RuleProfileValues struct {
+	Document string `json:"document"`
+	Producer string `json:"producer"`
+}
+
+func (r Rules) values() *RuleValues {
+	profile := func(p RuleProfile) RuleProfileValues {
+		document, producer := profileCells(p, "")
+		return RuleProfileValues{Document: document.Value, Producer: producer.Value}
+	}
+	return &RuleValues{Groups: append([]RuleGroup{}, r.Groups...), Adult: profile(r.Adult), Child: profile(r.Child)}
+}
+
 //go:embed rules.json
 var rulesJSON []byte
 

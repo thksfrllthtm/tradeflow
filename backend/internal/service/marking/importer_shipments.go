@@ -45,7 +45,7 @@ func (s *Service) CargoStock(ctx context.Context, cargoID int64) ([]repository.M
 	return stock, nil
 }
 
-// Importers — кому карго может отправить коды: действующие импортёры по имени.
+// Importers — кому карго может отправить коды и кого поставщик выбирает импортёром заказа: действующие импортёры по имени.
 func (s *Service) Importers(ctx context.Context) ([]repository.MarkingImporter, error) {
 	return s.files.MarkingImporters(ctx)
 }

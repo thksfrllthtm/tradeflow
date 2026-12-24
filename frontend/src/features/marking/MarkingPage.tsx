@@ -22,10 +22,12 @@ import { BeforeNavigate, beforeNavigateEvent, navigate, paths } from '@/shared/r
 import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/shared/types/user'
 import { AcceptBillDialog } from './AcceptBillDialog'
 import { ClientDialog } from './ClientDialog'
-import { CodePath, MarkingCell, MarkingCheck, MarkingClient, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingStage, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, CODE_KEYS, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, RemarkGroup, RowFilter, RowReject, RowStage, applyEdit, applyToRows, askByField, askGroups, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, lockedChange, matchesColumnFilter, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText, upperFirst, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
+import { CodePath, MarkingAI, MarkingCell, MarkingCheck, MarkingClient, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingRuleValues, MarkingStage, markingApi } from './markingApi'
+import { AskGroup, BY_CALC, CODE_KEYS, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, HintLine, RemarkGroup, RowFilter, RowReject, RowStage, applyEdit, applyToRows, askByField, askGroups, cellHint, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, groupRemarks, initialFields, isByRule, isGreenFix, lockedChange, matchesColumnFilter, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText, upperFirst, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
 import { MarkingPath } from './MarkingPath'
-import { marksReady, orderBadge, orderSteps, pageOrder } from './markingList'
+import { RuleChoices, SizeLinesEditor } from './RuleEditor'
+import { SizeLine, fillRule, linesText, openLines, ruleChoices, ruleFillable, sameByRule, textFor } from './ruleFill'
+import { marksReady, orderBadge, orderSteps, pageOrder, pollParsing } from './markingList'
 import { ClientShipment, clientShipmentsApi } from './clientShipmentsApi'
 import { CargoStockRow, ReturnedCodes, importerShipmentsApi } from './importerShipmentsApi'
 import { ImporterStockRow, importerStockApi } from './importerStockApi'
@@ -251,7 +253,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Заказ для клиента создал сотрудник: клиент видит его, когда у каждой строки есть маркировка или отказ, и только смотрит, даже если
   // на модерацию заказ не отправляли (коды наносит и отправляет, как в своём).
   const foreign = client && result !== null && result.createdBy !== user.id
-  const readOnly = client && Boolean(result?.sent) || foreign || locked || cargo
+  // ИИ ещё подбирает значения (файл обрабатывается): до конца заказ всем только для просмотра (сервер отвечает 409).
+  const processing = Boolean(result?.parsing)
+  const readOnly = client && Boolean(result?.sent) || foreign || locked || cargo || processing
   // Клиент заказа, который создал сотрудник, сам войти не может (clientNoLogin): открытые маркировки наносит и отправляет за
   // него сотрудник — администратор, автор заказа или импортёр, который ведёт отправленный заказ. owner — кто делает это сейчас.
   const acts = !client && !cargo && result !== null && !result.clientOrder && Boolean(result.clientNoLogin) && result.marksOpenedAt !== null
@@ -277,6 +281,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Повтор «Поставить наименования» ничего не даст (ИИ отработал без сбоя или не продвинулся) — вместо неё «Вписать
   // наименование · N»; до смены листа.
   const [namesTried, setNamesTried] = useState(false)
+  // Итог ИИ последней оценки по фото или «Поставить наименования»: её сбой виден и без вопросов в таблице.
+  const [photoAi, setPhotoAi] = useState<MarkingAI | null>(null)
   const [applying, setApplying] = useState(false)
   // Идёт запрос статуса строк: rows — из панели «Выбрано N», all — «Отправить на получение маркировки»
   // (правки недоступны).
@@ -468,12 +474,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     else if (!asked || nextFields.length >= next.fields.length) setCols('all')
   }
 
-  // Сразу после загрузки — ответ создания (с итогом ИИ, в GET его нет), без лишнего GET. В ref — потому что StrictMode
-  // запускает эффект дважды, а забрать ответ можно только раз.
-  const created = useRef<MarkingFile | undefined>(undefined)
   useEffect(() => {
-    if (created.current?.id !== fileId) created.current = markingApi.takeCreated(fileId)
-    if (created.current) { show(created.current); setLoadState('ready'); return }
     let current = true
     markingApi.file(fileId)
       .then((next) => { if (current) { show(next); setLoadState('ready') } })
@@ -484,6 +485,17 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       })
     return () => { current = false }
   }, [fileId])
+
+  // Файл обрабатывается — перечитывать, пока ИИ не закончит: готовый открывается для обычной работы. Сбой — молча, до
+  // следующего раза; заказ удалили — «Файл не найден».
+  useEffect(() => {
+    if (!processing) return
+    let current = true
+    const stop = pollParsing(() => markingApi.file(fileId).then((next) => { if (current && !next.parsing) show(next) }, (reason: Error & { status?: number }) => {
+      if (current && reason.status === 404) { latest.current = null; setResult(null); setLoadState('notFound') }
+    }))
+    return () => { current = false; stop() }
+  }, [fileId, processing])
 
   // Превью фото строк (sourceRow → data: URL) — отдельным запросом, таблица его не ждёт; заново — при смене листа.
   // Ошибка (старый сервер без адреса — 404) — просто без фото. photo — адрес полного фото в открытом окне.
@@ -703,7 +715,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       if (!(await flush())) return
       const before = latest.current?.rows.filter(blankName).length ?? 0
       const next = await (names ? markingApi.photoNames : markingApi.photoKinds)(fileId)
-      show(next, true); setSave({ state: 'idle' })
+      show(next, true); setSave({ state: 'idle' }); setPhotoAi(next.ai)
       if (names && (!next.ai.error || next.rows.filter(blankName).length >= before)) setNamesTried(true)
     } catch (reason) { setError(errorMessage(reason)) } finally { setParsing(false); setBusy(false) }
   }
@@ -934,11 +946,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   })
 
   // F8 — следующий вопрос, Shift+F8 — предыдущий, откуда угодно (из поиска окошка тоже: оно закроется без ответа).
-  // Ctrl+Z — отменить, Ctrl+Shift+Z — вернуть, если фокус не в поле ввода (там своя отмена текста). По event.code —
+  // Ctrl+Z — отменить, Ctrl+Shift+Z — вернуть, если фокус не в поле ввода (там своя отмена текста); пока файл обрабатывается —
+  // ничего. По event.code —
   // работает и на русской раскладке. Подписка одна (useEvent) — обработчик всегда со свежими result, active и check.
   const pageKey = useEvent((event: globalThis.KeyboardEvent) => {
     // Открыто окно поверх страницы (подтверждение, фото) — таблица под ним не должна меняться.
-    if (parsing || document.querySelector('[aria-modal="true"]')) return
+    if (parsing || processing || document.querySelector('[aria-modal="true"]')) return
     if (event.key === 'F8' && !event.ctrlKey && !event.altKey && !event.metaKey) {
       // Фокус в другом поповере (замечание, меню «Ещё») — не открываем окошко поверх него.
       if (event.target instanceof Element && event.target.closest('.popover:not(.mk-pop-cell)')) return
@@ -1019,14 +1032,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // «Отправить на модерацию»: сервер проверяет сохранённую таблицу — сначала дослать правки. Отправлено — у клиента
   // заказ на странице только для чтения, «На модерации», и его сразу можно вернуть на правку (free; не возвращённый с
-  // доработки: тот остаётся за своим импортёром); через 11 с — файл заново: коды, номера коробок и статусы.
+  // доработки и не заказ поставщика с выбранным импортёром: они остаются за своим импортёром); через 11 с — файл заново: коды, номера коробок и статусы.
   async function submit() {
     setSubmitting(true); setError('')
     try {
       if (!(await flush())) return
       await markingApi.submitFile(fileId)
       const current = latest.current
-      const sent = current && { ...current, sent: true, free: current.free || client && current.returnedAt === null }
+      const sent = current && { ...current, sent: true, free: current.free || client && current.returnedAt === null && current.importerId === null }
       if (sent) { latest.current = sent; setResult(sent) }
       setEditing(null)
       window.clearTimeout(moderationTimer.current)
@@ -1151,7 +1164,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // И черновиком такой заказ для него не бывает.
   const badge = useMemo(() => {
     if (!result) return null
-    const order = pageOrder(result.rows, result.sent, returnedAt, remarks.length)
+    const order = { ...pageOrder(result.rows, result.sent, returnedAt, remarks.length), parsing: result.parsing }
     // Коды строки ушли логистике целиком — нанесены и без отметки (отправлены, когда её ещё не было); так же считает список.
     const gone = (row: MarkingRow) => (row.marks ?? 0) > 0 && (result.codePath[row.sourceRow]?.shipped ?? 0) >= (row.marks ?? 0)
     const steps = orderSteps({
@@ -1187,13 +1200,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Пункты меню «⋯» (нет ни одного — меню нет). «Отправить на модерацию» — не клиенту (у клиента это главная кнопка):
   // владельцу заказа и администратору на неотправленном; «Вернуть … на доработку» — администратору и импортеру,
   // который ведёт отправленный заказ, пока ни один код не ушёл логистике; «Отказаться от заказа» — импортеру, принявшему
-  // чужой заказ, — и пока тот на доработке (только просмотр: других пунктов нет).
+  // чужой заказ, — и пока тот на доработке (только просмотр: других пунктов нет). Файл обрабатывается — меню нет.
   const morePhoto = !client && !readOnly && Boolean(result?.hasSource && result.photoKinds), moreCheck = !readOnly && !checkPrimary && !checkedClean
   const moreSubmit = !client && Boolean(result && !result.sent && (result.createdBy === user.id || isAdmin(user)))
   const moreReturn = Boolean(result?.sent) && (importer && leads || isAdmin(user)) && shippedRows.size === 0
   const ownOrder = result?.createdBy === user.id
   const moreRelease = importer && result !== null && result.importerId === user.id && result.createdBy !== user.id
-  const moreAny = (morePhoto || moreCheck || moreSubmit || moreReturn || moreRelease)
+  const moreAny = !processing && (morePhoto || moreCheck || moreSubmit || moreReturn || moreRelease)
   // Статусы строк ставят администратор и импортер, который ведёт заказ (свой — и до отправки); права проверяет сервер,
   // здесь — только показ. «Отправить на получение маркировки» — пока есть строка без кодов и не отклонённая.
   const stageable = !client && !readOnly && user.role !== 'moderator' && Boolean(result && (result.sent || result.createdBy === user.id))
@@ -1211,8 +1224,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Вкладка «Передачи» — владельцу заказа с кодами (или тому, кто действует за него), логисту (его передачи с этим заказом) и импортёру, у которого есть коды
   // заказа (его накладные клиенту).
   const transfersTab = owner && hasMarks || cargo || holds
-  // Вкладки больше нет (статус строк сменили — маркировки закрылись) — «Вопросы».
-  const panel = panelTab === 'transfers' && !transfersTab ? 'ask' : panelTab
+  // Вкладки «Вопросы» нет логисту и пока файл обрабатывается: на вопросы ещё отвечает ИИ.
+  const asksTab = !cargo && !processing
+  // Вкладки больше нет (статус строк сменили — маркировки закрылись) — «Вопросы»; нет и её — «Строка».
+  const wanted = panelTab === 'transfers' && !transfersTab ? 'ask' : panelTab
+  const panel = wanted === 'ask' && !asksTab ? 'row' : wanted
   // Накладные заказа видят его владелец и администратор (у него, если он не действует за клиента, вкладки нет — только полосы в таблице и статусы строк).
   const withBills = (owner || admin) && hasMarks
   const needTransfers = cargo || withBills
@@ -1340,18 +1356,24 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const selField = result && sel ? result.fields.find((field) => field.key === sel.key) : undefined
   const selCells = result && sel ? sel.indexes.flatMap((index) => result.rows[index].cells[sel.key] ?? []) : []
   const selAsks = selCells.filter((cell) => cell.status === 'ask').length
-  const fillCount = selField?.rule ? selAsks : selCells.length
+  const fillCount = !selField?.rule ? selCells.length
+    : result && sel && editing ? sel.indexes.filter((index) => ruleFillable(result, index, sel.key, editing)).length : selAsks
   const fillMany = multi && Boolean(sel && editing && sel.key === editing.key)
-  // Переключатель внизу окошка: эта ячейка (по умолчанию), с таким текстом, весь столбец; повторы не показываем.
+  // Переключатель внизу окошка: эта ячейка (по умолчанию), с таким текстом, весь столбец; повторы не показываем. У поля
+  // правила текста из файла нет — вместо него строки, которым подходит тот же ответ (sameByRule).
   // Выбранный — тот, чей набор строк точно совпадает с выделением в столбце окошка.
-  const whereSame = result && editing ? sameIndexes(result, editing) : []
+  const whereRule = Boolean(editing && result?.fields.some((field) => field.key === editing.key && field.rule))
+  const ruleSame = whereRule && result && editing ? sameByRule(result, editing) : null
+  const whereSame = !result || !editing ? [] : whereRule ? ruleSame?.indexes ?? [] : sameIndexes(result, editing)
   const whereAll = result && editing ? result.rows.flatMap((row, index) => row.cells[editing.key] ? [index] : []) : []
   const where = editing ? [
-    { value: 'one', label: 'Эта ячейка', indexes: [editing.index] },
-    ...whereSame.length > 1 ? [{ value: 'same', label: `С таким текстом · ${whereSame.length}`, indexes: whereSame }] : [],
-    ...whereAll.length > Math.max(whereSame.length, 1) ? [{ value: 'all', label: `Весь столбец · ${whereAll.length}`, indexes: whereAll }] : [],
+    { value: 'one', label: whereRule ? 'Эта строка' : 'Эта ячейка', indexes: [editing.index] },
+    ...whereSame.length > 1 ? [{ value: 'same', label: `${ruleSame?.label ?? 'С таким текстом'} · ${whereSame.length}`, indexes: whereSame }] : [],
+    ...whereAll.length > Math.max(whereSame.length, 1) ? [{ value: 'all', label: `${whereRule ? 'Все строки' : 'Весь столбец'} · ${whereAll.length}`, indexes: whereAll }] : [],
   ] : []
   const whereOn = where.find((item) => sel?.key === editing?.key && item.indexes.length === sel?.indexes.length && item.indexes.every((index) => selected.has(index)))?.value ?? ''
+  // Сколько заполнит выбор: выделение не из переключателя или (поле правила) часть его строк останется как есть.
+  const showCount = fillMany && (!whereOn || (whereRule && fillCount < (sel?.indexes.length ?? 0)))
   function pickWhere(value: string) {
     const to = where.find((item) => item.value === value)
     if (to && editing) setSelection({ key: editing.key, indexes: to.indexes, anchor: editing.index, withHidden: true })
@@ -1551,7 +1573,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   function fillSelection(value: string) {
     const current = latest.current
     if (!current || !sel || !value.trim()) return
-    const { result: next, filled } = fillRows(current, sel.key, sel.indexes, value)
+    const from = editing ?? active
+    fillAll(current, selField?.rule && from ? fillRule(current, sel.indexes, from, () => value) : fillRows(current, sel.key, sel.indexes, value))
+  }
+
+  function fillAll(current: MarkingFile, { result: next, filled }: { result: MarkingFile; filled: number }) {
+    if (!sel) return
     if (filled === 0) { closeEditor(); return }
     const from = editing ?? active
     const asked = askGroups(current)
@@ -1562,6 +1589,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setEditing(null)
     // Ручной фильтр столбца не трогаем: решение заменило бы его своим.
     if (colFilter?.manual) { closeEditor(); return }
+    // Столбец правила без вопросов (правило ещё не применяли) — дальше заполняют соседние столбцы, посторонний вопрос не открываем.
+    if (!was && selField?.rule) { closeEditor(); return }
     // Решение — следующее по порядку вкладки (nextPanelGroup); заполняли не решение — nextGroup, как раньше.
     const left = askGroups(next)
     const group = (was && nextPanelGroup(panelItems(current, asked), panelItems(next, left), was)) ??
@@ -1594,6 +1623,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       if (group) { openGroup(group, after, editing.index); return }
     }
     afterAnswer(editing, editCellValue.status === 'ask')
+  }
+
+  // ТН ВЭД из строк «размер — код»: одной строке — как записано, нескольким — каждой по её размерам (textFor); открытой,
+  // чьи размеры не читаются, — как записано.
+  function saveLines(lines: SizeLine[]) {
+    if (!result || !editing) return
+    const own = result.rows[editing.index], text = linesText(lines)
+    if (fillMany && sel) fillAll(result, fillRule(result, sel.indexes, editing, (row) => textFor(row, lines) || (row === own ? text : '')))
+    else answer(text, text !== editCellValue?.value || editCellValue.status === 'ask')
   }
 
   // Обработчики строк — стабильные ссылки: строки (memo) не перерисовываются от каждой перерисовки страницы.
@@ -1873,7 +1911,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           <BackLink href={paths.marking()}>Все заказы</BackLink>
           {/* Что это — подписью сверху; название — без расширения Excel (полное имя файла — в подсказке). */}
           <div className="mk-head-title">
-            <span className="mk-head-kind">Заказ на маркировку{cargo && result?.clientName && ` · ${result.clientName}`}</span>
+            <span className="mk-head-kind">Заказ на маркировку{cargo && result?.clientName && ` · ${result.clientName}`}{user.role === 'supplier' && result?.importerName && ` · импортёр ${result.importerName}`}</span>
             <h1 data-tip={result?.fileName}>{result ? result.fileName.replace(/\.(xlsx|xlsm|xls|csv)$/i, '') : 'Маркировки'}</h1>
           </div>
           {/* Лист — только если есть из чего выбрать и исходный Excel хранится (без него сервер заново не разберёт); отправленный
@@ -1899,7 +1937,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               { title: 'По правилу', stop: !namesDone ? 'ahead' : ruleAsks === 0 ? 'done' : submitReady ? 'current' : 'ahead' },
             ]}
             checkNote={checkDone && remarks.length > 0 ? `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}` : ''}
-            disabled={parsing} onAsks={askList.length > 0 ? () => pickFilter('ask') : undefined} onCheck={submitReady ? undefined : () => { setPanel('remarks'); setSideHidden(false) }} />}
+            disabled={parsing || processing} onAsks={askList.length > 0 ? () => pickFilter('ask') : undefined} onCheck={submitReady ? undefined : () => { setPanel('remarks'); setSideHidden(false) }} />}
           {(!readOnly || moreAny) && <div className="mk-head-actions">
             {/* Отмена и возврат. Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
             {!readOnly && <span className="mk-history">
@@ -1964,7 +2002,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         <small>Столбцы сайт находит по заголовкам. Строки ложатся сверху вниз: черновики ниже выбранной строки перезаписываются, недостающие сайт создаёт сам. {result?.clientName ? 'Фото' : 'Клиента и фото'} укажите на сайте.</small>
         <button type="button" className="icon-button ghost mk-copy-help-close" aria-label="Закрыть инструкцию" title="Закрыть" onClick={() => setCopied(null)}><CloseIcon /></button>
       </div>}
-      {client && readOnly && (result?.free
+      {processing && <Alert tone="info">Файл обрабатывается: ИИ подбирает значения. Править заказ можно будет, когда он закончит</Alert>}
+      {client && readOnly && !processing && (result?.free
         ? <Alert tone="info" action={<Button variant="secondary" size="sm" loading={withdrawing} onClick={() => void withdraw()}>Вернуть на правку</Button>}>Заказ отправлен на модерацию. Пока импортёр не взял его в работу, можно вернуть на правку</Alert>
         // Маркировки получены у всех строк — без плашки: это видно в шапке (статус и пройденный путь). В чужом заказе
         // (foreign) — только об отклонённых строках: модерация к нему не относится.
@@ -1973,7 +2012,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       {result && returnedAt !== null && !result.sent && !lockNote && <Alert tone="warn">Заказ возвращён на доработку</Alert>}
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}
-      {result?.ai?.error && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}
+      {/* Сбой ИИ при разборе — пока на вопросы не ответили (сервер присылает его до первой проверки). */}
+      {result?.ai?.error && !processing && (askList.length > 0 || result.ai === photoAi) && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}
       {checkWarn && <Alert tone="warn">{checkWarn}</Alert>}
       {/* Без накладных таблица выглядит так, будто ничего не отправлено. Во вкладке «Передачи» ошибка своя — не повторяем. */}
       {withBills && transfersError && (sideHidden || panel !== 'transfers') && <Alert action={<button type="button" className="button-link" onClick={() => void loadTransfers()}>Повторить</button>}>Не удалось загрузить накладные: {transfersError}</Alert>}
@@ -2110,7 +2150,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           {/* Свёрнута — полоса с вертикальными вкладками: щелчок открывает панель на этой вкладке. */}
           {sideHidden ? <div className="dir-seg mk-side-rail">
             {([
-              ...cargo ? [] : [{ value: 'ask', label: 'Вопросы', count: decisionsLeft, tone: '', unit: plural(decisionsLeft, 'решение', 'решения', 'решений') }] as const,
+              ...!asksTab ? [] : [{ value: 'ask', label: 'Вопросы', count: decisionsLeft, tone: '', unit: plural(decisionsLeft, 'решение', 'решения', 'решений') }] as const,
               { value: 'row', label: 'Строка', count: 0, tone: '', unit: '' },
               ...cargo ? [] : [{ value: 'remarks', label: 'Замечания', count: groups.length, tone: ' warn', unit: plural(groups.length, 'замечание', 'замечания', 'замечаний') }] as const,
               ...transfersTab ? [{ value: 'transfers', label: 'Передачи', count: 0, tone: '', unit: '' }] as const : [],
@@ -2121,14 +2161,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             </button>)}
           </div> : <>
           <Segmented role="tablist" label="Боковая панель" value={panel} onChange={setPanel} className={transfersTab && !cargo ? 'mk-side-tabs4' : undefined} options={[
-            ...cargo ? [] : [{ value: 'ask' as const, label: 'Вопросы' }],
+            ...!asksTab ? [] : [{ value: 'ask' as const, label: 'Вопросы' }],
             { value: 'row', label: 'Строка' },
             ...cargo ? [] : [{ value: 'remarks' as const, label: 'Замечания', count: groups.length || undefined, countTone: 'warn' as const }],
             ...transfersTab ? [{ value: 'transfers' as const, label: 'Передачи' }] : [],
           ]} />
           {/* Решения карточками (panelItems): задание по полю или «Впишите значения по правилу»; щелчок по пункту — его ячейки выделены, окошко первой
               открыто (пункт правила — в первом поле правила). Открытое сейчас решение — то, где активная ячейка. */}
-          {panel === 'ask' && !cargo && <div className="mk-side-body" role="tabpanel" aria-label="Вопросы">
+          {panel === 'ask' && <div className="mk-side-body" role="tabpanel" aria-label="Вопросы">
             {askAll > 0 && <div className="mk-side-progress">
               <p>Сделано <b>{askAll - decisionsLeft} из {askAll}</b> · осталось {decisionsLeft}</p>
               <ProgressBar value={askAll - decisionsLeft} max={askAll} label="Сделано" />
@@ -2185,8 +2225,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               {(activeRow.cells.kind?.source.trim() || activeRow.cells.usage?.source.trim()) && <p className="mk-side-name">{activeRow.cells.kind?.source.trim() || activeRow.cells.usage?.source}</p>}
               {/* Строку отклонил сотрудник — причина текстом (в таблице — подсказкой статуса). */}
               {activeRow.stage === 'rejected' && <p className="mk-side-name">Отклонена: {activeRow.stageNote || 'причина не указана'}</p>}
-              {/* Что не сделано в строке: щелчок открывает окошко ячейки (как F8); только чтение — просто текст; логисту — нет. */}
-              {cargo ? null : todos.length === 0 ? <div className="mk-check-ok"><span><CheckIcon size={16} />В этой строке всё заполнено</span></div> : <div className="mk-row-todo">
+              {/* Что не сделано в строке: щелчок открывает окошко ячейки (как F8); только чтение — просто текст; логисту и пока файл обрабатывается — нет. */}
+              {!asksTab ? null : todos.length === 0 ? <div className="mk-check-ok"><span><CheckIcon size={16} />В этой строке всё заполнено</span></div> : <div className="mk-row-todo">
                 <p>В этой строке осталось сделать: <b>{todos.length}</b></p>
                 <ul>{todos.map((todo, at) => <li key={at}>{readOnly ? todo.text
                   : <Button variant="link" onClick={() => setTarget({ index: current.index, key: todo.field })}>{todo.text}</Button>}</li>)}</ul>
@@ -2322,9 +2362,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           qty={QTY_KEYS.includes(editField.key) ? qtyCheck(editRow) : null} />
         {!readOnly && <p className="mk-pop-note">{upperFirst(codesNote)}</p>}
       </Popover> : <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell">
-        <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} initialQuery={editing.query}
+        <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} row={editRow} many={fillMany} initialQuery={editing.query}
           source={<FxSource field={editField} cell={editCellValue} sourceRow={editRow.sourceRow} linked={linkedSources(result, editRow, editField.key)}
             qty={QTY_KEYS.includes(editField.key) ? qtyCheck(editRow) : null} />}
+          rule={editField.rule ? {
+            values: result.rule,
+            rows: fillMany && sel ? sel.indexes.filter((index) => ruleFillable(result, index, sel.key, editing)).map((index) => result.rows[index]) : [editRow],
+            saveLines,
+          } : undefined}
           list={manageLists && editField.options ? {
             add: (value) => addOption(editField.key, value),
             rename: (from, to) => renameOption(editField.key, from, to),
@@ -2336,10 +2381,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           onSave={(value) => fillMany ? fillSelection(value) : answer(value, value.trim() !== editCellValue.value.trim() || (editCellValue.status === 'ask' && Boolean(value.trim())))} />
         {/* Низ окошка: переключатель меняет выделение (окошко на месте; щелчок не забирает фокус у поиска или поля);
             своё выделение (Shift, Ctrl+Пробел) — ни один вариант не выбран, строка — сколько заполнит выбор. */}
-        {(where.length > 1 || (fillMany && !whereOn)) && <div className="mk-pop-foot" onMouseDown={(event) => event.preventDefault()}>
+        {(where.length > 1 || showCount) && <div className="mk-pop-foot" onMouseDown={(event) => event.preventDefault()}>
           {where.length > 1 && <p className="mk-pop-where">Куда поставить ответ</p>}
           {where.length > 1 && <Segmented role="radiogroup" label="Куда заполнить" value={whereOn} onChange={pickWhere} options={where} />}
-          {fillMany && !whereOn && <p className="mk-pop-note">{`Выбор заполнит ${fillCount} ${plural(fillCount, 'ячейку', 'ячейки', 'ячеек')}`}</p>}
+          {showCount && <p className="mk-pop-note">{`Выбор заполнит ${fillCount} ${whereRule ? plural(fillCount, 'строку', 'строки', 'строк') : plural(fillCount, 'ячейку', 'ячейки', 'ячеек')}`}</p>}
         </div>}
       </Popover>)}
       {/* Окошко фильтра столбца — у кнопки в заголовке; «Показать N» считает строки вместе с фильтром строк. */}
@@ -2352,7 +2397,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         note={!result.clientOrder && marksReady({ ...result, clientId: 0 }, result.rows) ? 'Заказ сразу откроется клиенту, сменить его потом будет нельзя' : undefined}
         onCancel={() => setClientOpen(false)} onPick={(picked) => void changeClient(picked)} />}
       {marksOf && <MarksDialog fileId={fileId} index={marksOf.index} sourceRow={marksOf.sourceRow} onClose={() => setMarksOf(null)} />}
-      {sendOf && result && <SendDialog fileId={fileId} {...sendOf} toImporter={cargo} acting={acts} bills={transfers} onClose={() => setSendOf(null)} onSent={() => void rowSent()} onStale={() => void reloadOrder()} />}
+      {sendOf && result && <SendDialog fileId={fileId} {...sendOf} toImporter={cargo} importerId={result.importerId} acting={acts} bills={transfers} onClose={() => setSendOf(null)} onSent={() => void rowSent()} onStale={() => void reloadOrder()} />}
       {accepting !== null && transfers && <AcceptBillDialog bills={transfers} initialId={accepting} onDone={() => reloadOrder(true)} onChanged={reloadOrder}
         onClose={(reason) => { setAccepting(null); if (reason) setError(reason) }} />}
       {rejecting && <RejectDialog title={`Отклонить строк: ${pickedIndexes.length}`} text={pickedCodes > 0 ? `У строк ${codesText(pickedCodes)}. ${eraseNote}` : undefined} onCancel={() => setRejecting(false)}
@@ -2979,7 +3024,7 @@ function RemarkGroupItem({ result, group, onJump, onAccept, onKeep, onPick, read
       </div>
     </div>}
     <Popover anchor={pop.anchor} open={pop.open} onClose={pop.close} role="dialog" label={field.title} width={360} className="mk-pop">
-      <CellEditor field={field} rows={label} cell={cell}
+      <CellEditor field={field} rows={label} cell={cell} row={result.rows.find((row) => row.sourceRow === group.rows[0])} many={many}
         onPick={(value) => { pop.close(); onPick(value) }}
         onSave={(value) => { pop.close(); onPick(value) }} />
     </Popover>
@@ -3016,6 +3061,9 @@ type EditorProps = {
   // Подпись строк в шапке: «строка 5» (номер в таблице, с 1) или строки группы замечаний.
   rows: string
   cell: MarkingCell
+  // Открытая строка и пойдёт ли ответ в другие строки — для подсказки под текстовым полем (cellHint).
+  row?: MarkingRow
+  many?: boolean
   // Окошко открыто печатным символом на ячейке: с него начинается поиск по списку (у текстового поля — новый текст).
   initialQuery?: string
   // Откуда значение (FxSource) — сразу под шапкой; нет — без него (окошко группы замечаний).
@@ -3024,6 +3072,8 @@ type EditorProps = {
   // решает родитель.
   onPick: (value: string) => void
   onSave: (value: string) => void
+  // Поле правила: значения правила для готовых вариантов, строки, которым достанется ответ, и сохранение строк «размер — код» ТН ВЭД.
+  rule?: { values?: MarkingRuleValues; rows: MarkingRow[]; saveLines: (lines: SizeLine[]) => void }
   // Управление списком поля (импортер, администратор): добавить значение (ответ — как оно записано в списке, null — не
   // вышло), переименовать и удалить добавленное (false — не вышло или передумали). Нет — только выбор из списка.
   list?: {
@@ -3039,9 +3089,22 @@ function listOptions(field: MarkingField, cell: MarkingCell, query: string) {
   return field.options ? selectOptions(cell.options, field.options).filter((option) => words.every((word) => norm(option).includes(word))) : []
 }
 
+// Подсказка под текстовым полем: в каком виде писать значение (cellHint), меняется при вводе. Экранный чтец читает её
+// как описание поля (aria-describedby), без объявления на каждую букву.
+function CellHint({ id, field, lines }: { id: string; field: string; lines: HintLine[] }) {
+  const box = useRef<HTMLDivElement>(null)
+  const said = lines.map((line) => line.text).join('\n')
+  // Высота окошка меняется, а Popover размещает его заново только при прокрутке и resize: открытое вверх наползло бы
+  // на ячейку и ушло за низ экрана. Событие прокрутки самой подсказки — сигнал разместить (до отрисовки).
+  useLayoutEffect(() => { box.current?.dispatchEvent(new Event('scroll')) }, [said])
+  return <div ref={box} id={id} className={field === 'sizes' ? 'mk-pop-hint live' : 'mk-pop-hint'}>
+    {lines.map(({ text, tone }, index) => <span key={index} className={tone && `mk-pop-qty ${tone}`}>{tone === 'ok' && <CheckIcon size={14} />}{text}</span>)}
+  </div>
+}
+
 // Окошко ячейки: выбор из списка сайта (с поиском) или правка текста. Список: стрелки — по пунктам, Enter — выбрать;
 // при вводе подсвечен первый найденный; цифры 1–9 при пустом поиске — N-й предложенный вариант.
-function CellEditor({ field, rows, cell, initialQuery, source, onPick, onSave, list: manage }: EditorProps) {
+function CellEditor({ field, rows, cell, row, many, initialQuery, source, onPick, onSave, rule, list: manage }: EditorProps) {
   const id = useId()
   const text = useRef<HTMLInputElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -3052,6 +3115,12 @@ function CellEditor({ field, rows, cell, initialQuery, source, onPick, onSave, l
   const [busy, setBusy] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [query, setQuery] = useState(initialQuery ?? '')
+  // Набранное в текстовом поле — для подсказки (само поле неуправляемое); null — ещё не трогали, в поле значение ячейки.
+  const [draft, setDraft] = useState(initialQuery ?? null)
+  const hint = field.options ? [] : cellHint(field.key, draft ?? cell.value, row, many)
+  const choices = rule && row ? ruleChoices(rule.values, field.key, row) : []
+  // ТН ВЭД — строками «размер — код» (SizeLinesEditor).
+  const [lines] = useState(() => rule && row && field.key === 'tnved' ? openLines(row) : null)
   // Подсвеченный пункт списка. При открытии — текущее значение ячейки, если оно есть в списке (список прокручен к нему,
   // стрелки идут от него); иначе ничего — не первый пункт: Enter залил бы им всё выделенное. Открыто с текстом
   // поиска — первый найденный, как при вводе.
@@ -3190,8 +3259,10 @@ function CellEditor({ field, rows, cell, initialQuery, source, onPick, onSave, l
         </Fragment>)}
         {canAdd && <button type="button" className="menu-item" disabled={busy} onClick={() => void add()}>{`Добавить «${typed}» в список`}</button>}
       </div>
-    </> : <><div className="mk-pop-text">
+    </> : <>{rule && lines ? <SizeLinesEditor rows={rows} initial={lines} targets={many ? rule.rows : []} query={initialQuery}
+      onSave={rule.saveLines} onClear={!many && cell.value && lines.some(({ code }) => code) ? () => onSave('') : undefined} /> : <><div className="mk-pop-text">
       <input ref={text} autoFocus aria-label={`${field.title}, ${rows.toLowerCase()}`} defaultValue={initialQuery ?? cell.value}
+        aria-describedby={hint.length > 0 ? `${id}-hint` : undefined} onChange={(event) => setDraft(event.target.value)}
         // Поле правила с частичным значением («…; 40–45: ?») дописывают, а набранный на ячейке символ продолжают — курсор
         // в конец, а не выделение всего текста.
         onFocus={(event) => { const input = event.target; if (initialQuery !== undefined || (field.rule && input.value)) input.setSelectionRange(input.value.length, input.value.length); else input.select() }}
@@ -3200,6 +3271,8 @@ function CellEditor({ field, rows, cell, initialQuery, source, onPick, onSave, l
         }} />
       <Button onClick={() => onSave(text.current?.value ?? '')}>Сохранить</Button>
     </div>
+    {hint.length > 0 && <CellHint id={`${id}-hint`} field={field.key} lines={hint} />}</>}
+    {choices.length > 0 && <RuleChoices choices={choices} current={cell.value} onPick={onSave} />}
     {/* Вопрос в тексте (лишнее в артикуле) с вариантом сервера: щелчок — ответ вариантом; оставить как есть — «Сохранить». */}
     {cell.status === 'ask' && cell.options?.length ? <>
       <p className="menu-label">Предложенные</p>

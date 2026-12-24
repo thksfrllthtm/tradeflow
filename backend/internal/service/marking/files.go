@@ -38,6 +38,10 @@ type FileRepository interface {
 	MarkingImporterFiles(ctx context.Context, importerID int64, ids []int64) ([]int64, error)
 	MarkingFile(ctx context.Context, id int64) (repository.MarkingFile, error)
 	MarkingFileCheckState(ctx context.Context, id int64) (repository.MarkingFile, error)
+	MarkingFileParsing(ctx context.Context, id int64) (bool, error)
+	FinishMarkingParse(ctx context.Context, file *repository.MarkingFile) error
+	StopMarkingParsing(ctx context.Context, id int64) error
+	StopStaleMarkingParsing(ctx context.Context, before time.Time) error
 	SaveMarkingTable(ctx context.Context, file *repository.MarkingFile, withRemarks, unsent bool) error
 	ReplaceMarkingSheet(ctx context.Context, file *repository.MarkingFile) error
 	SaveMarkingCheck(ctx context.Context, file *repository.MarkingFile) error
@@ -110,13 +114,13 @@ type SourceStore interface {
 	DeleteMarkingSource(ctx context.Context, key string) error
 }
 
-// FileView — файл для страницы: поля Result на верхнем уровне JSON; AI — итог ИИ разбора (при повторном открытии —
-// пустой); Check — последняя проверка (nil — не проверяли), в ней только неразобранные замечания; PhotoKinds —
+// FileView — файл для страницы: поля Result на верхнем уровне JSON; AI — итог ИИ разбора (check_ai, пока проверки не
+// было; после неё — пустой); Parsing — файл ещё разбирает ИИ в фоне (CreateFile), заказ не изменить; Check — последняя проверка (nil — не проверяли), в ней только неразобранные замечания; PhotoKinds —
 // «Оценить по фото» включена и её модель настроена; RulesApplied — нажали «Заполнить по правилу» (до этого столбцы
 // правила пустые; клиенту — всегда false, ClientView); Sent — заказ отправлен на модерацию; ReturnedAt — когда его вернули
 // на доработку (nil — не возвращали или отправлен снова); CreatedBy — id владельца; UpdatedAt — последнее сохранение
 // заказа (marking_files.updated_at, клиенту тоже); ImporterID, ImporterName, Free —
-// импортер заказа и «свободен» (importerOf; клиенту импортер пуст, а Free остаётся — по нему сайт показывает «Вернуть
+// импортер заказа и «свободен» (importerOf; клиенту импортер пуст — поставщику и логисту нет, — а Free остаётся — по нему сайт показывает «Вернуть
 // на правку», ClientView; в чужом заказе — false); ClientOrder — заказ загрузил клиент или поставщик (repository.OrderAuthorRole); MarksOpenedAt — когда маркировки открылись клиенту (nil —
 // закрыты: клиент их не видит, HideMarks); ClientID, ClientName — клиент заказа (null и "" — не указан); ClientNoLogin —
 // он сам войти не может: за него действует сотрудник (ActingClient). Здесь — по клиенту заказа, кто бы заказ ни создал (нужно
@@ -125,6 +129,7 @@ type FileView struct {
 	ID int64 `json:"id"`
 	*Result
 	AI            AIStatus       `json:"ai"`
+	Parsing       bool           `json:"parsing"`
 	Check         *CheckResponse `json:"check"`
 	Sent          bool           `json:"sent"`
 	ReturnedAt    *time.Time     `json:"returnedAt"`
@@ -146,6 +151,9 @@ type FileView struct {
 	// Producers — производители действующего правила (без повторов названий, только при RulesApplied): налоговый номер
 	// и адрес для вставки на m-ark.asia; клиенту не отдаются (ClientView).
 	Producers []RuleProducer `json:"producers,omitempty"`
+	// Rule — значения правила для ручного заполнения его столбцов, и до «Заполнить по правилу»; клиенту, поставщику и
+	// логисту не отдаются (ClientView).
+	Rule *RuleValues `json:"rule,omitempty"`
 	// CodePath — по номеру строки (SourceRow) путь её кодов: в передачах карго, у импортёра, введено в оборот, передано
 	// клиенту; строк без кодов в передачах карго нет; не nil. Клиенту, пока маркировки не открыты, — пусто (ClientView).
 	CodePath map[int]repository.MarkingRowCodePath `json:"codePath"`
@@ -182,58 +190,83 @@ func (e *ForbiddenError) Error() string { return e.Message }
 
 var errNoSource = &service.ValidationError{Field: "sheet", Message: "Исходный файл не сохранён: загрузите его заново"}
 
-// CreateFile — разбор Excel (как Process) прямо из source (size байт), запись файла в БД, исходник — в хранилище
-// потоком из того же source. Исходник не записался — файл всё равно создан, без исходника (причина — в журнал).
+// CreateFile — разбор Excel словарём (Parse) прямо из source (size байт), запись файла в БД, исходник — в хранилище
+// потоком из того же source. Исходник не записался — файл всё равно создан, без исходника (причина — в журнал). ИИ
+// решает остальное уже в фоне (Background, finishParse) по копии исходника: до конца у заказа стоит parsing, а нерешённое
+// записано вопросами — с ними заказ и останется, если фон не закончит.
 // Клиент заказа: создатель с ролью client (role) — он сам, clientID не смотрится; остальным clientID — действующий
-// аккаунт «Клиент», иначе errChooseClient до разбора (разбор с ИИ платный).
-func (s *Service) CreateFile(ctx context.Context, source io.ReaderAt, size int64, fileName, sheet string, userID int64, role string, clientID int64) (*FileView, error) {
+// аккаунт «Клиент», иначе errChooseClient до разбора (разбор с ИИ платный). Импортёр importerID — только поставщику, ему
+// обязателен: действующий аккаунт «Импортёр» (иначе errChooseImporter, тоже до разбора), заказ закрепляется за ним.
+func (s *Service) CreateFile(ctx context.Context, source io.ReaderAt, size int64, fileName, sheet string, userID int64, role string, clientID, importerID int64) (*FileView, error) {
 	if role == repository.RoleClient {
 		clientID = userID
-	} else if err := s.checkClient(ctx, clientID); err != nil {
+	} else if err := s.checkUser(ctx, clientID, repository.RoleClient, errChooseClient); err != nil {
 		return nil, err
+	}
+	var assignee *int64
+	if role == repository.RoleSupplier {
+		if err := s.checkUser(ctx, importerID, repository.RoleImporter, errChooseImporter); err != nil {
+			return nil, err
+		}
+		assignee = &importerID
 	}
 	// Имя приходит от клиента: не в UTF-8 (curl в Windows шлёт cp1251) и с нулевым байтом PostgreSQL не примет.
 	name := strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(fileName, "\x00", ""), ""))
-	parsed, err := s.Process(ctx, source, size, name, sheet)
+	result, err := Parse(source, size, name, sheet)
 	if err != nil {
 		return nil, err
 	}
-	file := repository.MarkingFile{Name: name, CreatedBy: &userID, ClientID: &clientID, Remarks: repository.JSON("[]"), CheckAI: repository.JSON("{}")}
+	file := repository.MarkingFile{Name: name, CreatedBy: &userID, ClientID: &clientID, AssigneeID: assignee, Parsing: true,
+		Remarks: repository.JSON("[]"), CheckAI: repository.JSON("{}")}
+	// В БД — копия с вопросами вместо нерешённого; фону нужен сам result: он отдаёт ИИ ячейки pending.
+	saved := *result
+	saved.Rows = slices.Clone(result.Rows)
+	for i := range saved.Rows {
+		saved.Rows[i].Cells = maps.Clone(saved.Rows[i].Cells)
+	}
+	saved.AskPending("ИИ не ответил")
 	// Новый файл — без отметки правила: столбцы правила пустые до «Заполнить по правилу».
-	if err := s.applyRules(ctx, parsed.Rows, false); err != nil {
+	if err := s.applyRules(ctx, saved.Rows, false); err != nil {
 		return nil, err
 	}
-	if err := setTable(&file, parsed.Result); err != nil {
+	if err := setTable(&file, &saved); err != nil {
+		return nil, err
+	}
+	temp, release, err := tempSource(source, size, name)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.files.CreateMarkingFile(ctx, &file); err != nil {
+		release()
 		return nil, err
 	}
 	s.storeSource(ctx, file.ID, name, io.NewSectionReader(source, 0, size), size)
-	view, err := s.File(ctx, file.ID)
-	if err != nil {
-		return nil, err
-	}
-	view.AI = parsed.AI
-	return view, nil
+	s.Background(func() {
+		defer release()
+		s.finishParse(file.ID, result, temp, size)
+	})
+	return s.File(ctx, file.ID)
 }
 
-// errChooseClient — клиент заказа не указан, не клиент или заблокирован.
-var errChooseClient = &service.ValidationError{Field: "clientId", Message: "Выберите клиента"}
+// errChooseClient, errChooseImporter — клиент (импортёр) заказа не указан, у аккаунта другая роль или он заблокирован.
+var (
+	errChooseClient   = &service.ValidationError{Field: "clientId", Message: "Выберите клиента"}
+	errChooseImporter = &service.ValidationError{Field: "importerId", Message: "Выберите импортёра"}
+)
 
-// checkClient — id — действующий аккаунт с ролью client; иначе errChooseClient.
-func (s *Service) checkClient(ctx context.Context, id int64) error {
+// checkUser — id — действующий аккаунт с ролью role; иначе choose.
+func (s *Service) checkUser(ctx context.Context, id int64, role string, choose error) error {
 	if id <= 0 {
-		return errChooseClient
+		return choose
 	}
 	user, err := s.files.UserByID(ctx, id)
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
-		return errChooseClient
+		return choose
 	case err != nil:
 		return err
-	case user.Role != repository.RoleClient || user.DisabledAt != nil:
-		return errChooseClient
+	case user.Role != role || user.DisabledAt != nil:
+		return choose
 	}
 	return nil
 }
@@ -246,7 +279,7 @@ func (s *Service) Clients(ctx context.Context) ([]repository.MarkingClient, erro
 // SetClient — указать или сменить клиента заказа id: clientID — действующий клиент, иначе errChooseClient; когда уже
 // нельзя (repository.SetMarkingClient) — ConflictError; нет заказа — repository.ErrNotFound.
 func (s *Service) SetClient(ctx context.Context, id, clientID int64) error {
-	if err := s.checkClient(ctx, clientID); err != nil {
+	if err := s.checkUser(ctx, clientID, repository.RoleClient, errChooseClient); err != nil {
 		return err
 	}
 	err := s.files.SetMarkingClient(ctx, id, clientID)
@@ -256,8 +289,14 @@ func (s *Service) SetClient(ctx context.Context, id, clientID int64) error {
 	return err
 }
 
-// storeSource — исходник в хранилище и его ключ в БД; сбой — только в журнал: файл остаётся без исходника.
+// sourceStoreTimeout — срок записи исходника (до 200 МБ) в хранилище.
+const sourceStoreTimeout = 5 * time.Minute
+
+// storeSource — исходник в хранилище и его ключ в БД; сбой — только в журнал: файл остаётся без исходника. Заказ уже
+// создан, поэтому закрытая вкладка запись не прерывает — срок свой, sourceStoreTimeout.
 func (s *Service) storeSource(ctx context.Context, id int64, name string, body io.Reader, size int64) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sourceStoreTimeout)
+	defer cancel()
 	key, err := s.sources.PutMarkingSource(ctx, id, name, body, size)
 	if err != nil {
 		log.Printf("marking file %d: source not stored: %v", id, err)
@@ -412,13 +451,17 @@ func clientCounts(file repository.MarkingFile, rows []Row) (ready, asks, checked
 	return ready, asks, checkedCount(rows, file.CheckedAt != nil, prints, list, true), len(ClientRemarks(list)), nil
 }
 
-// ClientView — файл для клиента: без полей правила и «Наименования» (clientHidden) в списке полей, в ячейках строк и
-// в замечаниях проверки; кто ведёт заказ, клиенту не показывается. Free остаётся: отправлен и никем не взят — клиент
+// ClientView — файл для клиента, а также поставщика и логиста (role — кому): без полей правила и «Наименования» (clientHidden) в списке полей, в ячейках строк и
+// в замечаниях проверки; кто ведёт заказ, клиенту не показывается (поставщик выбрал импортёра сам, логист отправляет ему
+// коды — им показывается). Free остаётся: отправлен и никем не взят — клиент
 // может отозвать заказ (Withdraw); у строк уже есть коды или заказ создал сотрудник — Free false (отозвать нельзя, Withdraw
 // — 409 или 404). RulesApplied и ClientNoLogin — для сотрудников: клиенту всегда false. Маркировки
 // клиенту не открыты — полученные строки показываются «на обработке» (HideMarks).
-func ClientView(view *FileView) {
-	view.ImporterID, view.ImporterName, view.RulesApplied, view.Producers = nil, "", false, nil
+func ClientView(view *FileView, role string) {
+	if role != repository.RoleSupplier && role != repository.RoleCargo {
+		view.ImporterID, view.ImporterName = nil, ""
+	}
+	view.RulesApplied, view.Producers, view.Rule = false, nil, nil
 	view.ClientNoLogin = false
 	view.Fields = slices.DeleteFunc(view.Fields, func(f Field) bool { return clientHidden(f.Key) })
 	ClientRows(view.Rows)
@@ -522,9 +565,9 @@ func lockRows(rows []Row) {
 	}
 }
 
-// Files — список файлов сотрудника userID (repository.AllUsers — всех), новые сверху; импортеру — и закреплённые за ним,
-// отправленные на модерацию, заказы других импортеров и те, коды которых он принял (HoldsCodes); клиенту — счётчики без скрытых от него полей (clientCounts), без
-// импортера заказа, а полученные строки, пока маркировки ему не открыты, — «на обработке». Ход работы — summaryProgress, импортер заказа — importerOf.
+// Files — список файлов сотрудника userID (repository.AllUsers — всех), новые сверху; импортеру — и закреплённые за ним
+// (кроме ни разу не отправленных), отправленные на модерацию, заказы других импортеров и те, коды которых он принял (HoldsCodes); клиенту — счётчики без скрытых от него полей (clientCounts), без
+// импортера заказа (поставщику импортер показывается, «свободен» — нет), а полученные строки, пока маркировки ему не открыты, — «на обработке». Ход работы — summaryProgress, импортер заказа — importerOf.
 // Логисту — только заказы с его строками (cargoFiles).
 func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repository.MarkingFileSummary, error) {
 	if role == repository.RoleCargo {
@@ -574,10 +617,12 @@ func (s *Service) Files(ctx context.Context, userID int64, role string) ([]repos
 		if client || repository.OrderAuthorRole(item.CreatedByRole) {
 			item.ClientNoLogin = false // «клиент без входа» — сотруднику и только у заказа сотрудника: за него он и действует
 		}
-		if !client {
+		if role != repository.RoleClient {
 			item.ImporterID, item.ImporterName, item.Free = importerOf(item.CreatedBy, item.CreatedByRole, item.CreatedByName, item.AssigneeID,
 				item.AssigneeName, item.Sent > 0)
-		} else {
+		}
+		if client {
+			item.Free = false
 			item.AISkipped = false // пометка «ИИ не проверял» — для сотрудников
 			if !repository.OrderAuthorRole(item.CreatedByRole) {
 				item.ReturnedAt, item.CreatedByName = nil, ""
@@ -635,6 +680,11 @@ func (s *Service) FileAccess(ctx context.Context, id int64) (repository.MarkingA
 	return s.files.MarkingFileAccess(ctx, id)
 }
 
+// Parsing — файл заказа id ещё разбирает ИИ в фоне (CreateFile); нет заказа — false.
+func (s *Service) Parsing(ctx context.Context, id int64) (bool, error) {
+	return s.files.MarkingFileParsing(ctx, id)
+}
+
 // ImporterHolds — принял ли импортёр importerID от логистики коды заказа id: такой заказ он смотрит, даже если на модерацию
 // его не отправляли.
 func (s *Service) ImporterHolds(ctx context.Context, importerID, id int64) (bool, error) {
@@ -682,8 +732,9 @@ func (s *Service) CargoRows(ctx context.Context, cargoID, id int64) ([]int, erro
 // cargoFiles — список логиста cargoID (Files): заказы с его строками (cargoOrders), новые сверху. Rows — его строк,
 // CargoWaiting — из них ждут его приёмки, ход работы (Shipped…HandedPart, в том числе «Принято» — Accepted, строки, все
 // его коды которых он принял) — по его кодам (MarkingRowsProgress), Sent — его строк, если заказ на модерации.
+// ImporterID, ImporterName — импортер заказа (importerOf): его сайт предлагает в отправке импортёру.
 // Остальное о заказе по всем строкам и о работе клиента и импортёра (вопросы, проверка, этапы, «Коды нанесены», отметка
-// ИИ, исходник, возврат, импортер заказа, «свободен») — пустое: строка списка собирается заново, новые поля сводки
+// ИИ, исходник, возврат, «свободен») — пустое: строка списка собирается заново, новые поля сводки
 // логисту не уходят.
 func (s *Service) cargoFiles(ctx context.Context, cargoID int64) ([]repository.MarkingFileSummary, error) {
 	orders, err := s.cargoOrders(ctx, cargoID, 0)
@@ -711,10 +762,12 @@ func (s *Service) cargoFiles(ctx context.Context, cargoID int64) ([]repository.M
 		if item.Sent > 0 {
 			sent = len(rows)
 		}
+		importerID, importerName, _ := importerOf(item.CreatedBy, item.CreatedByRole, item.CreatedByName, item.AssigneeID, item.AssigneeName, item.Sent > 0)
 		items[i] = repository.MarkingFileSummary{
 			ID: item.ID, Name: item.Name, Sheet: item.Sheet, Rows: len(rows), Sent: sent,
 			CreatedBy: item.CreatedBy, CreatedByName: item.CreatedByName, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
 			ClientID: item.ClientID, ClientName: item.ClientName, CargoWaiting: waiting,
+			ImporterID: importerID, ImporterName: importerName,
 			Shipped: p.Shipped, ShippedPart: p.ShippedPart, Accepted: p.Accepted, AcceptedPart: p.AcceptedPart,
 			Importer: p.Importer, ImporterPart: p.ImporterPart,
 			Circulated: p.Circulated, CirculatedPart: p.CirculatedPart, Handed: p.Handed, HandedPart: p.HandedPart,
@@ -724,7 +777,7 @@ func (s *Service) cargoFiles(ctx context.Context, cargoID int64) ([]repository.M
 }
 
 // CargoFile — заказ id для логиста cargoID: только его строки rows (CargoRows, по возрастанию), как клиенту (ClientView:
-// без полей правила, «Наименования», производителей и импортера), без проверки (Check), «свободен» (Free), возврата
+// без полей правила, «Наименования» и производителей, но с импортером заказа), без проверки (Check), «свободен» (Free), возврата
 // (ReturnedAt) и оценки по фото; путь кодов (CodePath) — только его строк и по его кодам. Нет заказа —
 // repository.ErrNotFound.
 func (s *Service) CargoFile(ctx context.Context, id, cargoID int64, rows []int) (*FileView, error) {
@@ -737,7 +790,7 @@ func (s *Service) CargoFile(ctx context.Context, id, cargoID int64, rows []int) 
 	// Маркировки логисту не скрываются, даже закрытые клиенту (HideMarks в ClientView): коды его строк уже у него.
 	opened := view.MarksOpenedAt
 	view.MarksOpenedAt = &view.UpdatedAt
-	ClientView(view)
+	ClientView(view, repository.RoleCargo)
 	view.MarksOpenedAt = opened
 	maps.DeleteFunc(view.CodePath, func(row int, _ repository.MarkingRowCodePath) bool { return !own(row) })
 	view.ShippedRows = slices.DeleteFunc(view.ShippedRows, func(row int) bool { return !own(row) })
@@ -758,7 +811,7 @@ func (s *Service) file(ctx context.Context, id, cargoID int64) (*FileView, error
 	}
 	view := &FileView{
 		ID: file.ID, Result: &Result{FileName: file.Name, Sheet: file.Sheet, Fields: Fields()}, AI: AIStatus{Used: []string{}},
-		Sent: file.SentCount > 0, ReturnedAt: file.ReturnedAt, HasSource: file.SourceKey != "",
+		Sent: file.SentCount > 0, ReturnedAt: file.ReturnedAt, HasSource: file.SourceKey != "", Parsing: file.Parsing,
 		CreatedBy: file.CreatedBy, CreatedByName: file.CreatedByName, CreatedAt: file.CreatedAt, UpdatedAt: file.UpdatedAt,
 		ClientOrder: repository.OrderAuthorRole(file.CreatedByRole), MarksOpenedAt: file.MarksOpenedAt,
 		ClientID: file.ClientID, ClientName: file.ClientName, ClientNoLogin: file.ClientNoLogin,
@@ -774,11 +827,12 @@ func (s *Service) file(ctx context.Context, id, cargoID int64) (*FileView, error
 	lockRows(view.Rows)
 	// Правило — на лету: старые файлы получают его ячейки, изменённое правило действует без записи в БД.
 	view.RulesApplied = file.RulesAppliedAt != nil
+	rules, err := s.Rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	view.Rule = rules.values()
 	if view.RulesApplied {
-		rules, err := s.Rules(ctx)
-		if err != nil {
-			return nil, err
-		}
 		ApplyRules(view.Rows, rules)
 		for _, producer := range []RuleProducer{rules.Adult.Producer, rules.Child.Producer} {
 			if producer.Name != "" && !slices.ContainsFunc(view.Producers, func(p RuleProducer) bool { return p.Name == producer.Name }) {
@@ -790,6 +844,15 @@ func (s *Service) file(ctx context.Context, id, cargoID int64) (*FileView, error
 	}
 	if view.PhotoKinds, err = s.photoKindsReady(ctx); err != nil {
 		return nil, err
+	}
+	if file.CheckedAt == nil && len(file.CheckAI) > 0 {
+		// Проверки не было — в check_ai итог ИИ фонового разбора (parseWithAI) или {}.
+		if err := json.Unmarshal(file.CheckAI, &view.AI); err != nil {
+			return nil, err
+		}
+		if view.AI.Used == nil {
+			view.AI.Used = []string{}
+		}
 	}
 	if file.CheckedAt != nil {
 		check := &CheckResponse{Remarks: []Remark{}, Checked: file.CheckCount, AI: AIStatus{Used: []string{}}}
@@ -1127,7 +1190,7 @@ func knownField(key string) bool {
 	return slices.ContainsFunc(fieldOrder, isKey) || slices.ContainsFunc(markFields, isKey) || slices.ContainsFunc(ruleFields, isKey)
 }
 
-// ChangeSheet — разобрать сохранённый исходник заново по другому листу (с ИИ, как при загрузке); проверка
+// ChangeSheet — разобрать сохранённый исходник заново по другому листу (с ИИ, но, в отличие от загрузки, сразу); проверка
 // сбрасывается. Исходник не хранится — ошибка проверки.
 func (s *Service) ChangeSheet(ctx context.Context, id int64, sheet string) (*FileView, error) {
 	if strings.TrimSpace(sheet) == "" {
@@ -1472,8 +1535,8 @@ func (s *Service) Withdraw(ctx context.Context, id, userID int64) error {
 	return err
 }
 
-// Release — снять закрепление заказа: импортеру userID — только своё (иначе repository.ErrMarkingNotAssignee),
-// repository.AllUsers (администратор) — любое; нет заказа — repository.ErrNotFound.
+// Release — снять закрепление заказа: импортеру userID — только своё (иначе repository.ErrMarkingNotAssignee) и не раньше
+// отправки заказа (иначе repository.ErrNotFound: он его ещё не видит), repository.AllUsers (администратор) — любое; нет заказа — repository.ErrNotFound.
 func (s *Service) Release(ctx context.Context, id, userID int64) error {
 	return s.files.ReleaseMarkingFile(ctx, id, userID)
 }

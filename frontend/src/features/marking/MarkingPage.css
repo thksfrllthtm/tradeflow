@@ -484,6 +484,28 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
 /* Текстовое поле: поле на всю ширину и «Сохранить» — оба 36px. */
 .mk-pop-text { display: flex; align-items: center; gap: 8px; }
 .mk-pop-text input { flex: 1 1 auto; width: auto; min-width: 0; }
+/* Подсказка под полем: в каком виде писать значение. Окошко не помещается по высоте — сжимаются и прокручиваются она и
+   «Откуда значение», поле и низ окошка на месте. У размерного ряда (live) место под три строки сразу: окошко не прыгает
+   при вводе и меряется с ними; итог (последняя строка) виден и при прокрутке длинного ряда. */
+.popover.mk-pop:has(> .mk-pop-hint) > .mk-pop-source { flex: 0 1 auto; min-height: 60px; overflow-y: auto; scrollbar-width: thin; }
+/* В плашке одна подпись («По правилу») — прокручивать нечего, запас высоты был бы пустым местом. */
+.popover.mk-pop:has(> .mk-pop-hint) > .mk-pop-source:has(> :only-child) { flex: none; min-height: 0; }
+.popover.mk-pop:has(> .mk-pop-hint) > .mk-pop-source > * { flex: none; }
+.popover.mk-pop > .mk-pop-hint { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; padding: 0 2px; overflow-y: auto; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-text); overflow-wrap: anywhere; scrollbar-width: thin; }
+.popover.mk-pop > .mk-pop-hint.live { min-height: calc(3em * var(--lh-text)); }
+.mk-pop-hint > * { flex: none; }
+.mk-pop-hint.live > :last-child { position: sticky; bottom: 0; background: var(--tf-card); }
+.mk-pop-hint .warn { color: var(--tf-warn-text); }
+/* Готовые значения из правила: значение, у документа и производителя под ним — для какой обуви. */
+.popover.mk-pop > .mk-pop-rules { padding-top: 4px; border-top: 1px solid var(--tf-border-inner); }
+.mk-pop-rules .menu-item { padding: 4px 8px; text-align: left; white-space: normal; }
+.mk-pop-rule-text { display: grid; flex: 1 1 auto; min-width: 0; }
+.mk-pop-rule-text > * { overflow-wrap: anywhere; }
+/* ТН ВЭД: строки «размер — код», у последней «Сохранить», ниже «Добавить размер». */
+.mk-pop-lines { display: flex; flex-direction: column; gap: 8px; }
+.mk-pop-text .mk-pop-line-size { flex: 0 0 88px; }
+.mk-pop-lines .warn { color: var(--tf-warn-text); font-size: var(--fs-sm); }
+.mk-pop-lines > .button-link { align-self: flex-start; }
 
 /* Накладная в «Приёмке» (BillPage) — вид страницы заказа, только чтение: столбца «Операции» нет (закреплённые справа стоят у
    края), ячейки — без кнопок, отступы — у ячеек; нет кодов коробок — разделитель слева у «Кодов». */

@@ -97,8 +97,8 @@ func codePathOf(t *testing.T, response *httptest.ResponseRecorder) map[string]re
 
 // Список заказов логиста: только заказ с его строками; rows — его строк (отклонённая им не в счёте), ждут его приёмки —
 // по его строкам, ход работы — по его кодам и от его кодов в строке (2 из 6 кодов строки 5 у него — строка целиком),
-// sent — его строк (заказ на модерации); всё остальное о заказе (вопросы, проверка, этапы импортера, «Коды нанесены»,
-// импортер, «свободен») — пусто. После приёмки строки 5 — она в принятых (accepted). Клиент видит тот же заказ со всеми строками и счётчиками.
+// sent — его строк (заказ на модерации), импортер заказа; всё остальное о заказе (вопросы, проверка, этапы импортера, «Коды
+// нанесены», «свободен») — пусто. После приёмки строки 5 — она в принятых (accepted). Клиент видит тот же заказ со всеми строками и счётчиками.
 func TestMarkingCargoFilesList(t *testing.T) {
 	repo, id := cargoRowsOrder(t)
 	cargo := as(repo, shipCargo, repository.RoleCargo)
@@ -108,7 +108,7 @@ func TestMarkingCargoFilesList(t *testing.T) {
 		"circulatedPart": float64(0), "handed": float64(0), "handedPart": float64(0),
 		"ready": float64(0), "ask": float64(0), "checked": false, "remarks": float64(0), "checkedRows": float64(0), "processing": float64(0),
 		"received": float64(0), "rejected": float64(0), "applied": float64(0), "waiting": float64(0), "aiSkipped": false, "hasSource": false,
-		"returnedAt": nil, "importerId": nil, "importerName": "", "free": false,
+		"returnedAt": nil, "importerId": float64(2), "importerName": "Иван", "free": false,
 	}
 	check := func(name string, want map[string]any) {
 		t.Helper()
@@ -140,13 +140,16 @@ func TestMarkingCargoFilesList(t *testing.T) {
 }
 
 // Заказ логисту: только его строка 5 (строка 6 отклонена им, 7 ему не отправляли), без полей правила и «Наименования»,
-// без проверки, импортера и «свободен»; путь кодов — только строки 5 и только по его 2 кодам. Клиент видит все 3 строки.
+// без проверки и «свободен», с импортером заказа; путь кодов — только строки 5 и только по его 2 кодам. Клиент видит все 3 строки.
 func TestMarkingCargoFileView(t *testing.T) {
 	repo, id := cargoRowsOrder(t)
 	repo.files[id].CheckedAt, repo.files[id].CheckCount = new(repo.files[id].CreatedAt), 3 // проверка есть — логисту её не видно
 	response := markingGet(as(repo, shipCargo, repository.RoleCargo), markingPath(id))
 	file := decodeFile(t, response, http.StatusOK)
 	view := decodeMarks(t, response)
+	if slices.Contains(jsonKeys(t, response.Body.Bytes()), "rule") {
+		t.Error("логисту отданы значения правила (rule)")
+	}
 	if len(view.Rows) != 1 || view.Rows[0].SourceRow != 5 || view.Rows[0].Marks != 6 || view.Rows[0].BoxNo == 0 {
 		t.Errorf("строки логиста: %+v", view.Rows)
 	}
@@ -158,7 +161,7 @@ func TestMarkingCargoFileView(t *testing.T) {
 			t.Errorf("поле «Наименование» логисту: %+v", file.Fields)
 		}
 	}
-	if file.Check != nil || file.ImporterID != nil || file.ImporterName != "" || file.Free || file.RulesApplied || !file.Sent {
+	if file.Check != nil || !sameID(file.ImporterID, new(int64(2))) || file.ImporterName != "Иван" || file.Free || file.RulesApplied || !file.Sent {
 		t.Errorf("заказ логисту: check %v, importer %v %q, free %v, rules %v, sent %v", file.Check, file.ImporterID, file.ImporterName,
 			file.Free, file.RulesApplied, file.Sent)
 	}

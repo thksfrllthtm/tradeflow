@@ -20,6 +20,81 @@ export function count(cell: MarkingCell | undefined): number {
   return n <= 1_000_000 ? n : 0
 }
 
+// Количество из набранного текста — ровно как parseCount на сервере (в отличие от count читает и «8.0», «16,00»):
+// целое от 0 до миллиона; не число — null.
+export function parseCount(text: string): number | null {
+  const digits = text.trim().replace(/ /g, '').replace(/^([^.,]*)[.,]0{1,2}$/, '$1')
+  const n = /^[+-]?\d+$/.test(digits) ? Number(digits) : -1
+  return n >= 0 && n <= 1_000_000 ? n : null
+}
+
+// Размерный ряд — как sizeTokens и parseSizeToken на сервере (rules.go): части «размер-количество» через запятую,
+// тире любой длины, размеры 10–50, количество больше нуля; «36-41» (похоже на диапазон) читается, только если сумма
+// совпала с одним из totals (пар в коробке, итого пар). Какая-то часть не читается — null; пусто — без частей.
+// lo, hi — границы размера («40-41» — 40 и 41).
+export function readSizes(text: string, totals: string[]): { sizes: { label: string; lo: number; hi: number; qty: number }[]; sum: number } | null {
+  const parts = text.replace(/[\t\n\f\r ]*[-–—][\t\n\f\r ]*/g, '-').split(',').map((part) => part.trim()).filter(Boolean)
+  const tokens = parts.flatMap((part) => {
+    const match = part.match(/^(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))?-(\d+)$/)
+    if (!match) return []
+    const first = Number(match[1]), second = Number(match[2] ?? match[1]), qty = Number(match[3])
+    if (qty <= 0 || !Number.isSafeInteger(qty) || Math.min(first, second) < 10 || Math.max(first, second) > 50) return []
+    return [{ label: match[2] ? `${match[1]}-${match[2]}` : match[1], lo: Math.min(first, second), hi: Math.max(first, second), qty, ambiguous: !match[2] && qty > first && qty <= 50 }]
+  })
+  const sum = tokens.reduce((total, token) => total + token.qty, 0)
+  if (tokens.length < parts.length || (tokens.some((token) => token.ambiguous) && !totals.some((total) => parseCount(total) === sum))) return null
+  return { sizes: tokens, sum }
+}
+
+// Строка подсказки под полем: ok — сошлось (галочка), warn — предупреждение (сохранить не мешает).
+export type HintLine = { text: string; tone?: 'ok' | 'warn' }
+const pairs = (n: number) => `${n} ${plural(n, 'пара', 'пары', 'пар')}`
+
+// Столбцы правила: формат кодов — как у проверки самого правила (rules.go: kpvedRe, gpcRe). ТН ВЭД — строками «размер —
+// код» (SizeLinesEditor), подсказки у него нет.
+function ruleHint(key: string, text: string): HintLine[] {
+  const value = text.trim()
+  switch (key) {
+    case 'document': return [{ text: 'Вид, номер и срок. Например: Декларация ЕАЭС № …, 10.07.2026 – 13.07.2028' }]
+    // Реквизиты для сайта ищутся по точному названию (toClipboardText).
+    case 'producer': return [{ text: 'Название точно как в правиле, иначе на сайт не попадут его налоговый номер и адрес' }]
+    case 'kpved': return [value && !/^\d{2}\.\d{2}\.\d{2}$/.test(value) ? { text: 'Нужен код вида 15.20.13', tone: 'warn' } : { text: 'Шесть цифр с точками. Например: 15.20.13' }]
+    case 'gpc': return [value && !/^\d{8}$/.test(value) ? { text: 'Нужно 8 цифр, например: 10001076', tone: 'warn' } : { text: 'Восемь цифр. Например: 10001076' }]
+    default: return []
+  }
+}
+
+// Подсказка под текстовым полем окошка: в каком виде писать значение поля key; text — что набрано сейчас. row — открытая
+// строка; many — ответ пойдёт и в другие строки, у них свои количества: с итого и коробками не сверяем. Нечего
+// подсказать — пусто.
+export function cellHint(key: string, text: string, row?: MarkingRow, many = false): HintLine[] {
+  const value = (field: string) => row?.cells[field]?.value ?? ''
+  const boxes = parseCount(value('boxes')) ?? 0, perBox = parseCount(value('pairsPerBox')) ?? 0, total = parseCount(value('totalPairs')) ?? 0
+  switch (key) {
+    case 'article': return [{ text: 'Только артикул, без марки и лишних слов. Например: F25-Q65053-2' }]
+    case 'heel': return [{ text: 'Например: 3 см. Можно оставить пустым' }]
+    case 'boxes': case 'pairsPerBox': case 'totalPairs':
+      if (text.trim() && parseCount(text) === null) return [{ text: 'Нужно число, например: 4', tone: 'warn' }]
+      if (key === 'boxes') return [{ text: 'Сколько коробок в этой строке, только число' }]
+      if (key === 'pairsPerBox') return [{ text: 'Сколько пар в одной коробке, только число' }]
+      return [{ text: `Коробки × пары в коробке${!many && boxes && perBox ? `: ${boxes} × ${perBox} = ${boxes * perBox}` : ''}` }]
+    case 'sizes': {
+      const format = 'Размер-пары через запятую'
+      const read = readSizes(text, [value('pairsPerBox'), value('totalPairs')])
+      if (!read) return [{ text: format }, { text: 'Не понятно, сколько пар каждого размера. Напишите так: 40-1, 41-2, 42-1', tone: 'warn' }]
+      const { sizes, sum } = read
+      if (sizes.length === 0) return [{ text: format }, { text: 'Например: 40-1, 41-2, 42-1' }]
+      // Те же условия, что у проверки на сервере (check_program.go): сумма — итого или пары одной коробки.
+      const summary: HintLine = many || !total ? { text: `Всего ${pairs(sum)}` }
+        : sum === total ? { text: `Всего ${sum}, как в «Итого пар»`, tone: 'ok' }
+          : sum * boxes === total ? { text: `В коробке ${sum}, коробок ${boxes} — итого ${total}`, tone: 'ok' }
+            : { text: `По размерам ${pairs(sum)}, а итого ${total}`, tone: 'warn' }
+      return [{ text: format }, { text: sizes.map(({ label, qty }) => `${label} — ${pairs(qty)}`).join(' · ') }, summary]
+    }
+    default: return ruleHint(key, text)
+  }
+}
+
 // Посчитанное значение в ячейку; уже такое же — строку не трогаем (не перекрашиваем «ok» зря), кроме вопроса:
 // совпадение снимает расхождение, из-за которого он стоял. Причина нужна только вопросу — убираем.
 function putCount(row: MarkingRow, key: string, cell: MarkingCell, n: number, note: string): MarkingRow {
@@ -94,9 +169,9 @@ export function applyEdit(row: MarkingRow, key: string, value: string, by: strin
 
 // Очистка ячейки поля сайта (Delete): как applyEdit с пустым значением (пересчёт количеств тот же), но ячейка — снова
 // вопрос, а не правка человека (by нет): иначе пустое поле выпало бы из вопросов и ушло на сайт пустым.
-// «Наименование» (name) пока всегда может быть пустым: очистка — просто пустая ячейка, не вопрос.
+// «Наименование» (name) и «Высота каблука» (heel) могут быть пустыми: очистка — просто пустая ячейка, не вопрос.
 export function clearToAsk(row: MarkingRow, key: string): MarkingRow {
-  if (key === 'name') return clearCell(row, key)
+  if (key === 'name' || key === 'heel') return clearCell(row, key)
   const next = applyEdit(row, key, '')
   const cell = next.cells[key]
   if (!cell) return row
@@ -386,17 +461,13 @@ export function filterOptions(result: MarkingResult, field: string, by: 'source'
 }
 
 // Одно значение в строки indexes (индексы в result.rows, повторы считаются один раз) через applyToRows. Пустое значение
-// в несколько строк не ставим — всё пропущено. Подходят строки с ячейкой поля, в поле правила — только вопросы
-// (пустая ok-ячейка ждёт данных строки, правка человека навсегда закрыла бы её от пересчёта сервером); остальные — skipped. Ничего не подошло — тот же объект.
+// в несколько строк не ставим — всё пропущено. Подходят строки с ячейкой поля; остальные — skipped. Ничего не подошло — тот
+// же объект. Поля правила заполняет fillRule (ruleFill.ts).
 export function fillRows<T extends MarkingResult>(result: T, field: string, indexes: number[], value: string): { result: T; filled: number; skipped: number } {
   const unique = [...new Set(indexes)]
   const text = value.trim()
   if (text === '' && unique.length > 1) return { result, filled: 0, skipped: unique.length }
-  const rule = result.fields.some((item) => item.key === field && item.rule)
-  const rows = unique.map((i) => result.rows[i]).filter((row) => {
-    const cell = row?.cells[field]
-    return cell !== undefined && (!rule || cell.status === 'ask')
-  })
+  const rows = unique.map((i) => result.rows[i]).filter((row) => row?.cells[field] !== undefined)
   return {
     result: rows.length > 0 ? applyToRows(result, field, rows.map((row) => row.sourceRow), text) : result,
     filled: rows.length,

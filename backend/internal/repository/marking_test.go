@@ -57,16 +57,16 @@ func TestMarkingFileQueries(t *testing.T) {
 	var accessErr error
 	access := run(func() { _, accessErr = repo.MarkingFileAccess(ctx, 7) })
 	// В DryRun строк нет — как файла нет: ErrNotFound. Доступу нужны ещё роль владельца и за кем закреплён заказ.
-	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.assignee_id, `+markingHolder+` AS holder_id, COALESCE(`+markingNoLogin("cl")+`, false) AS client_no_login FROM marking_files AS f `+
+	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.returned_at IS NOT NULL AS returned, f.assignee_id, `+markingHolder+` AS holder_id, COALESCE(`+markingNoLogin("cl")+`, false) AS client_no_login FROM marking_files AS f `+
 		`LEFT JOIN users u ON u.id = f.created_by LEFT JOIN users cl ON cl.id = f.client_id WHERE f.id = 7` || !errors.Is(accessErr, ErrNotFound) {
 		t.Errorf("владелец файла: %v, %v", access, accessErr)
 	}
 	if !strings.Contains(one[0], markingHolder+" AS holder_id") || strings.Contains(created[0], "holder_id") {
 		t.Errorf("владелец кодов — только в чтении файла: %s\n%s", one[0], created[0])
 	}
-	// Импортеру — свои, закреплённые за ним, все отправленные и все заказы импортеров.
+	// Импортеру — свои, закреплённые за ним возвращённые, все отправленные и все заказы импортеров.
 	listSent := run(func() { _, _ = repo.MarkingFiles(ctx, 3, true) })
-	if len(listSent) != 1 || !strings.Contains(listSent[0], "WHERE f.created_by = 3 OR f.assignee_id = 3 OR f.sent_count > 0 OR u.role = 'importer' OR EXISTS (SELECT 1 FROM marking_codes ic") ||
+	if len(listSent) != 1 || !strings.Contains(listSent[0], "WHERE f.created_by = 3 OR f.sent_count > 0 OR f.assignee_id = 3 AND f.returned_at IS NOT NULL OR u.role = 'importer' OR EXISTS (SELECT 1 FROM marking_codes ic") ||
 		strings.Contains(list[0], "sent_count > 0") || strings.Contains(listSent[0], markingHolder) || strings.Contains(list[0], "assignee_id = 3") {
 		t.Errorf("импортеру — свои, закреплённые, отправленные и заказы импортеров: %v", listSent)
 	}
@@ -96,7 +96,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	}{
 		"взять": {take, takeErr, `UPDATE "marking_files" SET "assignee_id"=3 WHERE id = 7 AND (sent_count > 0 AND assignee_id IS NULL AND ` +
 			`EXISTS (SELECT 1 FROM users u WHERE u.id = marking_files.created_by AND u.role <> 'importer'))`},
-		"снять": {release, releaseErr, `UPDATE "marking_files" SET "assignee_id"=NULL WHERE id = 7 AND assignee_id = 3`},
+		"снять": {release, releaseErr, `UPDATE "marking_files" SET "assignee_id"=NULL WHERE id = 7 AND (assignee_id = 3 AND (sent_count > 0 OR returned_at IS NOT NULL))`},
 		"снять администратором": {adminRelease, adminReleaseErr, `UPDATE "marking_files" SET "assignee_id"=NULL WHERE id = 7`},
 		"закрепить": {assign, assignErr, `UPDATE "marking_files" SET "assignee_id"=3 WHERE id = 7 AND ` +
 			`(created_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = marking_files.created_by AND u.role = 'importer'))`},
