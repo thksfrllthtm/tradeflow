@@ -4,7 +4,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, DownloadIcon, EditIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, BarcodeCheckIcon, BarcodeIcon, BoxIcon, TrashIcon, TruckIcon, UndoIcon } from '@/shared/components/icons'
+import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, CopyIcon, DownloadIcon, EditIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, BarcodeCheckIcon, BarcodeIcon, BoxIcon, TrashIcon, TruckIcon, UndoIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
@@ -24,7 +24,7 @@ import { AcceptBillDialog } from './AcceptBillDialog'
 import { ClientDialog } from './ClientDialog'
 import { CodePath, MarkingAI, MarkingCell, MarkingCheck, MarkingClient, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingRuleValues, MarkingStage, markingApi } from './markingApi'
 import { AskGroup, BY_CALC, CODE_KEYS, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, HintLine, RemarkGroup, RowFilter, RowReject, RowStage, applyToRows, askByField, askGroups, cellHelp, cellHint, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, fullSizes, groupRemarks, initialFields, isByRule, isGreenFix, lockedChange, matchesColumnFilter, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText, upperFirst, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
-import { MarkingPath } from './MarkingPath'
+import { MarkingPath, type PathItem } from './MarkingPath'
 import { RuleChoices, SizeLinesEditor } from './RuleEditor'
 import { SizeLine, ruleEdit, fillRule, linesText, openLines, ruleChoices, ruleFillable, sameByRule, textFor } from './ruleFill'
 import { marksReady, orderBadge, orderSteps, pageOrder, pollParsing } from './markingList'
@@ -293,9 +293,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [rejecting, setRejecting] = useState(false)
   const [marksOf, setMarksOf] = useState<{ index: number; sourceRow: number } | null>(null)
   // Окно «Отправить логистике» (строки и сколько их кодов уйдёт) и отметка «Коды нанесены», которая идёт сейчас
-  // (номер строки файла или 'picked' — выбранные строки из панели; пока идёт — кнопки отметки недоступны у всех строк).
+  // (номер строки файла, 'picked' — выбранные строки из панели или 'all' — кнопка шапки; пока идёт — кнопки отметки недоступны у всех строк).
   const [sendOf, setSendOf] = useState<SendOf | null>(null)
-  const [applyingRow, setApplyingRow] = useState<number | 'picked' | null>(null)
+  const [applyingRow, setApplyingRow] = useState<number | 'picked' | 'all' | null>(null)
   // Отзыв, который идёт сейчас: «Убрать из накладной» или «Вернуть от импортёра» — номер строки файла, «Отозвать
   // накладную» — 'bill<номер>', у логиста «Вернуть от импортёра» в карточке — 'importer', «Отменить приёмку» — 'undo<номер накладной>'; пока идёт —
   // все эти кнопки недоступны.
@@ -395,6 +395,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [billId] = useState(() => cargo ? Number(new URLSearchParams(window.location.search).get('bill')) : 0)
   // Панель свёрнута в полосу с кнопкой — таблица во всю ширину.
   const [sideHidden, setSideHidden] = useState(() => { if (billId) return false; try { return localStorage.getItem(SIDE_HIDDEN_KEY) === '1' } catch { return false } })
+  // Панель в этот заход уже показана (сама или открыта полосой вкладок, итогом проверки) — до ухода со страницы сама не
+  // сворачивается (sideOff ниже).
+  const [sideOpened, setSideOpened] = useState(false)
+  const openSide = (tab: Panel) => { setPanel(tab); setSideHidden(false); setSideOpened(true) }
   // Запоминается только выбор человека, а не панель, раскрытая из «Приёмки».
   const sideSaved = useRef(sideHidden)
   useEffect(() => {
@@ -987,7 +991,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       // Таблицу правили, пока шла проверка, — сервер проверил прежние строки: итог сразу устарел.
       setCheck(latest.current === checked ? next : { ...next, stale: true })
       // Итог проверки — во вкладке «Замечания» (замечания или «Замечаний нет»).
-      setPanel('remarks'); setSideHidden(false)
+      openSide('remarks')
       // Новая проверка — свежий список замечаний: отмена прежних правок возвращает только таблицу, не старые замечания.
       for (const entry of [...history.current.past, ...history.current.future]) entry.remarks = undefined
     } catch (reason) { if (run === checkRun.current) setError(errorMessage(reason)) } finally { if (run === checkRun.current) setChecking(false) }
@@ -1164,20 +1168,21 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Возврат на доработку клиенту чужого заказа (foreign) не показываем: он к нему не относится.
   const returnedAt = foreign ? null : result?.returnedAt ?? null
   // И черновиком такой заказ для него не бывает.
-  const badge = useMemo(() => {
-    if (!result) return null
+  // codeTurn — нанести и отправить коды сейчас должен именно этот человек (те же шаги называет «Ваш ход» в списке заказов).
+  const { badge, codeTurn } = useMemo(() => {
+    if (!result) return { badge: null, codeTurn: false }
     const order = { ...pageOrder(result.rows, result.sent, returnedAt, remarks.length), parsing: result.parsing }
     // Коды строки ушли логистике целиком — нанесены и без отметки (отправлены, когда её ещё не было); так же считает список.
     const gone = (row: MarkingRow) => (row.marks ?? 0) > 0 && (result.codePath[row.sourceRow]?.shipped ?? 0) >= (row.marks ?? 0)
     const steps = orderSteps({
       ...order, ask: 0, createdBy: result.createdBy, clientId: result.clientId, importerId: result.importerId,
-      marksOpened: result.marksOpenedAt !== null, clientNoLogin: !result.clientOrder && result.clientNoLogin,
+      marksOpened: result.marksOpenedAt !== null, clientNoLogin: !result.clientOrder && result.clientNoLogin, importerActs: result.importerActs,
       applied: result.rows.filter((row) => row.applied || gone(row)).length,
       shipped: result.rows.filter(gone).length,
-      // ponytail: шагов импортёра из «Приёмки» и importerActs страница заказа не знает — плашка в шапке их не учитывает; понадобится — отдавать их в файле с сервера
+      // ponytail: шагов импортёра из «Приёмки» страница заказа не знает — плашка в шапке их не учитывает; понадобится — отдавать их в файле с сервера
       clientWaiting: result.rows.filter((row) => (result.codePath[row.sourceRow]?.clientWaiting ?? 0) > 0).length,
     }, user)
-    return orderBadge(order, foreign, steps.length === 0)
+    return { badge: orderBadge(order, foreign, steps.length === 0), codeTurn: steps.some((step) => step.stage === 4 || step.stage === 5) }
   }, [result, returnedAt, remarks, foreign, user])
   // Сотрудник после проверки: «Наименование» (строки с пустым; столбца нет — старый сервер — не в счёт), затем «Заполнить по
   // правилу» (rulesApplied) и вопросы столбцов правила (ruleAsks). Фото пустых строк: пока превью грузятся — считаем, что
@@ -1201,22 +1206,46 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       ? (client ? `ИИ проверил не всю таблицу — остальное проверила только программа.${canSend('модератор увидит пометку.')}`
         : `ИИ проверил не всю таблицу, остальное — только программа${aiError ? `: ${aiError}` : ''}`)
       : aiError ? (client ? 'Проверка неполная: ИИ ответил не на всё' : `Проверка неполная: ${aiError}`) : ''
+  // Столбцы «Код коробки» и «Коды» — когда хоть одной строке выданы коды.
+  const hasMarks = Boolean(result?.rows.some((row) => (row.marks ?? 0) > 0))
+  // Подготовка позади (pastPrep): у каждой строки маркировка или отказ и маркировки открыты (заказ вернули на правку — закрыты:
+  // его снова отправляют на модерацию; логисту сервер отдаёт только его коды). Дальше шапка ведёт по кодам — нанесение и
+  // отправка: путь, «Скачать коды» и кнопки шага; «Оценить по фото» и «Отправить на модерацию» в меню уже ни к чему, а
+  // «Скопировать для сайта» — пункт меню.
+  const pastPrep = hasMarks && Boolean(result && (cargo || result.marksOpenedAt !== null) && result.rows.every((row) => row.stage === 'received' || row.stage === 'rejected'))
+  // Сколько кодов строки ещё не ушло логистике.
+  const left = (row: MarkingRow) => (row.marks ?? 0) - (result?.codePath[row.sourceRow]?.shipped ?? 0)
+  // Все строки с кодами (индексы) — «Скачать коды» в шапке; из них тому, чей сейчас ход с кодами (codeTurn: в заказе, который
+  // импортёр создал для клиента, — импортёру, а не клиенту; кнопки в строках у владельца заказа остаются), — что нанести и что
+  // отправить (кнопки шага), логисту — что отправить импортёру. Для пути: у скольких строк коды нанесены (ушедшие целиком нанесены и
+  // без отметки — так же считает список заказов) и у скольких ушли все.
+  const coded = result ? result.rows.flatMap((row, index) => (row.marks ?? 0) > 0 ? [index] : []) : []
+  const toApply = result && owner && codeTurn ? coded.filter((index) => !result.rows[index].applied && left(result.rows[index]) > 0) : []
+  const toSend = result && owner && codeTurn ? coded.filter((index) => result.rows[index].applied && left(result.rows[index]) > 0) : []
+  const cargoReady = result && cargo ? coded.filter((index) => (atCargo.get(result.rows[index].sourceRow) ?? 0) > 0) : []
+  const sentCount = result ? coded.filter((index) => left(result.rows[index]) <= 0).length : 0
+  const appliedCount = result ? coded.filter((index) => result.rows[index].applied || left(result.rows[index]) <= 0).length : 0
+  // Шаг с кодами в шапке: пока он есть, главной кнопки подготовки нет, а «Проверить» — в меню. Сотруднику сначала —
+  // недоделанный шаг подготовки (наименования, «Заполнить по правилу»: коды могли выдать и статусом строк).
+  const codeStep = pastPrep && !staffStep && (toApply.length > 0 || toSend.length > 0)
+  // Импортёр свои коды отправляет и без логистики — у него шаг называется «Отправить коды» (как в списке заказов); так же, без
+  // «логистике», путь подписан всем в заказе, который импортёр создал для клиента (importerActs): он мог отправить коды и себе.
+  const direct = importer || Boolean(result?.importerActs)
   // Пункты меню «⋯» (нет ни одного — меню нет). «Отправить на модерацию» — не клиенту (у клиента это главная кнопка):
   // владельцу заказа и администратору на неотправленном; «Вернуть … на доработку» — администратору и импортеру,
   // который ведёт отправленный заказ, пока ни один код не ушёл логистике; «Отказаться от заказа» — импортеру, принявшему
   // чужой заказ, — и пока тот на доработке (только просмотр: других пунктов нет). Файл обрабатывается — меню нет.
-  const morePhoto = !client && !readOnly && Boolean(result?.hasSource && result.photoKinds), moreCheck = !readOnly && !checkPrimary && !checkedClean
-  const moreSubmit = !client && Boolean(result && !result.sent && (result.createdBy === user.id || isAdmin(user)))
+  const morePhoto = !client && !readOnly && !pastPrep && Boolean(result?.hasSource && result.photoKinds), moreCheck = !readOnly && !checkedClean && (!checkPrimary || codeStep)
+  const moreSubmit = !client && !pastPrep && Boolean(result && !result.sent && (result.createdBy === user.id || isAdmin(user)))
+  const moreCopy = staffDone && pastPrep && !readOnly
   const moreReturn = Boolean(result?.sent) && (importer && leads || isAdmin(user)) && shippedRows.size === 0
   const ownOrder = result?.createdBy === user.id
   const moreRelease = importer && result !== null && result.importerId === user.id && result.createdBy !== user.id
-  const moreAny = !processing && (morePhoto || moreCheck || moreSubmit || moreReturn || moreRelease)
+  const moreAny = !processing && (morePhoto || moreCheck || moreSubmit || moreCopy || moreReturn || moreRelease)
   // Статусы строк ставят администратор и импортер, который ведёт заказ (свой — и до отправки); права проверяет сервер,
   // здесь — только показ. «Отправить на получение маркировки» — пока есть строка без кодов и не отклонённая.
   const stageable = !client && !readOnly && user.role !== 'moderator' && Boolean(result && (result.sent || result.createdBy === user.id))
   const sendable = stageable && Boolean(result?.rows.some((row) => row.stage !== 'received' && row.stage !== 'rejected'))
-  // Столбцы «Код коробки» и «Коды» — когда хоть одной строке выданы коды.
-  const hasMarks = Boolean(result?.rows.some((row) => (row.marks ?? 0) > 0))
   // Импортёр: его коды и накладные клиенту — только у заказа с кодами. Кодов у него нет — на странице ничего не меняется.
   const needMine = importer && hasMarks
   useEffect(() => {
@@ -1284,6 +1313,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const submitReason = parsing ? busyReason : siteAskCount > 0 ? askFirst : remarks.length > 0 ? 'сначала разберите замечания' : !checkedClean ? 'сначала проверьте таблицу' : ''
   const groups = useMemo(() => result ? groupRemarks(result, remarks) : [], [result, remarks])
   const hinted = acceptable(groups)
+  // Заказ с кодами, а в панели пусто (ни вопросов, ни замечаний) — она свёрнута сама, пока её не открыли: место — таблице.
+  // Логисту (панель — его передачи) — как выбрано.
+  const sideOff = sideHidden || pastPrep && !cargo && !sideOpened && decisionsLeft === 0 && remarks.length === 0
+  // Показанная панель не схлопывается под руками, когда отвечают на последний вопрос или разбирают последнее замечание.
+  useEffect(() => { if (result && !sideOff) setSideOpened(true) }, [result, sideOff])
   // Число строк вкладки фильтра.
   const rowsIn = (by: RowFilter) => stats?.rows[by] ?? 0
   const rowChip = ROW_CHIPS.find((chip) => chip.value === filter) ?? ROW_CHIPS[0]
@@ -1323,8 +1357,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const allPicked = shown.length > 0 && pickedIndexes.length === shown.length
   // Галочки в «№» — пока заказ правят и, у заказа с кодами, в режиме только чтения (скачать, нанести, отправить).
   const pickable = !readOnly || hasMarks
-  // Выбранные строки с кодами; из них — ещё не нанесённые («Нанести») и нанесённые с неотправленным остатком («Отправить»).
-  const left = (row: MarkingRow) => (row.marks ?? 0) - (result?.codePath[row.sourceRow]?.shipped ?? 0)
+  // Выбранные строки с кодами; из них — ещё не нанесённые («Нанести») и нанесённые с неотправленным остатком («Отправить», left).
   const pickedMarked = result ? pickedIndexes.filter((index) => (result.rows[index].marks ?? 0) > 0) : []
   const pickedToApply = result ? pickedMarked.filter((index) => !result.rows[index].applied && left(result.rows[index]) > 0) : []
   const pickedToSend = result ? pickedMarked.filter((index) => result.rows[index].applied && left(result.rows[index]) > 0) : []
@@ -1728,12 +1761,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       text: `Коды вернутся к вам, их можно будет передать снова.${others ? ` В накладной есть и другие заказы: вернутся и их коды, всего ${codesText(shipment.codeCount)}.` : ''}` }))) return
     await runRecall(`bill${shipment.id}`, () => clientShipmentsApi.recall(shipment.id), reloadMine)
   }
-  // «Нанести» в панели: выбранные строки с кодами, ещё не нанесённые, — одним запросом; ответ сервера — файл целиком.
-  async function applyPicked() {
+  // «Нанести»: строки с кодами, ещё не нанесённые, — одним запросом; ответ сервера — файл целиком. what — чья кнопка ждёт
+  // ответа: панели выбранных строк (picked) или шапки (all — все такие строки заказа).
+  async function applyRows(indexes: number[], what: 'picked' | 'all') {
     if (!result) return
-    const rows = pickedToApply.map((index) => result.rows[index].sourceRow)
+    const rows = indexes.map((index) => result.rows[index].sourceRow)
     if (!(await confirm({ title: `Коды нанесены у строк: ${rows.length}?`, text: 'Отметьте, когда коды наклеены на товар. После этого строки можно отправить.', action: 'Отметить' }))) return
-    setApplyingRow('picked'); setError(''); setEditing(null)
+    setApplyingRow(what); setError(''); setEditing(null)
     try { if (await flush()) adoptApplied(await markingApi.setAppliedRows(fileId, rows, true)) } catch (reason) { setError(errorMessage(reason)) } finally { setApplyingRow(null) }
   }
   // «Отправить» в панели: нанесённые выбранные строки с остатком; остальные строки с кодами окно называет.
@@ -1782,6 +1816,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     }
     await lists
   }
+  // Главная кнопка шага в шапке: все нанесённые строки с остатком — логистике (владелец), все коды логиста — импортёру.
+  const sendAll = () => result && setSendOf({ items: (cargo ? cargoReady : toSend).map((index) => {
+    const row = result.rows[index]
+    return { index, sourceRow: row.sourceRow, count: cargo ? atCargo.get(row.sourceRow) ?? 0 : left(row) }
+  }), unapplied: toApply })
   // «Отправить импортёру» в панели (логист): выбранные строки с его кодами, ещё не отправленными импортёру, — все такие
   // коды строки; остальные выбранные строки с кодами окно называет: уже отправлены.
   function sendPickedImporter() {
@@ -1905,6 +1944,26 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     return <TransferCard key={shipment.id} inView={shipment.id === billId} shipment={shipment}
       decide={{ busy: recalling, onAccept: () => { setError(''); setAccepting(shipment.id) }, onUndo: items.length > 0 ? () => void undoAccept(shipment, items) : undefined }} />
   }
+  // Путь заказа. Подготовка: «Вопросы» у клиента пройдены, когда вопросов нет совсем; у сотрудника — когда нет вопросов сайта:
+  // вопросы столбцов правила держат его остановку «По правилу». «Проверку» держат только вопросы сайта (замечания — её
+  // подписью). Клиенту дальше «На модерацию» (пройдена, когда заказ отправлен и маркировки получили все строки);
+  // сотруднику — «Наименование» (все вписаны и правило применено) и «По правилу» (применено, наименования есть, вопросов
+  // правила нет). Вопросов нет, проверка чистая — остановка не кнопка: вела бы в пустой список.
+  // После подготовки (pastPrep) — путь кодов: нанесение и отправка, с числом строк; его видят все, кто видит заказ.
+  const rowsDone = (done: number) => `${done} из ${coded.length} ${plural(coded.length, 'строки', 'строк', 'строк')}`
+  const pathStops: PathItem[] = pastPrep ? [
+    { title: 'Подготовка', stop: 'done' }, { title: 'Коды получены', stop: 'done' },
+    { title: 'Нанесение', stop: appliedCount === coded.length ? 'done' : 'current', note: rowsDone(appliedCount) },
+    { title: direct ? 'Отправка кодов' : 'Отправка логистике', stop: sentCount === coded.length ? 'done' : appliedCount === coded.length ? 'current' : 'ahead', note: rowsDone(sentCount) },
+  ] : [
+    { title: 'Вопросы', stop: (client ? askList.length : siteAskCount) > 0 ? 'current' : 'done', onClick: askList.length > 0 ? () => pickFilter('ask') : undefined },
+    { title: 'Проверка', stop: siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current', onClick: submitReady ? undefined : () => openSide('remarks'),
+      note: checkDone && remarks.length > 0 ? `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}` : undefined },
+    ...client ? [{ title: 'На модерацию', stop: marked ? 'done' : submitReady ? 'current' : 'ahead' } as const] : [
+      { title: 'Наименование', stop: namesDone ? 'done' : submitReady ? 'current' : 'ahead' } as const,
+      { title: 'По правилу', stop: !namesDone ? 'ahead' : ruleAsks === 0 ? 'done' : submitReady ? 'current' : 'ahead' } as const,
+    ],
+  ]
   const spacer = (rows: number) => rows > 0 && rowH > 0 && <tr className="mk-spacer" aria-hidden="true"><td colSpan={colCount} style={{ height: rows * rowH }} /></tr>
 
   return <main className="app-shell directory-shell">
@@ -1931,20 +1990,10 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </span>}
         </div>
         {result && <>
-          {/* «Вопросы» у клиента пройдены, когда вопросов нет совсем; у сотрудника — когда нет вопросов сайта: вопросы столбцов
-              правила держат его остановку «По правилу». «Проверку» держат только вопросы сайта. Клиенту дальше «На модерацию»
-              (пройдена, когда заказ отправлен и маркировки получили все строки);
-              сотруднику — «Наименование» (все вписаны и правило применено) и «По правилу» (применено, наименования есть, вопросов
-              правила нет). Логисту и клиенту чужого заказа (foreign) пути нет: вопросы, проверка и модерация — не их работа.
-              Вопросов нет, проверка чистая — остановка не кнопка: вела бы в пустой список. */}
-          {!cargo && !foreign && <MarkingPath asks={(client ? askList.length : siteAskCount) > 0 ? 'current' : 'done'} check={siteAskCount > 0 ? 'ahead' : checkedClean ? 'done' : 'current'}
-            stops={client ? [{ title: 'На модерацию', stop: marked ? 'done' : submitReady ? 'current' : 'ahead' }] : [
-              { title: 'Наименование', stop: namesDone ? 'done' : submitReady ? 'current' : 'ahead' },
-              { title: 'По правилу', stop: !namesDone ? 'ahead' : ruleAsks === 0 ? 'done' : submitReady ? 'current' : 'ahead' },
-            ]}
-            checkNote={checkDone && remarks.length > 0 ? `${remarks.length} ${plural(remarks.length, 'замечание', 'замечания', 'замечаний')}` : ''}
-            disabled={parsing || processing} onAsks={askList.length > 0 ? () => pickFilter('ask') : undefined} onCheck={submitReady ? undefined : () => { setPanel('remarks'); setSideHidden(false) }} />}
-          {(!readOnly || moreAny) && <div className="mk-head-actions">
+          {/* Логисту пути нет; клиенту чужого заказа (foreign) подготовка не показывается — только путь кодов. */}
+          {!cargo && (!foreign || pastPrep) && <MarkingPath stops={pathStops} disabled={parsing || processing}
+            doneText={!pastPrep ? 'Подготовка пройдена' : direct ? 'Все коды отправлены' : 'Всё отправлено логистике'} />}
+          {(!readOnly || moreAny || pastPrep) && <div className="mk-head-actions">
             {/* Отмена и возврат. Стеки — в ref: каждая правка, отмена и возврат перерисовывают страницу (setResult), состояние кнопок свежее. */}
             {!readOnly && <span className="mk-history">
               <IconButton size="sm" label="Отменить правку" tooltip="Отменить (Ctrl+Z)" aria-keyshortcuts="Control+Z"
@@ -1967,12 +2016,21 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 {checking ? 'Проверяем…' : moreText('Проверить', parsing ? busyReason : siteAskCount > 0 ? askFirst : '')}</MenuItem>}
               {moreSubmit && <MenuItem icon={<ArrowRightIcon size={16} />} onClick={() => void submit()} disabled={parsing || submitting || !submitReady}>
                 {submitting ? 'Отправляем…' : moreText('Отправить на модерацию', submitReason)}</MenuItem>}
+              {moreCopy && <MenuItem icon={<CopyIcon size={16} />} onClick={() => void copy()} disabled={parsing || unsaved}>
+                {moreText('Скопировать для сайта', unsaved ? 'дождитесь сохранения правок' : '')}</MenuItem>}
               {(moreReturn || moreRelease) && <>
-                {(morePhoto || moreCheck) && <hr />}
+                {(morePhoto || moreCheck || moreCopy) && <hr />}
                 {moreReturn && <MenuItem icon={<ArrowLeftIcon size={16} />} onClick={() => void returnToAuthor()} disabled={parsing}>{moreText(ownOrder ? 'Вернуть на правку' : `Вернуть ${author.dat} на доработку`, parsing ? busyReason : '')}</MenuItem>}
                 {moreRelease && <MenuItem danger icon={<CloseIcon size={16} />} onClick={() => void release()} disabled={parsing}>{moreText('Отказаться от заказа', parsing ? busyReason : '')}</MenuItem>}
               </>}
             </Menu>}
+            {/* Подготовка позади: коды — одним файлом Excel (всем, кто видит заказ), а главная кнопка — шаг с кодами (владельцу
+                заказа, когда ход его, — codeTurn): «Нанести коды» и «Отправить» (есть что наносить — отправка второстепенной кнопкой; те же шаги называет список заказов); логисту — «Отправить импортёру». Пока такой шаг
+                есть, главной кнопки подготовки нет; «Скопировать для сайта» тогда в меню «⋯». */}
+            {pastPrep && result && <a className="secondary with-icon" href={markingApi.codesUrl(fileId, coded.map((index) => result.rows[index].sourceRow))} download><DownloadIcon size={16} />Скачать коды</a>}
+            {codeStep && toSend.length > 0 && <Button variant={toApply.length > 0 ? 'secondary' : 'primary'} onClick={sendAll} disabled={parsing}>{importer ? 'Отправить коды' : 'Отправить логистике'} · {toSend.length}</Button>}
+            {codeStep && toApply.length > 0 && <Button onClick={() => void applyRows(toApply, 'all')} loading={applyingRow === 'all'} loadingText="Отмечаем…" disabled={parsing || applyingRow !== null}>Нанести коды · {toApply.length}</Button>}
+            {cargo && cargoReady.length > 0 && <Button onClick={sendAll} disabled={orderWaits} data-tip={orderWaits ? ACCEPT_FIRST : undefined}>Отправить импортёру · {cargoReady.length}</Button>}
             {/* Главная кнопка этапа: вопросы сайта — «Ответить»; проверки не было — «Проверить»; проверено и чисто —
                 клиенту «Отправить на модерацию», тому, кто ставит статусы строк (stageable), — «Отправить на получение
                 маркировки» (коды всем строкам, кроме получивших и отклонённых; таких не осталось — кнопки нет: маркировки
@@ -1981,7 +2039,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 пустой ячейке), затем «Заполнить по правилу». Неразобранные замечания — никакой. Все этапы пройдены (staffDone) —
                 перед ней ещё «Скопировать для сайта» (таблица в буфер для вставки на m-ark.asia); пока правки не
                 сохранены (unsaved) — недоступна: столбцы правила пересчитывает сервер, до его ответа в буфер ушли бы устаревшие. */}
-            {!readOnly && <>{staffDone && <Button variant="secondary" onClick={() => void copy()} disabled={parsing || unsaved}
+            {!readOnly && !codeStep && <>{staffDone && !pastPrep && <Button variant="secondary" onClick={() => void copy()} disabled={parsing || unsaved}
               data-tip={unsaved ? 'Дождитесь сохранения правок' : undefined}>Скопировать для сайта</Button>}
             {staffStep === 'photos' ? <Button onClick={() => void estimatePhotos(true)} loading={naming} loadingText="Ставим наименования…" disabled={parsing}>Поставить наименования</Button>
               : staffStep === 'names' ? <Button onClick={() => setTarget({ index: emptyNames[0], key: 'name', move: true })} disabled={parsing}>Вписать наименование · {emptyNames.length}</Button>
@@ -2022,7 +2080,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       {result?.ai?.error && !processing && (askList.length > 0 || result.ai === photoAi) && <Alert tone="warn">ИИ не ответил: {result.ai.error}, нерешённое оставлено человеку</Alert>}
       {checkWarn && <Alert tone="warn">{checkWarn}</Alert>}
       {/* Без накладных таблица выглядит так, будто ничего не отправлено. Во вкладке «Передачи» ошибка своя — не повторяем. */}
-      {withBills && transfersError && (sideHidden || panel !== 'transfers') && <Alert action={<button type="button" className="button-link" onClick={() => void loadTransfers()}>Повторить</button>}>Не удалось загрузить накладные: {transfersError}</Alert>}
+      {withBills && transfersError && (sideOff || panel !== 'transfers') && <Alert action={<button type="button" className="button-link" onClick={() => void loadTransfers()}>Повторить</button>}>Не удалось загрузить накладные: {transfersError}</Alert>}
 
       {importer && mineError && <Alert action={<button type="button" className="button-link" onClick={() => void reloadMine()}>Повторить</button>}>Не удалось загрузить ваши коды: {mineError}</Alert>}
 
@@ -2039,7 +2097,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             ? <a className="secondary sm mk-act-xlsx" href={markingApi.codesUrl(fileId, pickedMarked.map((index) => result.rows[index].sourceRow))} download><DownloadIcon size={14} />Скачать</a>
             : <Button variant="secondary" size="sm" className="mk-act-xlsx" icon={<DownloadIcon size={14} />} disabled data-tip={noCodesTip}>Скачать</Button>)}
           {owner && hasMarks && <>
-            <Button variant="secondary" size="sm" className="mk-act-apply" icon={<BarcodeIcon size={14} className="mk-flag" />} onClick={() => void applyPicked()}
+            <Button variant="secondary" size="sm" className="mk-act-apply" icon={<BarcodeIcon size={14} className="mk-flag" />} onClick={() => void applyRows(pickedToApply, 'picked')}
               loading={applyingRow === 'picked'} disabled={applyingRow !== null || pickedToApply.length === 0}
               data-tip={pickedMarked.length === 0 ? noCodesTip : pickedToApply.length === 0 ? 'Выбранные строки уже нанесены' : undefined}>Нанести</Button>
             <Button variant="secondary" size="sm" className="mk-act-send" icon={<TruckIcon size={14} />} onClick={sendPicked} disabled={pickedToSend.length === 0}
@@ -2065,7 +2123,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           <IconButton tone="ghost" size="sm" label="Снять выбор" onClick={() => setPicked(new Set())}><CloseIcon /></IconButton>
         </div>}
         {/* Таблица (своя прокрутка) и боковая панель 300px (своя; скрывается в полосу с вкладками). */}
-        <div className={sideHidden ? 'mk-work mk-side-off' : 'mk-work'}>
+        <div className={sideOff ? 'mk-work mk-side-off' : 'mk-work'}>
         <div ref={wrapRef} className="dir-table-wrap mk-table-wrap" onKeyDown={tableKey} onScroll={(event) => {
           // Окно строк — по прокрутке, не чаще раза в кадр.
           if (!viewFrame.current) viewFrame.current = requestAnimationFrame(() => { viewFrame.current = 0; measureView() })
@@ -2154,7 +2212,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         </div>
         <aside className="mk-side" aria-label="Боковая панель">
           {/* Свёрнута — полоса с вертикальными вкладками: щелчок открывает панель на этой вкладке. */}
-          {sideHidden ? <div className="dir-seg mk-side-rail">
+          {sideOff ? <div className="dir-seg mk-side-rail">
             {([
               ...!asksTab ? [] : [{ value: 'ask', label: 'Вопросы', count: decisionsLeft, tone: '', unit: plural(decisionsLeft, 'решение', 'решения', 'решений') }] as const,
               { value: 'row', label: 'Строка', count: 0, tone: '', unit: '' },
@@ -2162,7 +2220,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               ...transfersTab ? [{ value: 'transfers', label: 'Передачи', count: 0, tone: '', unit: '' }] as const : [],
             ] as const).map((tab) => <button key={tab.value} type="button" className={tab.value === panel ? 'active' : undefined}
               aria-label={`Показать панель: ${tab.label}${tab.count > 0 ? `, ${tab.count} ${tab.unit}` : ''}`}
-              onClick={() => { setPanel(tab.value); setSideHidden(false) }}>
+              onClick={() => openSide(tab.value)}>
               {tab.label}{tab.count > 0 && <span className={`count${tab.tone}`}>{tab.count}</span>}
             </button>)}
           </div> : <>
@@ -2460,13 +2518,13 @@ type SheetRowProps = {
   shippedRow: boolean
   // «Операции», строка с кодами — значки без подписей (подсказка при наведении): «Скачать» (зелёный лист Excel) всем;
   // владельцу заказа (owner) — ещё флажок «Нанести» (onApply; нанесено — зелёный квадрат с галочкой; applyingRow — строка
-  // или 'picked' — выбранные, отметка которых идёт сейчас, пока идёт — отметка недоступна у всех) и грузовик «Отправить»
+  // либо 'picked' — выбранные, 'all' — кнопка шапки, отметка которых идёт сейчас, пока идёт — отметка недоступна у всех) и грузовик «Отправить»
   // (onSend; count — кодов к отправке).
   fileId: number
   owner: boolean
   // Импортёр отправляет не только логистике, но и себе в приёмку: подпись грузовика — без получателя.
   direct: boolean
-  applyingRow: number | 'picked' | null
+  applyingRow: number | 'picked' | 'all' | null
   onApply: (index: number, sourceRow: number, applied: boolean) => void | Promise<void>
   onSend: (index: number, sourceRow: number, count: number) => void
   // Владелец: накладная, где строка ждёт приёмки (нет — кнопки «Убрать из накладной» нет); recalling — строка, у которой

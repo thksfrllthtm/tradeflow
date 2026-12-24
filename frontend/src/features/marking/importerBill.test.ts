@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ImporterStep, SteppedBill, importerStep, nextStep, progressState, stepAction } from './importerBill'
+import { ImporterStep, SteppedBill, importerStep, nextStep, progressState, rowSteps, stepAction, stepCodes } from './importerBill'
 import { BillProgress, ReturnedCodes } from './importerShipmentsApi'
 import { ImporterOperation, importerStockApi } from './importerStockApi'
 
@@ -75,6 +75,26 @@ describe('stepAction: вопрос и запрос', () => {
     await run()
     expect(api.handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 5 }, { fileId: 5, sourceRow: 2, count: 40 }], expect.stringMatching(/./)]])
     expect(api.circulate).not.toHaveBeenCalled()
+  })
+
+  it('отмеченные строки — шаг только с ними: накладная названа в тексте вопроса, в запросе — их коды; отмеченная строка без кодов для шага не входит', async () => {
+    const keys = new Set(['5:1', '5:2'])
+    const { question, run } = stepAction(bill(rows), 'circulate', keys)
+    expect(question).toEqual({ title: 'Ввести в оборот отмеченные строки?', action: 'Ввести в оборот',
+      text: 'Накладная № 30: 1 строка, 60 кодов. Отменить ввод в оборот нельзя, приёмку после него — тоже.' })
+    await run()
+    expect(api.circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 60 }], expect.stringMatching(/./)]])
+
+    expect(stepAction(bill(rows), 'handover', keys).question).toMatchObject({ title: 'Передать клиенту отмеченные строки?', action: 'Передать' })
+    await stepAction(bill(rows), 'handover', keys).run()
+    expect(api.handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 5 }, { fileId: 5, sourceRow: 2, count: 40 }], expect.stringMatching(/./)]])
+  })
+
+  it('сколько кодов затронет шаг и какие шаги возможны: без отметок (и с пустыми) — все строки', () => {
+    const keys = new Set(['5:1', '5:2'])
+    expect([stepCodes(bill(rows), 'circulate'), stepCodes(bill(rows), 'circulate', keys), stepCodes(bill(rows), 'handover', keys), stepCodes(bill(rows), 'handover', new Set()), stepCodes(bill(null), 'circulate')])
+      .toEqual([1060, 60, 45, 45, 0])
+    expect([rowSteps(rows), rowSteps([rows[1]]), rowSteps([rows[3]]), rowSteps([])]).toEqual([['circulate', 'handover'], ['handover'], [], []])
   })
 
   const at = (clientName: string, clientAccepts: boolean, sourceRow = 1) => part(sourceRow, { circulated: 10, clientName, clientAccepts })

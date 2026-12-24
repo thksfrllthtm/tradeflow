@@ -67,6 +67,7 @@ func TestMarkingImporterOwnOrder(t *testing.T) {
 
 // Чей ход в списке: importerActs — заказ импортёра с клиентом (не клиента, не модератора, не без клиента); direct — всем, но клиенту при
 // закрытых маркировках 0; importerWaiting, toCirculate, toHand — только импортёру и только по его кодам. Логисту новые поля не уходят.
+// importerActs приходит и в самом заказе (файле) — тем же значением.
 func TestMarkingListWhoseTurn(t *testing.T) {
 	repo, id := staffOrder(t)
 	repo.users[12] = repository.User{ID: 12, Name: "Другой", Role: repository.RoleImporter}
@@ -99,6 +100,14 @@ func TestMarkingListWhoseTurn(t *testing.T) {
 	send(importer, markingPath(id)+"/rows/applied", `{"rows":[5,6],"applied":true}`, http.StatusOK)
 	check("нанесены, импортёр", importer, turn{Acts: true})
 	check("нанесены, клиент", client, turn{Acts: true})
+	acts := func(name string, server *Server, want bool) {
+		t.Helper()
+		if file := decodeFile(t, markingGet(server, markingPath(id)), http.StatusOK); file.ImporterActs != want {
+			t.Errorf("%s: importerActs в заказе %v", name, file.ImporterActs)
+		}
+	}
+	acts("импортёр", importer, true)
+	acts("клиент", client, true)
 
 	const row5, row6 = `[{"fileId":{file},"sourceRow":5,"count":6}]`, `[{"fileId":{file},"sourceRow":6,"count":4}]`
 	send(importer, "/api/marking/shipments", editBody("items", id, row5+`,"direct":true`), http.StatusCreated)
@@ -122,6 +131,7 @@ func TestMarkingListWhoseTurn(t *testing.T) {
 	for name, author := range map[string]int64{"заказ клиента": shipClient, "заказ модератора": 4} {
 		repo.files[id].CreatedBy = &author
 		check(name, admin, turn{Direct: 1})
+		acts(name, admin, false)
 	}
 	repo.files[id].CreatedBy, repo.files[id].ClientID = new(int64(2)), nil
 	check("без клиента", admin, turn{Direct: 1})

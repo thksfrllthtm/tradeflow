@@ -1543,7 +1543,7 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
 	fileKeys = []string{"ai", "check", "clientId", "clientName", "clientNoLogin", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
-		"importerId", "importerName", "marksOpenedAt", "parsing", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets", "shippedRows", "updatedAt"}
+		"importerActs", "importerId", "importerName", "marksOpenedAt", "parsing", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets", "shippedRows", "updatedAt"}
 	listKeys = []string{"accepted", "acceptedPart", "aiSkipped", "applied", "ask", "cargoWaiting", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "clientNoLogin", "clientWaiting", "createdAt", "createdBy", "createdByName", "direct", "free",
 		"handed", "handedPart", "hasSource", "holdsCodes", "id", "importer", "importerActs", "importerId", "importerName", "importerPart", "importerWaiting", "marksOpened", "name", "parsing", "processing", "ready", "received",
 		"rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart", "toCirculate", "toHand", "updatedAt", "waiting"}
@@ -1580,11 +1580,12 @@ func markingList(t *testing.T, server *Server) []repository.MarkingFileSummary {
 }
 
 type fileResponse struct {
-	ID       int64    `json:"id"`
-	FileName string   `json:"fileName"`
-	Sheets   []string `json:"sheets"`
-	Sheet    string   `json:"sheet"`
-	Fields   []struct {
+	ImporterActs bool     `json:"importerActs"`
+	ID           int64    `json:"id"`
+	FileName     string   `json:"fileName"`
+	Sheets       []string `json:"sheets"`
+	Sheet        string   `json:"sheet"`
+	Fields       []struct {
 		Key     string   `json:"key"`
 		Options []string `json:"options"`
 	} `json:"fields"`

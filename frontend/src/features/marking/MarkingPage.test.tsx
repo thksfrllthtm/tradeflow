@@ -45,7 +45,7 @@ const cell = (source: string, value: string, status: MarkingCell['status'], extr
 // Пол строки 2 решил ИИ.
 function sample(extra: Partial<MarkingFile> = {}): MarkingFile {
   return {
-    id: 12, check: null, hasSource: true, photoKinds: true, rulesApplied: true, sent: false, createdBy: 7, returnedAt: null, clientOrder: false, marksOpenedAt: null, createdByName: 'Alina', clientId: null, clientName: '', createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z',
+    id: 12, check: null, hasSource: true, photoKinds: true, rulesApplied: true, sent: false, createdBy: 7, returnedAt: null, clientOrder: false, marksOpenedAt: null, importerActs: false, createdByName: 'Alina', clientId: null, clientName: '', createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z',
     importerId: null, importerName: '', free: false, codePath: {},
     fileName: 'заказ.xlsx', sheets: ['Лист1'], sheet: 'Лист1',
     fields: [
@@ -235,7 +235,10 @@ async function chooseOne(user: Ev, title: string, sourceRow: number, option: str
 type SideTab = 'Вопросы' | 'Строка' | 'Замечания' | 'Передачи'
 const sideTab = (name: SideTab) => within(screen.getByRole('tablist', { name: 'Боковая панель' })).getByRole('tab', { name: new RegExp(`^${name}`) })
 // Тело вкладки; выбрана другая — сначала переключить (щелчок без указателя: открытые окошки не закрываются, фокус не уходит).
+// Панель свёрнута (у заказа с кодами без вопросов и замечаний — сама) — открыть вкладкой полосы.
 function sidePanel(name: SideTab) {
+  const rail = screen.queryByRole('button', { name: new RegExp(`^Показать панель: ${name}`) })
+  if (rail) fireEvent.click(rail)
   if (!screen.queryByRole('tabpanel', { name })) fireEvent.click(sideTab(name))
   return screen.getByRole('tabpanel', { name })
 }
@@ -258,28 +261,31 @@ const mainButton = () => within(headActions()).queryAllByRole('button').find((bu
 // Главная не клиенту после чистой проверки — выдаёт коды всем строкам (setStage).
 const SEND = 'Отправить на получение маркировки'
 const sendButton = () => within(headActions()).queryByRole('button', { name: SEND }) as HTMLButtonElement | null
-// Путь файла в шапке: остановки «Вопросы», «Проверка» (кнопки, пока там есть дела, aria-label «… — текущий шаг / пройдено / впереди»), дальше
-// клиенту «На модерацию», сотруднику «Наименование» и «По правилу» (не кнопки: подпись и скрытый текст .sr-only « — впереди»),
-// подпись под «Проверкой».
+// Путь файла в шапке — кружки: «Вопросы», «Проверка» (кнопки, пока там есть дела), дальше клиенту «На модерацию», сотруднику
+// «Наименование» и «По правилу» (не кнопки); у заказа с кодами — «Подготовка», «Коды получены», «Нанесение», «Отправка …».
+// Полное имя остановки «Название[, подпись] — текущий шаг / пройдено / впереди»: у кнопки aria-label, иначе скрытый текст .sr-only.
 type Stop = 'Вопросы' | 'Проверка' | 'На модерацию' | 'Наименование' | 'По правилу'
 const path = () => screen.getByRole('navigation', { name: 'Путь файла' })
-const pathStop = (name: Stop) => [...path().querySelectorAll<HTMLElement>('.mk-path-stop')]
-  .find((stop) => stop.querySelector('.mk-path-label')?.textContent === name) as HTMLElement
-const pathState = (name: Stop) => {
-  const stop = pathStop(name)
-  return (stop.getAttribute('aria-label') ?? `${name}${stop.querySelector('.sr-only')?.textContent}`).replace(/^.* — /, '')
-}
+const pathSteps = () => [...path().querySelectorAll<HTMLElement>('.mk-path-step')]
+// Название остановки — подсказка кружка «Название[ · подпись]».
+const pathTitle = (stop: HTMLElement) => stop.getAttribute('data-tip')?.split(' · ')[0] as Stop
+const pathStop = (name: Stop) => pathSteps().find((stop) => pathTitle(stop) === name) as HTMLElement
+const pathStopName = (stop: HTMLElement) => stop.getAttribute('aria-label') ?? stop.querySelector('.sr-only')?.textContent ?? ''
+// Полные имена остановок по порядку и видимая подпись после кружков («Нанесение · 1 из 4 строк», всё пройдено — итог).
+const pathNames = () => pathSteps().map(pathStopName)
+const pathNow = () => path().querySelector('.mk-path-now')?.textContent
+const pathState = (name: Stop) => pathStopName(pathStop(name)).replace(/^.* — /, '')
 // Состояния всех остановок одной строкой: «Вопросы: текущий шаг · Проверка: впереди · На модерацию: впереди».
-const pathStates = () => [...path().querySelectorAll('.mk-path-stop .mk-path-label')]
-  .map((label) => label.textContent as Stop).map((name) => `${name}: ${pathState(name)}`).join(' · ')
+const pathStates = () => pathSteps()
+  .map(pathTitle).map((name) => `${name}: ${pathState(name)}`).join(' · ')
 // Нерешённых решений по «Сделано X из Y · осталось N» во вкладке «Вопросы» (N = Y − X); вкладки или вопросов нет — 0.
 const asksLeft = () => {
   const m = document.querySelector('.mk-side-progress p')?.textContent?.match(/^Сделано (\d+) из (\d+) · осталось (\d+)$/)
   if (m) expect(Number(m[3])).toBe(Number(m[2]) - Number(m[1]))
   return m ? Number(m[3]) : 0
 }
-// Подпись под «Проверкой» («N замечаний»); замечаний нет или не проверяли — null.
-const pathCheckNote = () => path().querySelector('.mk-path-checknote')?.textContent ?? null
+// Подпись «Проверки» («N замечаний») — в имени остановки; замечаний нет или не проверяли — null.
+const pathCheckNote = () => /^Проверка, (.*) — /.exec(pathStopName(pathStop('Проверка')))?.[1] ?? null
 // Действие этапа: главная кнопка шапки с этим названием, иначе пункт меню «⋯» (меню открывается).
 const stageAction = (name: string) => (within(headActions()).queryByRole('button', { name }) as HTMLButtonElement | null) ?? moreItem(name)
 // Проверено, замечаний нет: строка с одной кнопкой «Проверить заново» (вторичной), карточки нет, в шапке кнопки проверки нет.
@@ -11085,16 +11091,17 @@ describe('MarkingPage: статусы строк и коды маркировк�
       })
     })
 
-    it('клиент открытого ему заказа сотрудника (не отправлен): только просмотр, без пути и черновика; нанести и отправить можно', async () => {
+    it('клиент открытого ему заказа сотрудника (не отправлен): только просмотр, путь кодов без подготовки и черновика; нанести и отправить можно', async () => {
       const opened = (stages: Record<number, Partial<MarkingRow>>) => staged(answered({ createdBy: 8, clientId: 9, clientName: 'Клиент', marksOpenedAt: '2026-12-14T10:00:00Z',
         returnedAt: '2026-12-10T10:00:00Z', check: { ...clean, remarks: [] } }), stages)
       const { user } = await openFile(opened({ ...allReceived, 2: { ...received, applied: true } }), client)
 
-      expect(document.querySelector('.mk-head-actions')).toBeNull()
-      expect(screen.queryByRole('navigation', { name: 'Путь файла' })).toBeNull()
+      // Ни отмены правок, ни меню — только коды; путь — без остановок подготовки.
+      expect([...headActions().querySelectorAll('a, button')].map((el) => el.querySelector('.btn-swap > [aria-hidden="false"]')?.textContent ?? el.textContent)).toEqual(['Скачать коды', 'Отправить логистике · 1', 'Нанести коды · 3'])
+      expect(pathNames()).toEqual(['Подготовка — пройдено', 'Коды получены — пройдено', 'Нанесение, 1 из 4 строк — текущий шаг', 'Отправка логистике, 0 из 4 строк — впереди'])
       expect(document.body.textContent).not.toMatch(/модераци|Черновик|на доработку|Вернуть на правку|Сохранено/)
       expect(stageTexts()).toEqual(['Коды нанесены', 'Получена', 'Получена', 'Получена'])
-      expect(sideTab('Передачи')).toBeTruthy()
+      expect(sidePanel('Передачи')).toBeTruthy()
       expect(within(tableRow(3)).queryByRole('button', { name: /^Удалить/ })).toBeNull()
       expect((within(tableRow(3)).getByRole('button', { name: 'Коды строки 2 нанесены' }) as HTMLButtonElement).disabled).toBe(false)
       expect((within(tableRow(2)).getByRole('button', { name: 'Отправить строку 1 логистике' }) as HTMLButtonElement).disabled).toBe(false)
@@ -11632,6 +11639,10 @@ describe('MarkingPage: статусы строк и коды маркировк�
       expect(applyButton(2).getAttribute('aria-pressed')).toBe('true')
     })
 
+    // Строка 2 файла: 3 кода, нанесены; 3: 2 кода, не нанесены; 4: 4 кода, нанесены, 1 отправлен; 5: 1 код, нанесён и отправлен.
+    const mixed = () => owned({ 2: { stage: 'received', marks: 3, applied: true }, 4: { stage: 'received', marks: 4, applied: true }, 5: { stage: 'received', marks: 1, applied: true } },
+      { codePath: { 4: { shipped: 1, accepted: 0, importer: 0, circulated: 0, handed: 0 }, 5: { shipped: 1, accepted: 0, importer: 0, circulated: 0, handed: 0 } } })
+
     describe('выбор строк с кодами', () => {
       const rowBox = (n: number) => screen.getByRole('checkbox', { name: `Выбрать строку ${n}` }) as HTMLInputElement
       const headBox = () => screen.getByRole('checkbox', { name: 'Выбрать все показанные строки' }) as HTMLInputElement
@@ -11640,9 +11651,6 @@ describe('MarkingPage: статусы строк и коды маркировк�
       const barItems = () => [...bar().querySelectorAll('a, button')].map((item) => item.getAttribute('aria-label')
         ?? item.querySelector('.btn-swap > [aria-hidden="false"]')?.textContent ?? item.textContent)
       const barButton = (name: string) => within(bar()).getByRole('button', { name }) as HTMLButtonElement
-      // Строка 2 файла: 3 кода, нанесены; 3: 2 кода, не нанесены; 4: 4 кода, нанесены, 1 отправлен; 5: 1 код, нанесён и отправлен.
-      const mixed = () => owned({ 2: { stage: 'received', marks: 3, applied: true }, 4: { stage: 'received', marks: 4, applied: true }, 5: { stage: 'received', marks: 1, applied: true } },
-        { codePath: { 4: { shipped: 1, accepted: 0, importer: 0, circulated: 0, handed: 0 }, 5: { shipped: 1, accepted: 0, importer: 0, circulated: 0, handed: 0 } } })
 
       it('только чтение и есть коды — галочки в «№» (та же ширина, mk-pick) у владельца и у сотрудника; без кодов — нет', async () => {
         for (const actor of [client, supplier, importer]) {
@@ -11850,6 +11858,263 @@ describe('MarkingPage: статусы строк и коды маркировк�
         expect(barButton('Отправить').disabled).toBe(true)
         expect(barButton('Отправить').getAttribute('data-tip')).toBe('У выбранных строк нет кодов')
         expect(send).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('шапка, когда подготовка позади (у каждой строки коды или отказ)', () => {
+      const ALL_CODES = '/api/marking/files/12/codes.xlsx?rows=2,3,4,5'
+      const codes = { stage: 'received', marks: 2 } as const
+      const gone = { shipped: 2, accepted: 0, importer: 0, circulated: 0, handed: 0 }
+      // У всех строк по 2 кода, ни один не нанесён; stages — поверх.
+      const ready = (stages: Record<number, Partial<MarkingRow>> = {}, extra: Partial<MarkingFile> = {}) =>
+        owned(Object.fromEntries([2, 3, 4, 5].map((row) => [row, { ...codes, ...stages[row] }])), extra)
+      const appliedAll = { 2: { applied: true }, 3: { applied: true }, 4: { applied: true }, 5: { applied: true } }
+      // Заказ, который импортёр 8 создал для клиента 9 и не отправлял на модерацию.
+      const ownByImporter = { sent: false, clientOrder: false, createdBy: importer.id, clientId: 9, clientName: 'ТОО Обувь', clientNoLogin: false, importerActs: true }
+      const downloadAll = () => within(headActions()).queryByRole('link', { name: 'Скачать коды' }) as HTMLAnchorElement | null
+      // Кнопки шапки с подписью (без значков), по порядку; у кнопки с индикатором — видимая подпись.
+      const stepButtons = () => within(headActions()).queryAllByRole('button').filter((button) => !button.classList.contains('icon-button'))
+      const stepLabels = () => stepButtons().map((button) => button.querySelector('.btn-swap > [aria-hidden="false"]')?.textContent ?? button.textContent)
+      const stepButton = (label: string) => stepButtons()[stepLabels().indexOf(label)] as HTMLButtonElement
+      const rail = () => document.querySelector('.mk-side-rail')
+
+      beforeEach(() => localStorage.removeItem('marking.sideHidden'))
+      afterEach(() => localStorage.removeItem('marking.sideHidden'))
+
+      it.each<[string, () => MarkingFile, string[], string, boolean]>([
+        ['ничего не нанесено', () => ready(), ['Нанесение, 0 из 4 строк — текущий шаг', 'Отправка логистике, 0 из 4 строк — впереди'], 'Нанесение · 0 из 4 строк', false],
+        // Строка, ушедшая целиком, нанесена и без отметки; отправлена — только когда ушли все её коды.
+        ['часть нанесена и отправлена', () => mixed(), ['Нанесение, 3 из 4 строк — текущий шаг', 'Отправка логистике, 1 из 4 строк — впереди'], 'Нанесение · 3 из 4 строк', false],
+        ['всё нанесено', () => ready(appliedAll), ['Нанесение, 4 из 4 строк — пройдено', 'Отправка логистике, 0 из 4 строк — текущий шаг'], 'Отправка логистике · 0 из 4 строк', false],
+        ['всё отправлено, отметок нет', () => ready({}, { codePath: { 2: gone, 3: gone, 4: gone, 5: gone } }), ['Нанесение, 4 из 4 строк — пройдено', 'Отправка логистике, 4 из 4 строк — пройдено'], 'Всё отправлено логистике', true],
+        ['отклонённые строки не в счёт', () => ready({ 2: { stage: 'rejected', marks: 0 }, 4: { stage: 'rejected', marks: 0 }, 5: { stage: 'rejected', marks: 0 } }), ['Нанесение, 0 из 1 строки — текущий шаг', 'Отправка логистике, 0 из 1 строки — впереди'], 'Нанесение · 0 из 1 строки', false],
+      ])('путь — подготовка и коды пройдены, дальше нанесение и отправка с числом строк: %s', async (_, result, stops, now, done) => {
+        await openFile(result(), client)
+        expect(pathNames()).toEqual(['Подготовка — пройдено', 'Коды получены — пройдено', ...stops])
+        expect(pathNow()).toBe(now)
+        expect(path().querySelector('.mk-path-now')?.classList.contains('done')).toBe(done)
+        expect(within(path()).queryAllByRole('button')).toEqual([])
+      })
+
+      it('хоть одна строка ещё без решения — путь подготовки, «Скачать коды» и кнопок шага нет', async () => {
+        await openFile(ready({ 5: { stage: 'processing', marks: 0 } }), client)
+        expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · На модерацию: текущий шаг')
+        expect(headActions()).toBeNull()
+        expect(screen.queryByRole('link', { name: 'Скачать коды' })).toBeNull()
+      })
+
+      it('коды выданы, но маркировки закрыты (заказ вернули на правку) — путь подготовки, «Отправить на модерацию» в меню; «Скачать коды» и кнопок шага нет', async () => {
+        await openFile(ready({ 2: { applied: true } }, { ...ownByImporter, marksOpenedAt: null, returnedAt: '2026-12-15T10:00:00Z' }), importer)
+        expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · Наименование: пройдено · По правилу: пройдено')
+        expect(pathNow()).toBe('Подготовка пройдена')
+        expect(moreLabels()).toEqual(['Оценить по фото', 'Отправить на модерацию'])
+        expect(downloadAll()).toBeNull()
+        expect(stepLabels()).toEqual(['Скопировать для сайта'])
+      })
+
+      it('«Скачать коды» — ссылка на Excel всех строк с кодами (без отклонённых): у владельца, администратора, модератора и импортёра, который заказ только смотрит', async () => {
+        for (const [actor, extra] of [[client, {}], [supplier, {}], [admin, {}], [moderator, {}], [importer, { importerId: 11, importerName: 'Другой' }]] as const) {
+          await openFile(ready({}, extra), actor)
+          expect(downloadAll()?.getAttribute('href')).toBe(ALL_CODES)
+          expect(downloadAll()?.hasAttribute('download')).toBe(true)
+          cleanup()
+        }
+        await openFile(ready({ 3: { stage: 'rejected', marks: 0 } }), client)
+        expect(downloadAll()?.getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,4,5')
+      })
+
+      it('«Нанести коды · N» — подтверждение, setAppliedRows по всем ненанесённым строкам; дальше главная — «Отправить логистике · N»; отказ — запроса нет', async () => {
+        const { user } = await openFile(ready({ 4: { applied: true } }, { codePath: { 5: gone } }), client)
+        // Строка 4 нанесена, 5 ушла целиком — наносить 2 и 3.
+        expect(stepLabels()).toEqual(['Отправить логистике · 1', 'Нанести коды · 2'])
+        confirmSpy.mockReturnValueOnce(false)
+        await user.click(stepButton('Нанести коды · 2'))
+        expect(confirmSpy).toHaveBeenLastCalledWith('Коды нанесены у строк: 2?')
+        expect(setAppliedRows).not.toHaveBeenCalled()
+
+        setAppliedRows.mockResolvedValue(ready(appliedAll, { codePath: { 5: gone } }))
+        await user.click(stepButton('Нанести коды · 2'))
+        expect(setAppliedRows.mock.calls).toEqual([[12, [2, 3], true]])
+        await waitFor(() => expect(stepLabels()).toEqual(['Отправить логистике · 3']))
+        expect(stepButton('Отправить логистике · 3').classList.contains('secondary')).toBe(false)
+        expect(pathNow()).toBe('Отправка логистике · 1 из 4 строк')
+      })
+
+      it('пока отметка идёт — «Отмечаем…», кнопка недоступна; ошибка сервера видна, кнопка снова доступна', async () => {
+        const { user } = await openFile(ready(), client)
+        const answer = deferred()
+        setAppliedRows.mockImplementation(async () => { await answer.promise; return ready() })
+        await user.click(stepButton('Нанести коды · 4'))
+        await waitFor(() => expect(stepLabels()).toEqual(['Отмечаем…']))
+        expect(stepButton('Отмечаем…').disabled).toBe(true)
+
+        await act(async () => answer.reject(new Error('Коды строки уже у логистики')))
+        expect(await screen.findByText('Коды строки уже у логистики')).toBeTruthy()
+        expect(stepButton('Нанести коды · 4').disabled).toBe(false)
+      })
+
+      it('есть и что наносить, и что отправлять — обе кнопки, отправка второстепенной; «Отправить логистике» — окно с остатком всех нанесённых строк', async () => {
+        cargos.mockResolvedValue([{ id: 4, name: 'Карго Восток' }])
+        send.mockResolvedValue({} as Awaited<ReturnType<typeof shipmentsApi.send>>)
+        const { user } = await openFile(mixed(), client)
+        expect(stepLabels()).toEqual(['Отправить логистике · 2', 'Нанести коды · 1'])
+        expect(stepButtons().map((button) => button.classList.contains('secondary'))).toEqual([true, false])
+
+        await user.click(stepButton('Отправить логистике · 2'))
+        expect(await within(sendDialog()).findByText('Отправятся строки 1, 3 (6 кодов)')).toBeTruthy()
+        expect(within(sendDialog()).getByText('Строка 2: сначала отметьте «Коды нанесены»')).toBeTruthy()
+        await pickCargo(user, sendDialog(), 'Карго Восток')
+        await user.click(dialogButton('Отправить'))
+        expect(send.mock.calls).toEqual([[4, [{ fileId: 12, sourceRow: 2, count: 3 }, { fileId: 12, sourceRow: 4, count: 3 }], expect.any(String)]])
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      })
+
+      it('всё отправлено — кнопок шага нет, «Скачать коды» остаётся', async () => {
+        await openFile(ready(appliedAll, { codePath: { 2: gone, 3: gone, 4: gone, 5: gone } }), client)
+        expect(stepLabels()).toEqual([])
+        expect(downloadAll()?.getAttribute('href')).toBe(ALL_CODES)
+      })
+
+      it('импортёр в своём заказе — «Отправить коды · N» и остановка «Отправка кодов»; всё ушло — «Все коды отправлены»', async () => {
+        cargos.mockResolvedValue([{ id: 4, name: 'Карго Восток' }])
+        const { user } = await openFile(ready(appliedAll, ownByImporter), importer)
+        expect(pathNames().slice(2)).toEqual(['Нанесение, 4 из 4 строк — пройдено', 'Отправка кодов, 0 из 4 строк — текущий шаг'])
+        expect(stepLabels()).toEqual(['Отправить коды · 4'])
+        await user.click(stepButton('Отправить коды · 4'))
+        expect(await within(screen.getByRole('dialog', { name: 'Отправить коды' })).findByText('Отправятся строки 1–4 (8 кодов)')).toBeTruthy()
+        cleanup()
+
+        await openFile(ready(appliedAll, { ...ownByImporter, codePath: { 2: gone, 3: gone, 4: gone, 5: gone } }), importer)
+        expect(pathNow()).toBe('Все коды отправлены')
+        expect(stepLabels()).toEqual([])
+      })
+
+      it('заказ клиента у администратора и ведущего импортёра — путь есть, кнопок шага нет', async () => {
+        // Заказ клиента он сам отправляет логистике; у импортёра остановка всегда «Отправка кодов».
+        for (const [actor, sending] of [[admin, 'Отправка логистике'], [importer, 'Отправка кодов']] as const) {
+          await openFile(mixed(), actor)
+          expect(pathNow()).toBe('Нанесение · 3 из 4 строк')
+          expect(pathNames()[3]).toBe(`${sending}, 1 из 4 строк — впереди`)
+          expect(stepLabels()).toEqual([])
+          expect(downloadAll()).toBeTruthy()
+          cleanup()
+        }
+      })
+
+      it('клиент в заказе, который создал для него импортёр: путь и «Скачать коды» есть, кнопок шага в шапке нет — ход импортёра; кнопки в строках остаются', async () => {
+        await openFile(ready({ 2: { applied: true } }, ownByImporter), client)
+        expect(pathNames().slice(2)).toEqual(['Нанесение, 1 из 4 строк — текущий шаг', 'Отправка кодов, 0 из 4 строк — впереди'])
+        expect(downloadAll()?.getAttribute('href')).toBe(ALL_CODES)
+        expect(stepLabels()).toEqual([])
+        expect(opsLabels(2)).toEqual(['Скачать коды строки 1', 'Коды строки 1 нанесены', 'Отправить строку 1 логистике'])
+        cleanup()
+
+        // Тот же заказ у автора-импортёра — обе кнопки.
+        await openFile(ready({ 2: { applied: true } }, ownByImporter), importer)
+        expect(stepLabels()).toEqual(['Отправить коды · 1', 'Нанести коды · 3'])
+      })
+
+      it('администратор за клиента без входа — «Отправка логистике» и кнопки шага; заказ создал импортёр или клиент входит — кнопок нет', async () => {
+        const noLogin = { clientOrder: false, createdBy: 7, clientId: 9, clientName: 'ТОО Обувь', clientNoLogin: true }
+        await openFile(ready({ 2: { applied: true } }, noLogin), admin)
+        expect(pathNames()[3]).toBe('Отправка логистике, 0 из 4 строк — впереди')
+        expect(stepLabels()).toEqual(['Отправить логистике · 1', 'Нанести коды · 3'])
+        cleanup()
+
+        // Подпись не зависит от того, остался ли шаг: всё ушло — «Всё отправлено логистике».
+        await openFile(ready({}, { ...noLogin, codePath: { 2: gone, 3: gone, 4: gone, 5: gone } }), admin)
+        expect(pathNow()).toBe('Всё отправлено логистике')
+        expect(stepLabels()).toEqual([])
+        cleanup()
+
+        // Заказ создал импортёр — он мог отправить коды и себе: «Отправка кодов»; клиент входит сам — отправляет логистике он.
+        for (const [extra, sending] of [[{ createdBy: importer.id, importerActs: true }, 'Отправка кодов'], [{ clientNoLogin: false }, 'Отправка логистике']] as const) {
+          await openFile(ready({ 2: { applied: true } }, { ...noLogin, ...extra }), admin)
+          expect(pathNames()[3]).toBe(`${sending}, 0 из 4 строк — впереди`)
+          expect(stepLabels()).toEqual([])
+          cleanup()
+        }
+      })
+
+      it('у сотрудника не доделана подготовка (наименования, правило) — в шапке её кнопка, кнопок шага с кодами нет', async () => {
+        const nameless = ready({ 2: { applied: true } }, { ...ownByImporter, photoKinds: false })
+        nameless.fields = [{ key: 'name', title: 'Наименование' }, ...nameless.fields]
+        nameless.rows.forEach((row, i) => { row.cells.name = cell('', i === 0 ? 'Кеды' : '', 'ok') })
+        await openFile(nameless, importer)
+        expect(stepLabels()).toEqual(['Вписать наименование · 3'])
+        expect(downloadAll()).toBeTruthy()
+        cleanup()
+
+        await openFile(ready({ 2: { applied: true } }, { ...ownByImporter, rulesApplied: false }), importer)
+        expect(stepLabels()).toEqual(['Заполнить по правилу'])
+      })
+
+      it('клиент, чей заказ создал сотрудник: до кодов у всех строк пути нет, после — путь кодов и кнопки шага', async () => {
+        const staffOrder = { clientOrder: false, createdBy: 6, clientId: 9 }
+        await openFile(ready({ 5: { stage: 'processing', marks: 0 } }, staffOrder), client)
+        expect(screen.queryByRole('navigation', { name: 'Путь файла' })).toBeNull()
+        cleanup()
+
+        await openFile(ready({}, staffOrder), client)
+        expect(pathNames()).toEqual(['Подготовка — пройдено', 'Коды получены — пройдено', 'Нанесение, 0 из 4 строк — текущий шаг', 'Отправка логистике, 0 из 4 строк — впереди'])
+        expect(stepLabels()).toEqual(['Нанести коды · 4'])
+      })
+
+      it('меню «⋯»: «Оценить по фото» и «Отправить на модерацию» — только до кодов у всех строк, после — «Скопировать для сайта» (в шапке её нет)', async () => {
+        await openFile(ready({ 5: { stage: 'processing', marks: 0 } }, ownByImporter), importer)
+        expect(moreLabels()).toEqual(['Оценить по фото', 'Отправить на модерацию'])
+        expect(within(headActions()).getByRole('button', { name: 'Скопировать для сайта' })).toBeTruthy()
+        cleanup()
+
+        // И пока есть шаг с кодами, и когда всё отправлено.
+        for (const codePath of [{}, { 2: gone, 3: gone, 4: gone, 5: gone }] as MarkingFile['codePath'][]) {
+          await openFile(ready({}, { ...ownByImporter, codePath }), importer)
+          expect(moreLabels()).toEqual(['Скопировать для сайта'])
+          expect(within(headActions()).queryByRole('button', { name: 'Скопировать для сайта' })).toBeNull()
+          cleanup()
+        }
+      })
+
+      it('проверка устарела: в шапке шаг с кодами — «Проверить» в меню; шага нет — «Проверить» главной кнопкой', async () => {
+        await openFile(ready({}, { ...ownByImporter, check: null }), importer)
+        expect(stepLabels()).toEqual(['Нанести коды · 4'])
+        expect(moreItem('Проверить').disabled).toBe(false)
+        cleanup()
+
+        await openFile(ready({}, { ...ownByImporter, check: null, codePath: { 2: gone, 3: gone, 4: gone, 5: gone } }), importer)
+        expect(stepLabels()).toEqual(['Проверить'])
+      })
+
+      it('ни вопросов, ни замечаний — панель свёрнута сама; вкладка полосы открывает её; выбор «скрыть» в localStorage не меняется', async () => {
+        const { user } = await openFile(ready(), client)
+        expect(rail()).toBeTruthy()
+        expect(document.querySelector('.mk-work')?.classList.contains('mk-side-off')).toBe(true)
+        expect(localStorage.getItem('marking.sideHidden')).toBeNull()
+
+        await user.click(screen.getByRole('button', { name: 'Показать панель: Передачи' }))
+        expect(rail()).toBeNull()
+        expect(document.querySelector('.mk-work')?.classList.contains('mk-side-off')).toBe(false)
+        expect(screen.getByRole('tabpanel', { name: 'Передачи' })).toBeTruthy()
+        expect(localStorage.getItem('marking.sideHidden')).toBeNull()
+      })
+
+      it('панель была открыта из-за замечания — после его разбора сама не сворачивается', async () => {
+        const { user } = await openFile(ready({}, { ...ownByImporter, check: { ...clean, remarks: [{ rows: [5], field: 'upper', text: 'Не из списка' }] } }), importer)
+        expect(rail()).toBeNull()
+        await user.click(within(remarksRegion()).getByRole('button', { name: 'Оставить' }))
+        expect(remarkTabCount()).toBe(0)
+        expect(rail()).toBeNull()
+        expect(screen.getByRole('tabpanel', { name: 'Замечания' })).toBeTruthy()
+      })
+
+      it.each<[string, () => MarkingFile]>([
+        ['остался вопрос', () => { const data = ready(); data.rows[0].cells.gender = cell('', '', 'ask'); return data }],
+        ['есть замечание', () => ready({}, { check: { ...clean, remarks: [{ rows: [5], field: 'upper', text: 'Не из списка' }] } })],
+        ['не у всех строк коды', () => ready({ 5: { stage: 'processing', marks: 0 } })],
+      ])('панель открыта: %s', async (_, result) => {
+        await openFile(result(), admin)
+        expect(rail()).toBeNull()
+        expect(screen.getByRole('tablist', { name: 'Боковая панель' })).toBeTruthy()
       })
     })
 
@@ -12342,6 +12607,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
           expect(lines()).toEqual(BY_BILL)
           expect(orderSwitch()).toBeTruthy()
           expect(stage(4)).toEqual(byCargo('Брак'))
+          sidePanel('Строка')
           expect(within(screen.getByRole('tablist', { name: 'Боковая панель' })).queryByRole('tab', { name: 'Передачи' })).toBeNull()
           expect(screen.queryByRole('button', { name: /^Отправить строку|^Коды строки|^Отправить снова$/ })).toBeNull()
         })
@@ -13321,6 +13587,44 @@ describe('MarkingPage: логистика (cargo)', () => {
       const button = within(bar()).getByRole('button', { name: 'Отправить импортёру' }) as HTMLButtonElement
       expect(button.disabled).toBe(true)
       expect(button.getAttribute('data-tip')).toBe('Коды выбранных строк уже отправлены')
+    })
+  })
+
+  describe('шапка', () => {
+    const headLabels = () => within(headActions()).queryAllByRole('button').map((button) => button.textContent)
+    const sendAll = () => within(headActions()).getByRole('button', { name: /^Отправить импортёру · / }) as HTMLButtonElement
+
+    it('пути нет; «Скачать коды» и «Отправить импортёру · N» — строки, коды которых у него на складе; окно — на все такие строки', async () => {
+      shipments.mockResolvedValue([acceptedShipment])
+      importerSend.mockResolvedValue({} as Awaited<ReturnType<typeof importerShipmentsApi.send>>)
+      const { user } = await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(headLabels()).toEqual(['Отправить импортёру · 2']))
+      expect(screen.queryByRole('navigation', { name: 'Путь файла' })).toBeNull()
+      expect(within(headActions()).getByRole('link', { name: 'Скачать коды' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,3,4,5')
+
+      await user.click(sendAll())
+      expect(await within(sendDialog()).findByText('Отправятся строки 1, 3 (4 кода)')).toBeTruthy()
+      await user.click(await within(sendDialog()).findByRole('radio', { name: 'Импортёр Алма' }))
+      await user.click(within(sendDialog()).getByRole('button', { name: 'Отправить' }))
+      expect(importerSend).toHaveBeenCalledWith(30, [{ fileId: 12, sourceRow: 2, count: 1 }, { fileId: 12, sourceRow: 4, count: 3 }], expect.any(String))
+    })
+
+    it('заказ ждёт его приёмки — «Отправить импортёру» недоступна с причиной; кодов на складе нет — кнопки нет', async () => {
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(sendAll().disabled).toBe(true))
+      expect(sendAll().getAttribute('data-tip')).toBe('Сначала примите или отклоните все накладные заказа')
+      cleanup()
+
+      stock.mockResolvedValue([stockRow(2, 0, 2), stockRow(4, 0, 3)])
+      await openFile(order(mixedPath), cargo)
+      await waitFor(() => expect(stageBadge(2).textContent).toBe('Отправлено импортёру'))
+      expect(headLabels()).toEqual([])
+    })
+
+    it('панель с передачами сама не сворачивается', async () => {
+      await openFile(order(mixedPath), cargo)
+      expect(document.querySelector('.mk-side-rail')).toBeNull()
+      expect(screen.getByRole('tabpanel', { name: 'Передачи' })).toBeTruthy()
     })
   })
 

@@ -10,17 +10,16 @@ import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
-import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, parseRoute, paths, useSearch } from '@/shared/router/router'
 import { Role, User } from '@/shared/types/user'
 import { Act, Acting, Action, BillPage, DONE, DecisionBill, DecisionSide } from './BillPage'
 import { clientShipmentsApi } from './clientShipmentsApi'
-import { ImporterStep, NextStep, importerStep, nextStep, progressState } from './importerBill'
+import { ImporterStep, NextStep, STAGES, TURNS, TURN_STAGE, billStages, importerStep, nextStep, progressState, stageDetails } from './importerBill'
 import { importerShipmentsApi } from './importerShipmentsApi'
 import { PAGE_SIZE, Pager, Stages, createdText } from './MarkingListPage'
-import { OrderStage, orderMatches } from './markingList'
-import { Bill, ShipmentStatus, itemState, shipmentsApi } from './shipmentsApi'
+import { orderMatches } from './markingList'
+import { ShipmentStatus, shipmentsApi } from './shipmentsApi'
 import { ShipmentBadge } from './stock/ShipmentBadge'
 import { cargoLabel, importerLabel, reasonText, rowsText } from './stock/stockModel'
 import '@/shared/styles/list-page.css'
@@ -30,11 +29,6 @@ import './MarkingListPage.css'
 type SideBill = DecisionBill & { who: string }
 // Плашка-фильтр: у клиента — статус накладной, у импортёра — его шаг с ней (importerStep).
 type Status = ShipmentStatus | ImporterStep
-// Шаг получателя — теми же словами, что плашки «Ваш ход» и «Внимание» в «Маркировках»: и в плашке-фильтре, и в строке.
-const TURNS: Record<NextStep, string> = { sent: 'Примите коды', circulate: 'Введите в оборот', handover: 'Передайте клиенту' }
-// Этапы накладной — как последние этапы заказа в «Маркировках» (у клиента — только первый); TURN_STAGE — этап, где шаг получателя.
-const STAGES = ['Принято', 'Введено в оборот', 'У клиента']
-const TURN_STAGE: Record<NextStep, number> = { sent: 0, circulate: 1, handover: 2 }
 
 // К чему приходит накладная после действия — итог диктору (DONE).
 const AFTER: Record<Action, ShipmentStatus | ImporterStep> = { sent: 'accepted', missing: 'accepted', reject: 'rejected', undo: 'sent', circulate: 'handover', handover: 'done' }
@@ -44,19 +38,6 @@ function readAddress(search: string, statuses: Status[] = []) {
   const query = new URLSearchParams(search)
   const id = /^\d+$/.test(query.get('id') ?? '') ? Number(query.get('id')) : null
   return { id, status: statuses.find((value) => value === query.get('status')) }
-}
-
-// Принято кодов: по принятым строкам, без недостачи.
-const acceptedCodes = (bill: Bill) => bill.items.reduce((sum, item) => itemState(item, bill).status === 'accepted' ? sum + item.count - (item.missing ?? 0) : sum, 0)
-
-// Этапы накладной в кодах: принято получателем; у импортёра ещё — введено в оборот (вместе с уже переданным клиенту) и принято
-// клиентом (по progress). Всего — кодов в накладной: неприехавшие коды до 100% не дают ни на одном этапе.
-function billStages(bill: SideBill, importer: boolean): OrderStage[] {
-  const rows = bill.progress ?? []
-  const done = importer
-    ? [acceptedCodes(bill), rows.reduce((sum, row) => sum + row.circulated + row.clientWaiting + row.handed, 0), rows.reduce((sum, row) => sum + row.handed, 0)]
-    : [acceptedCodes(bill)]
-  return done.map((count) => ({ done: Math.max(0, Math.min(count, bill.codeCount)), total: bill.codeCount }))
 }
 
 // Под статусом — то, без чего его не понять: причина отказа, что и почему вернул клиент (tip), а когда коды пора передать клиенту
@@ -257,7 +238,6 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
                   : shown.map((bill, index) => {
                     const href = address({ id: bill.id, status })
                     const stages = billStages(bill, importer)
-                    const details = stages.map((stage, at) => `${STAGES[at]}: ${formatRuNumber(stage.done)} из ${formatRuNumber(stage.total)} ${plural(stage.total, 'кода', 'кодов', 'кодов')}`)
                     const state = progressState(bill.progress ?? [])
                     const step = turnOf(bill)
                     const note = stateNote(bill, statusOf(bill), state?.tip)
@@ -269,7 +249,7 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
                         <span className="mkl-sub">{[rowsText(bill.items.length), createdText(bill.createdAt, now), bill.changedAt && `изменена ${createdText(bill.changedAt, now)}`].filter(Boolean).join(' · ')}</span>
                       </td>
                       <td className="mkl-codes-col">{formatRuNumber(bill.codeCount)}</td>
-                      <Stages stages={stages} details={details} mine={step ? [TURN_STAGE[step]] : undefined} />
+                      <Stages stages={stages} details={stageDetails(stages)} mine={step ? [TURN_STAGE[step]] : undefined} />
                       {/* Ход получателя — жёлтая плашка с шагом; иначе — где накладная. Под ней — пояснение (stateNote): длинное
                           обрезано до двух строк, целиком — в подсказке. */}
                       <td className="mkl-state-col">

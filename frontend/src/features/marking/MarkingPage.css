@@ -27,13 +27,12 @@
 .mk-sheet-pick select:disabled { background: transparent; color: var(--tf-faint); cursor: not-allowed; }
 .mk-sheet-pick .icon { position: absolute; top: 50%; right: 6px; color: var(--tf-text-2); transform: translateY(-50%); pointer-events: none; }
 .mk-sheet-pick:has(select:disabled) .icon { color: var(--tf-faint); }
-/* Путь — всё место между файлом и действиями; ширина не от содержимого (container-type), поэтому «не уже остановок»
-   задано числом: три плашки (клиент; уже 600px примечание «Проверки» прячется) — 460px, четыре (сотрудник, с
-   примечанием) — 640px. При длинном названии сжимается файл (многоточие), а не путь. Новая остановка или длиннее
-   подпись — пересчитать оба числа и пороги ниже. */
-.mk-head .mk-path { flex: 1 1 0; min-width: 460px; justify-content: center; }
-.mk-head .mk-path:has(.mk-path-stop ~ .mk-path-stop ~ .mk-path-stop ~ .mk-path-stop) { min-width: 640px; }
+/* Путь — всё место между файлом и действиями, не уже 340px: кружки и подпись в полтора десятка букв (длиннее — подпись
+   обрезается многоточием). При длинном названии сжимается файл (многоточие), а не путь. */
+.mk-head .mk-path { flex: 1 1 0; min-width: 340px; justify-content: center; }
 .mk-head-actions { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+/* «Скачать коды» — ссылка в виде кнопки: без подчёркивания. */
+.mk-head-actions a.secondary { text-decoration: none; }
 /* Занятость действия из меню «⋯» — тихий текст перед кнопкой. */
 .mk-head-busy { color: var(--tf-text-2); font-size: var(--fs-sm); white-space: nowrap; }
 /* Путь своей строкой: файл и действия остаются в одной строке, пока названию есть 240px (длинное — многоточие);
@@ -43,11 +42,14 @@
   .mk-head-file { flex: 1 1 240px; }
   .mk-head .mk-path { order: 1; flex-basis: 100%; flex-wrap: wrap; min-width: 0; justify-content: flex-start; }
 }
-/* Четыре остановки шире: путь уходит своей строкой раньше, иначе названию файла не остаётся места. */
+/* Телефон: кнопки шапки (и накладной) переносятся, а не уезжают за край. */
+@media (max-width: 760px) { .mk-head-actions { flex: 0 1 auto; flex-wrap: wrap; } }
+/* Заказ с кодами и кнопкой шага (за «Скачать коды» идёт кнопка): действия шире — путь уходит своей строкой раньше, иначе
+   названию файла не остаётся места. */
 @media (max-width: 1299px) {
-  .mk-head:has(.mk-path-stop ~ .mk-path-stop ~ .mk-path-stop ~ .mk-path-stop) { flex-wrap: wrap; }
-  .mk-head:has(.mk-path-stop ~ .mk-path-stop ~ .mk-path-stop ~ .mk-path-stop) .mk-head-file { flex: 1 1 240px; }
-  .mk-head .mk-path:has(.mk-path-stop ~ .mk-path-stop ~ .mk-path-stop ~ .mk-path-stop) { order: 1; flex-basis: 100%; flex-wrap: wrap; min-width: 0; justify-content: flex-start; }
+  .mk-head:has(.mk-head-actions > a ~ button) { flex-wrap: wrap; }
+  .mk-head:has(.mk-head-actions > a ~ button) .mk-head-file { flex: 1 1 240px; }
+  .mk-head:has(.mk-head-actions > a ~ button) .mk-path { order: 1; flex-basis: 100%; flex-wrap: wrap; min-width: 0; justify-content: flex-start; }
 }
 /* Меню «⋯»: пункты видны кнопками (рамка и фон как у .secondary), иконка — по первой строке названия; под названием —
    тихая строка (причина недоступности, пояснение). Недоступный — пунктирная рамка без фона. */
@@ -533,24 +535,36 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
 /* Накладная в «Приёмке» (BillPage) — вид страницы заказа, только чтение: столбца «Операции» нет (закреплённые справа стоят у
    края), ячейки — без кнопок, отступы — у ячеек; нет кодов коробок — разделитель слева у «Кодов». */
 .mk-bill:focus-visible { outline: 2px solid var(--tf-green); outline-offset: -2px; }
-.mk-bill .mk-table { --mk-ops-w: 0px; }
+/* «Статус» шире, чем у заказа: шаг строки («Передайте клиенту») — плашкой в одну строку, под ней пояснение. */
+.mk-bill .mk-table { --mk-ops-w: 0px; --mk-stage-w: 184px; }
 .mk-bill .mk-table td:not(.mk-row-no, .mk-photo, .mk-stage) { padding: 0 6px; }
 .mk-bill .mk-table:not(:has(.mk-box)) .mk-marks { box-shadow: inset 1px 0 0 var(--tf-border-inner); }
 .mk-bill-note { flex: none; overflow-wrap: anywhere; }
-/* Остановок две: пути хватает 300px (у импортёра четыре — 640px, как у пути заказа), даты видны при любой ширине; не
-   помещается дата изменения — многоточие. */
-.mk-bill .mk-head .mk-path { min-width: 300px; }
-.mk-bill .mk-path-stop:first-child { flex: 0 1 auto; min-width: 0; }
-.mk-bill .mk-path-note { display: block; }
-@media (max-width: 1099px) { .mk-bill .mk-head .mk-path { min-width: 0; } }
-/* У импортёра рядом с длинным путём ещё статус и две кнопки: путь уходит своей строкой раньше, чем у заказа. */
-@media (max-width: 1499px) {
-  .mk-bill .mk-head:has(.mk-path-stop ~ .mk-path-stop ~ .mk-path-stop ~ .mk-path-stop) { flex-wrap: wrap; }
-  .mk-bill .mk-head .mk-path:has(.mk-path-stop ~ .mk-path-stop ~ .mk-path-stop ~ .mk-path-stop) { order: 1; flex-basis: 100%; flex-wrap: wrap; min-width: 0; justify-content: flex-start; }
-}
-/* Телефон: закреплённые справа столбцы закрыли бы товар целиком — прокручиваются вместе с таблицей. */
+/* Шапка накладной: под номером — сколько строк и кодов и даты (тихо, как подпись над номером); за названием — ход
+   накладной, справа — шаг кнопками или итог плашкой. Не помещается — ход и действия переносятся на свои строки. */
+.mk-bill .mk-head { flex-wrap: wrap; }
+.mk-bill-sub { color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: nowrap; }
+/* Ход накладной — ячейки этапов из списка «Приёмки» (.mkl-table.mkl-bills, MarkingListPage.css) маленькой таблицей по
+   ширине содержимого, в рамке. */
+.mk-bill-stages.mkl-table { flex: none; width: auto; min-width: 0; margin-left: 8px; overflow: clip; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); border-collapse: separate; border-spacing: 0; }
+.mk-bill-stages :is(th, td).mkl-stage-col { padding-block: 4px; }
+.mk-bill-stages td.mkl-stage-col { border-bottom: 0; }
+.mk-bill .mk-head-actions { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+/* Сколько кодов затронет кнопка — тише её названия. «Выбрано: …» — цветом отмеченных строк. */
+.mk-bill-count { font-weight: 400; }
+.mk-bill .mk-head .mk-filter-chip { background: var(--tf-green-soft); color: var(--tf-text); }
+/* Статус строки — слева: плашка и под ней пояснение (чей клиент; что и почему он вернул — красным), переносится. */
+.mk-bill .mk-table :is(th, tbody td).mk-stage { padding: 0 8px 0 12px; text-align: left; }
+.mk-bill .mk-table tbody td.mk-stage { padding-block: 6px; }
+.mk-stage-note { display: block; margin-top: 2px; color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: normal; overflow-wrap: anywhere; }
+.mk-stage-note.error { color: var(--tf-error); }
+/* Строка без шага среди строк с галочками — пустое место на ширину галочки. */
+.mk-table .mk-pick-none { display: inline-block; cursor: default; }
+/* Телефон: подписи под номером переносятся; закреплённые справа столбцы закрыли бы товар целиком — прокручиваются вместе с
+   таблицей. */
 @media (max-width: 760px) {
-  .mk-bill .mk-head-actions { flex: 0 1 auto; flex-wrap: wrap; }
+  .mk-bill-sub { white-space: normal; }
+  .mk-bill-stages.mkl-table { margin-left: 0; }
   .mk-bill .mk-table :is(.mk-box, .mk-marks, .mk-stage) { right: auto; }
 }
 

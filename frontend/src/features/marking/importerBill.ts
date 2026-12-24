@@ -1,8 +1,11 @@
 import type { ConfirmOptions } from '@/shared/components/ConfirmDialog/ConfirmDialog'
+import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
+import { plural } from '@/shared/lib/plural'
 import type { BillProgress, ReturnedCodes } from './importerShipmentsApi'
 import { importerStockApi } from './importerStockApi'
-import type { Bill, SendError, ShipmentStatus } from './shipmentsApi'
-import { codesText, newKey, returnedText, rowsText } from './stock/stockModel'
+import type { OrderStage } from './markingList'
+import { type Bill, type SendError, type ShipmentStatus, itemState } from './shipmentsApi'
+import { codesText, newKey, returnedText, rowsText, stockKey } from './stock/stockModel'
 
 // Накладная импортёру от логиста после приёмки: ввод в оборот и передача клиенту — без React. Общее у таблицы «Приёмки»
 // (AcceptancePage) и страницы накладной (BillPage).
@@ -13,6 +16,13 @@ export type ImporterStep = 'sent' | 'circulate' | 'handover' | 'done' | 'rejecte
 export type NextStep = Exclude<ImporterStep, 'done' | 'rejected'>
 
 export const NEXT_LABELS: Record<NextStep, string> = { sent: 'Принять', circulate: 'Ввести в оборот', handover: 'Передать клиенту' }
+// Шаг получателя — теми же словами, что плашки «Ваш ход» и «Внимание» в «Маркировках»: в плашке-фильтре, в строке списка и в
+// строке накладной.
+export const TURNS: Record<NextStep, string> = { sent: 'Примите коды', circulate: 'Введите в оборот', handover: 'Передайте клиенту' }
+// Этапы накладной — как последние этапы заказа в «Маркировках» (у клиента и логиста — только первый); TURN_STAGE — этап, где шаг
+// получателя.
+export const STAGES = ['Принято', 'Введено в оборот', 'У клиента']
+export const TURN_STAGE: Record<NextStep, number> = { sent: 0, circulate: 1, handover: 2 }
 
 const total = (rows: BillProgress[], key: 'accepted' | 'circulated' | 'clientWaiting' | 'handed') => rows.reduce((sum, row) => sum + row[key], 0)
 
@@ -28,6 +38,33 @@ export function importerStep({ status, progress }: SteppedBill): ImporterStep | 
 
 // Шаг, который делает сам импортёр; ход не его — null.
 export const nextStep = (step: ImporterStep | null): NextStep | null => step === 'done' || step === 'rejected' ? null : step
+
+// Принято кодов: по принятым строкам, без недостачи.
+const acceptedCodes = (bill: Bill) => bill.items.reduce((sum, item) => itemState(item, bill).status === 'accepted' ? sum + item.count - (item.missing ?? 0) : sum, 0)
+
+// Этапы накладной в кодах: принято получателем; у импортёра ещё — введено в оборот (вместе с уже переданным клиенту) и принято
+// клиентом (по progress). Всего — кодов в накладной: неприехавшие коды до 100% не дают ни на одном этапе.
+export function billStages(bill: SteppedBill, importer: boolean): OrderStage[] {
+  const rows = bill.progress ?? []
+  const done = importer
+    ? [acceptedCodes(bill), rows.reduce((sum, row) => sum + row.circulated + row.clientWaiting + row.handed, 0), total(rows, 'handed')]
+    : [acceptedCodes(bill)]
+  return done.map((count) => ({ done: Math.max(0, Math.min(count, bill.codeCount)), total: bill.codeCount }))
+}
+// Подсказки этапов: «Принято: 180 из 180 кодов».
+export const stageDetails = (stages: OrderStage[]) => stages.map((stage, at) =>
+  `${STAGES[at]}: ${formatRuNumber(stage.done)} из ${formatRuNumber(stage.total)} ${plural(stage.total, 'кода', 'кодов', 'кодов')}`)
+
+// Шаг импортёра с принятыми кодами; stepCount — сколько кодов строки для него доступно.
+export type Move = 'circulate' | 'handover'
+const stepCount = (row: BillProgress, step: Move) => step === 'circulate' ? row.accepted : row.circulated
+// Шаги, которые можно сделать со строками rows, — по порядку работы.
+export const rowSteps = (rows: BillProgress[]) => (['circulate', 'handover'] as const).filter((step) => rows.some((row) => stepCount(row, step) > 0))
+// Строки накладной, с которыми делается шаг: все, где для него есть коды, или только отмеченные (keys — stockKey; пусто — все).
+const stepRows = (bill: SteppedBill, step: Move, keys?: Set<string>) =>
+  (bill.progress ?? []).filter((row) => stepCount(row, step) > 0 && (!keys?.size || keys.has(stockKey(row))))
+// Сколько кодов затронет шаг — число на его кнопке.
+export const stepCodes = (bill: SteppedBill, step: Move, keys?: Set<string>) => stepRows(bill, step, keys).reduce((sum, row) => sum + stepCount(row, step), 0)
 
 // Что и почему вернул клиент — по строкам с одной причиной вместе.
 function returnedTip(rows: BillProgress[]) {
@@ -69,17 +106,16 @@ function handOverText(rows: BillProgress[]) {
   ].filter(Boolean).join(' ')
 }
 
-// «Ввести в оборот» и «Передать клиенту»: вопрос перед действием и сам запрос — все коды накладной, доступные для шага. Ответ
-// потерян (нет связи, 5xx) — действие могло пройти: нашлось по ключу — это успех.
-export function stepAction(bill: SteppedBill, step: 'circulate' | 'handover'): { question: ConfirmOptions; run: () => Promise<void> } {
+// «Ввести в оборот» и «Передать клиенту»: вопрос перед действием и сам запрос — все коды накладной, доступные для шага, или
+// только коды отмеченных строк (keys). Ответ потерян (нет связи, 5xx) — действие могло пройти: нашлось по ключу — это успех.
+export function stepAction(bill: SteppedBill, step: Move, keys?: Set<string>): { question: ConfirmOptions; run: () => Promise<void> } {
   const circulate = step === 'circulate'
-  const count = (row: BillProgress) => circulate ? row.accepted : row.circulated
-  const rows = (bill.progress ?? []).filter((row) => count(row) > 0)
-  const items = rows.map((row) => ({ fileId: row.fileId, sourceRow: row.sourceRow, count: count(row) }))
+  const rows = stepRows(bill, step, keys)
+  const items = rows.map((row) => ({ fileId: row.fileId, sourceRow: row.sourceRow, count: stepCount(row, step) }))
   return {
     question: {
-      title: `${NEXT_LABELS[step]} накладную № ${bill.id}?`, action: circulate ? NEXT_LABELS[step] : 'Передать',
-      text: `${rowsText(items.length)}, ${codesText(items.reduce((sum, item) => sum + item.count, 0))}. ${circulate
+      title: keys?.size ? `${NEXT_LABELS[step]} отмеченные строки?` : `${NEXT_LABELS[step]} накладную № ${bill.id}?`, action: circulate ? NEXT_LABELS[step] : 'Передать',
+      text: `${keys?.size ? `Накладная № ${bill.id}: ` : ''}${rowsText(items.length)}, ${codesText(items.reduce((sum, item) => sum + item.count, 0))}. ${circulate
         ? 'Отменить ввод в оборот нельзя, приёмку после него — тоже.' : handOverText(rows)}`,
     },
     run: async () => {

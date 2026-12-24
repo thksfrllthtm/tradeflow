@@ -70,6 +70,8 @@ export type MarkingFile = MarkingResult & {
   clientOrder: boolean
   // Когда маркировки открыли клиенту (null — закрыты: клиент видит строки «на обработке», без кодов).
   marksOpenedAt: string | null
+  // Заказ с клиентом создал импортёр: коды наносит и отправляет он сам (как importerActs в списке; старый сервер — false).
+  importerActs: boolean
   createdByName: string
   // Клиент заказа (аккаунт с ролью «Клиент»); null и пусто — клиента нет.
   clientId: number | null
@@ -179,7 +181,7 @@ const file = (body: MarkingFile): MarkingFile => ({
   ...body, sheets: body.sheets ?? [], fields: body.fields ?? [], rows: body.parsing ? withoutAskNotes(body.rows ?? []) : body.rows ?? [], ai: body.ai ?? { used: [], error: '' },
   check: body.check ?? null, hasSource: body.hasSource ?? false,
   photoKinds: body.photoKinds ?? true, rulesApplied: body.rulesApplied ?? true, sent: body.sent ?? false, createdBy: body.createdBy ?? null, returnedAt: body.returnedAt ?? null,
-  clientOrder: body.clientOrder ?? false, marksOpenedAt: body.marksOpenedAt ?? null, createdByName: body.createdByName ?? '', clientId: body.clientId ?? null, clientName: body.clientName ?? '', createdAt: body.createdAt ?? '', updatedAt: body.updatedAt ?? '',
+  clientOrder: body.clientOrder ?? false, marksOpenedAt: body.marksOpenedAt ?? null, importerActs: body.importerActs ?? false, createdByName: body.createdByName ?? '', clientId: body.clientId ?? null, clientName: body.clientName ?? '', createdAt: body.createdAt ?? '', updatedAt: body.updatedAt ?? '',
   importerId: body.importerId ?? null, importerName: body.importerName ?? '', free: body.free ?? false, codePath: body.codePath ?? {},
   clientNoLogin: body.clientNoLogin ?? false, shippedRows: body.shippedRows ?? [], parsing: body.parsing ?? false,
 })

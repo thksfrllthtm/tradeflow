@@ -1,21 +1,22 @@
 import { ReactNode, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
-import { Button } from '@/shared/components/Button/Button'
+import { Button, IconButton } from '@/shared/components/Button/Button'
 import { ConfirmOptions, useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
+import { CloseIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Toast } from '@/shared/components/Toast/Toast'
-import { ImporterStep, NEXT_LABELS, NextStep, SteppedBill, importerStep, progressState, stepAction } from './importerBill'
+import { ImporterStep, Move, NEXT_LABELS, NextStep, STAGES, SteppedBill, TURNS, TURN_STAGE, billStages, importerStep, progressState, rowSteps, stageDetails, stepAction, stepCodes } from './importerBill'
 import { MissingRow } from './importerShipmentsApi'
-import { createdText } from './MarkingListPage'
+import { Stages, createdText } from './MarkingListPage'
 import { RejectDialog, SHORT_TITLES } from './MarkingPage'
-import { Line, Stop } from './MarkingPath'
 import { MissingBoxesDialog } from './MissingBoxesDialog'
 import { Bill, BillRows, RowBoxes, ShipmentItem, ShipmentStatus, itemState } from './shipmentsApi'
 import { ShipmentBadge, partialLabel } from './stock/ShipmentBadge'
 import { codesText, itemCountText, missingText, rowsText, stockKey } from './stock/stockModel'
 import { navigate } from '@/shared/router/router'
 import '@/shared/styles/list-page.css'
+import './MarkingListPage.css'
 import './MarkingPage.css'
 
 // Кто решает накладную: запросы получателя (импортёра или клиента) и кому возвращаются непринятые коды («логистике»,
@@ -61,13 +62,22 @@ export function focusLost() {
   return !active || active === document.body || !active.isConnected
 }
 
+// Сколько кодов затронет кнопка — тише её названия.
+const Count = ({ codes }: { codes: number }) => <span className="mk-bill-count">· {codesText(codes)}</span>
+
 // Решение получателя (импортёра или клиента) по накладной в шапке: «Приехало не всё» (окно коробок), «Отклонить» (с причиной)
-// и «Принять» (после подтверждения); у решённой — бейдж, у импортёра ещё «Отменить приёмку», пока можно (undoable), и следующий
-// шаг step — «Ввести в оборот» или «Передать клиенту». Запрос, занятость (acting) и ошибка живут в «Приёмке» (act): получатель
-// мог уйти в список, а отправитель — забрать накладную.
+// и «Принять» (после подтверждения); у импортёра ещё «Отменить приёмку», пока можно (undoable), и шаги с принятыми кодами —
+// «Ввести в оборот» и «Передать клиенту»: со всеми строками накладной, где шаг возможен, или только с отмеченными (picked —
+// тогда перед кнопками плашка «Выбрано: …» с крестиком unpick). Пока отметки есть, кнопки — только про отмеченные строки: шаг с
+// ними уже не сделать (его сделали, пока ответ терялся, или в другой вкладке) — кнопки нет, а не «все строки» на её месте.
+// На кнопке шага — сколько кодов она затронет; зелёная — одна, самый ранний шаг. Запрос, занятость (acting) и ошибка живут
+// в «Приёмке» (act): получатель мог уйти в список, а отправитель — забрать накладную.
 // Окна закрываются только после ответа «готово»: при ошибке введённое остаётся в них.
-// Накладная решилась или продвинулась на глазах — нажатой кнопки больше нет: фокус на страницу накладной, итог (DONE) — диктору.
-function BillDecision({ side: { api }, bill, back, step, acting, act, error, setError }: { side: DecisionSide; bill: DecisionBill; back: string; step: ImporterStep | null; acting: Acting; act: Act; error: string; setError: (text: string) => void }) {
+// Накладная решилась или продвинулась на глазах — итог (DONE) диктору; нажатой кнопки больше нет — фокус на страницу накладной.
+function BillDecision({ side: { api, importer }, bill, back, step, picked, unpick, acting, act, error, setError }: {
+  side: DecisionSide; bill: DecisionBill; back: string; step: ImporterStep | null; picked: Set<string>; unpick: () => void
+  acting: Acting; act: Act; error: string; setError: (text: string) => void
+}) {
   const ask = useConfirm()
   const locked = acting !== null
   // Спиннер — у нажатой кнопки этой накладной.
@@ -78,22 +88,40 @@ function BillDecision({ side: { api }, bill, back, step, acting, act, error, set
   const stage = step ?? bill.status
   const [done, setDone] = useState('')
   const before = useRef(stage)
+  // Шаг импортёра, который только что прошёл.
+  const made = useRef<Move | null>(null)
   const result = useRef<HTMLParagraphElement>(null)
+  const page = () => result.current?.closest<HTMLElement>('.mk-bill')
   const waiting = bill.status === 'sent'
   // Накладную решили, пока окно открыто (409), — окна больше нет, ошибка — тостом.
   const missingOpen = missing && waiting
+  // Шаги импортёра, для которых есть коды (у отмеченных строк, если они есть): последний в списке — самый ранний, его кнопка зелёная.
+  const moves = importer && bill.status === 'accepted' ? (['handover', 'circulate'] as const).filter((kind) => stepCodes(bill, kind, picked) > 0) : []
 
   useEffect(() => {
     if (before.current === stage) return
     before.current = stage
     setDone(DONE[stage])
-    if (focusLost()) result.current?.closest<HTMLElement>('.mk-bill')?.focus()
+    if (focusLost()) page()?.focus()
   }, [stage])
+  // Шаг с частью строк стадию накладной не меняет — его итог объявляется по самому действию, когда оно закончилось и список
+  // перечитан (накладная в нём — новый объект); не прошло — итога нет, что бы ни изменилось в списке.
+  useEffect(() => {
+    const kind = made.current
+    if (!kind || busy) return
+    made.current = null
+    setDone(kind === 'circulate' ? DONE.handover : DONE.done)
+    if (focusLost()) page()?.focus()
+  }, [bill, busy])
 
-  const decide = (kind: Action, run: () => Promise<unknown>) => act(bill.id, kind, async () => {
-    await run()
-    setRejecting(false); setMissing(false)
-  })
+  const decide = (kind: Action, run: () => Promise<unknown>) => {
+    // Новое действие стирает прежний итог: тот же итог второй раз подряд диктор иначе не прочтёт.
+    setDone('')
+    return act(bill.id, kind, async () => {
+      await run()
+      setRejecting(false); setMissing(false)
+    })
+  }
 
   async function accept() {
     if (await ask(acceptQuestion(bill))) await decide('sent', () => api.accept(bill.id, bill.codeCount))
@@ -113,9 +141,16 @@ function BillDecision({ side: { api }, bill, back, step, acting, act, error, set
     if (api.undo && await ask({ title: `Отменить приёмку накладной № ${bill.id}?`, action: 'Отменить приёмку', cancel: 'Не отменять',
       text: 'Накладная снова будет ждать вашего решения.' })) await decide('undo', () => api.undo!(bill.id))
   }
-  async function next(kind: 'circulate' | 'handover') {
-    const { question, run } = stepAction(bill, kind)
-    if (await ask(question)) await decide(kind, run)
+  // Плашки с крестиком больше нет — фокус на галочку шапки таблицы, а нет и галочек (шаг остался у одной строки) — на страницу.
+  function unselect() {
+    flushSync(unpick)
+    const here = page()
+    ;(here?.querySelector<HTMLElement>('thead .mk-pick-box') ?? here)?.focus()
+  }
+  // Шаг сделан — отметки сняты: следующий шаг с теми же строками — только если отметить их снова.
+  async function next(kind: Move) {
+    const { question, run } = stepAction(bill, kind, picked)
+    if (await ask(question)) await decide(kind, async () => { await run(); made.current = kind; unpick() })
   }
 
   return <>
@@ -123,11 +158,16 @@ function BillDecision({ side: { api }, bill, back, step, acting, act, error, set
     {waiting && <>
       <Button variant="secondary" disabled={locked} onClick={() => { setError(''); setMissing(true) }}>Приехало не всё</Button>
       <Button variant="secondary" loading={busy === 'reject'} disabled={locked} onClick={() => setRejecting(true)}>Отклонить</Button>
-      <Button loading={busy === 'sent'} disabled={locked} onClick={() => void accept()}>Принять</Button>
+      <Button loading={busy === 'sent'} disabled={locked} onClick={() => void accept()}>Принять <Count codes={bill.codeCount} /></Button>
     </>}
     {bill.status === 'accepted' && bill.undoable && api.undo && <Button variant="secondary" loading={busy === 'undo'} disabled={locked} onClick={() => void undo()}>{bill.direct ? 'Вернуть в заказ' : 'Отменить приёмку'}</Button>}
+    {picked.size > 0 && <span className="chip mk-filter-chip">
+      Выбрано: {rowsText(picked.size)}
+      <IconButton size="xs" tone="ghost" label="Снять выбор" disabled={locked} onClick={unselect}><CloseIcon size={14} /></IconButton>
+    </span>}
     {/* key — у каждого шага своя кнопка: второе нажатие подряд не попадёт на следующий шаг. */}
-    {(step === 'circulate' || step === 'handover') && <Button key={step} loading={busy === step} disabled={locked} onClick={() => void next(step)}>{NEXT_LABELS[step]}</Button>}
+    {moves.map((kind) => <Button key={kind} variant={kind === moves[moves.length - 1] ? 'primary' : 'secondary'} loading={busy === kind} disabled={locked}
+      onClick={() => void next(kind)}>{NEXT_LABELS[kind]} <Count codes={stepCodes(bill, kind, picked)} /></Button>)}
     {rejecting && waiting && <RejectDialog title="Отклонить передачу" busy={busy === 'reject'} onCancel={() => { if (!locked) setRejecting(false) }}
       onReject={(note) => void decide('reject', () => api.reject(bill.id, note, bill.codeCount))} />}
     {missingOpen && <MissingBoxesDialog title="Приехало не всё" shipmentId={bill.id} rows={bill.items} load={api.boxes} busy={locked} error={error} onClose={() => { setMissing(false); setError('') }}
@@ -142,14 +182,15 @@ function whyText(raw: string, bySystem: boolean) {
   return bySystem ? `Отклонила система${note && `: ${note}`}` : note && `Причина: «${note}»`
 }
 
-// Статус строки накладной и подсказка к нему. Получатель решает накладную целиком: отклонённая строка принятой накладной — не
-// приехавшая (absent); логист отклоняет и по строкам.
-function itemStage(item: ShipmentItem, bill: Bill, absent: boolean) {
+// Статус строки накладной по приёмке и подсказка к нему. Ждёт приёмки: тому, кто решает её здесь (deciding), — его шаг,
+// «Примите коды». Получатель решает накладную целиком: отклонённая строка принятой накладной — не приехавшая; логист
+// отклоняет и по строкам.
+function itemStage(item: ShipmentItem, bill: Bill, deciding: boolean) {
   const state = itemState(item, bill)
-  if (state.status === 'sent') return { label: 'Ждёт приёмки', tone: 'warn', tip: '' }
+  if (state.status === 'sent') return { label: deciding ? TURNS.sent : 'Ждёт приёмки', tone: 'warn', tip: '' }
   if (state.status === 'accepted') return item.missing ? { label: `Принято ${itemCountText(item)}`, tone: 'warn', tip: missingText(item) } : { label: 'Принято', tone: 'ok', tip: '' }
   const why = whyText(state.note, state.bySystem)
-  return absent ? { label: 'Не приехало', tone: 'error', tip: missingText(item) || why } : { label: 'Отклонено', tone: 'error', tip: why }
+  return deciding && bill.status === 'accepted' ? { label: 'Не приехало', tone: 'error', tip: missingText(item) || why } : { label: 'Отклонено', tone: 'error', tip: why }
 }
 
 // Что не приехало и почему — видимым текстом: подсказку на статусе строки не открыть ни на телефоне, ни с клавиатуры. Номер
@@ -172,23 +213,32 @@ function absentText(bill: Bill) {
 // Поля, которые есть в самой накладной, — пока строки заказа (rows) не пришли, если не пришли вовсе и у логиста.
 const SAVED_FIELDS = [{ key: 'article', title: 'Артикул' }, { key: 'name', title: 'Наименование' }, { key: 'sizes', title: 'Размерный ряд' }]
 
-// Накладная в «Приёмке» — страница того же вида, что страница заказа (MarkingPage): шапка с путём и решением, таблица строк
-// на весь экран (только чтение), нижняя строка. У импортёра путь длиннее: оборот и передача клиенту, статусы принятой — по её
-// progress. kind — другая сторона («Логистика · 575»), back — адрес списка, decision — решение
-// получателя (логисту — ничего: решает он в «Маркировках»), children — сообщения страницы под шапкой. Другая накладная — другой key.
+// Накладная в «Приёмке» — страница того же вида, что страница заказа (MarkingPage): шапка, таблица строк на весь экран (только
+// чтение). В шапке — номер, сколько строк и кодов, даты; ход накладной — те же ячейки этапов, что в строке списка «Приёмки»
+// (жёлтая — этап, где шаг зрителя); справа — шаг кнопками (decision) или, когда шага нет, итог плашкой.
+// У импортёра шаги с принятыми кодами — «Ввести в оборот» и «Передать клиенту» — делаются со всеми строками сразу или только
+// с отмеченными: галочки — у строк, с которыми шаг возможен, когда таких больше одной. Статус строки получателя — её шаг жёлтой
+// плашкой либо где её коды; под ним — чей клиент или что и почему клиент вернул.
+// kind — другая сторона («Логистика · 575»), back — адрес списка, decision — решение получателя (логисту — ничего: решает он
+// в «Маркировках»), children — сообщения страницы под шапкой. Другая накладная — другой key.
 export function BillPage({ bill, kind, back, decision, acting, act, error, setError, children }: {
   bill: DecisionBill; kind: string; back: string; decision?: DecisionSide; acting: Acting
   act: Act; error: string; setError: (text: string) => void; children?: ReactNode
 }) {
   const { id, status, items } = bill
   const api = decision?.api
-  const step = decision?.importer ? importerStep(bill) : null
+  const importer = Boolean(decision?.importer)
+  const step = importer ? importerStep(bill) : null
   const progress = bill.progress ?? []
   const state = progressState(progress)
+  // Шаги импортёра с принятыми кодами, для которых в накладной есть коды.
+  const moves = importer && status === 'accepted' ? rowSteps(progress) : []
   // Строки заказа: поля, код коробки, превью фото. Не пришли — таблица из накладной, приёмка от них не зависит.
   const [data, setData] = useState<BillRows | null>(null)
   // Адрес фото в окне просмотра.
   const [photo, setPhoto] = useState('')
+  // Отмеченные строки (stockKey).
+  const [picks, setPicks] = useState<Set<string>>(new Set())
   useEffect(() => {
     if (!api) return
     let current = true
@@ -198,21 +248,43 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
 
   const byKey = new Map(data?.rows.map((row) => [stockKey(row), row]))
   const lines = items.map((item) => {
-    const row = byKey.get(stockKey(item))
+    const key = stockKey(item)
+    const row = byKey.get(key)
     // Артикул, название и размеры — сначала из накладной: строку заказа могли поправить после отправки, а получатель принимал
     // то, что отправили.
     const saved: Record<string, string> = { article: item.article, name: item.name, sizes: item.sizes }
-    const stage = progressState(progress.filter((own) => stockKey(own) === stockKey(item))) ?? itemStage(item, bill, status === 'accepted' && decision !== undefined)
-    return { item, row, stage, value: (key: string) => saved[key] || row?.cells[key] || '' }
+    const own = progress.filter((one) => stockKey(one) === key)
+    // Шаг импортёра со строкой — самый ранний из возможных.
+    const move = moves.length > 0 ? rowSteps(own)[0] : undefined
+    const where = progressState(own)
+    const fact = where ?? itemStage(item, bill, decision !== undefined)
+    // Под статусом: что и почему вернул клиент; иначе — чей клиент, когда коды пора ему передать или они уже у него.
+    const returned = own.some((one) => one.returned)
+    const note = returned ? where?.tip ?? ''
+      : move === 'handover' || own.some((one) => one.clientWaiting + one.handed > 0) ? [...new Set(own.flatMap((one) => one.clientName ? [one.clientName] : []))].join(', ') : ''
+    // Подсказка — о приёмке (что не приехало) и у строки с шагом; причина возврата видна под статусом и в ней не повторяется.
+    const stage = { ...(move ? { label: TURNS[move], tone: 'warn' } : fact), tip: returned ? '' : fact.tip }
+    return { item, key, row, move, stage, note, returned, value: (field: string) => saved[field] || row?.cells[field] || '' }
   })
   // Столбец, пустой у всех строк, не показывается.
   const fields = (data?.fields.length ? data.fields : SAVED_FIELDS).filter((field) => lines.some((line) => line.value(field.key)))
   const hasPhotos = lines.some((line) => line.row?.photo)
   const hasBoxes = lines.some((line) => line.row?.boxCode)
+  const steppable = lines.filter((line) => line.move)
+  // Отметки сами не пропадают, даже когда шаг с отмеченной строкой уже не сделать: иначе кнопка шапки молча стала бы относиться
+  // ко всем строкам — снимает их человек (или сделанный шаг). Шагов в накладной не осталось вовсе — отметки не в счёт.
+  const picked = new Set(steppable.length > 0 ? lines.filter((line) => picks.has(line.key)).map((line) => line.key) : [])
+  // Галочки — когда шаг можно сделать больше чем с одной строкой (с единственной его и так делает кнопка шапки) или отметки уже есть.
+  const pickable = steppable.length > 1 || picked.size > 0
+  const allPicked = steppable.length > 0 && steppable.every((line) => picked.has(line.key))
+  const locked = acting !== null
+  const pick = (key: string) => setPicks(new Set(picked.has(key) ? [...picked].filter((one) => one !== key) : [...picked, key]))
 
   const now = new Date()
-  const sent = [createdText(bill.createdAt, now), bill.changedAt && `изменена ${createdText(bill.changedAt, now)}`].filter(Boolean).join(' · ')
-  const decidedAt = createdText(bill.decidedAt ?? '', now)
+  const dates = [`отправлена ${createdText(bill.createdAt, now)}`, bill.changedAt && `изменена ${createdText(bill.changedAt, now)}`,
+    status !== 'sent' && bill.decidedAt && `${status === 'accepted' ? 'принята' : 'отклонена'} ${createdText(bill.decidedAt, now)}`].filter(Boolean).join(' · ')
+  const stages = billStages(bill, importer)
+  const waiting = status === 'sent'
   const partial = status === 'accepted' && partialLabel(status, items) !== null
   // Часть кодов уже ушла клиенту.
   const given = progress.some((row) => row.clientWaiting + row.handed > 0)
@@ -227,38 +299,33 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
         <div className="mk-head-title">
           <span className="mk-head-kind">{kind}</span>
           <h1>Накладная № {id}</h1>
+          <span className="mk-bill-sub">{rowsText(items.length)} · {codesText(bill.codeCount)}</span>
+          <span className="mk-bill-sub">{dates}</span>
         </div>
       </div>
-      <nav className="mk-path" aria-label="Путь накладной">
-        <Stop n={1} label="Отправлена" state="done" note={sent} />
-        <Line done />
-        {status === 'sent' ? <Stop n={2} label="Приёмка" state="current" />
-          : status === 'accepted' ? <Stop n={2} label="Принята" state="done" note={decidedAt} />
-          : <Stop n={2} label="Отклонена" state="rejected" note={decidedAt} />}
-        {step && step !== 'rejected' && <>
-          <Line done={step !== 'sent'} />
-          <Stop n={3} label="В обороте" state={step === 'sent' ? 'ahead' : step === 'circulate' ? 'current' : 'done'} />
-          <Line done={step === 'handover' || step === 'done'} />
-          <Stop n={4} label="У клиента" state={step === 'done' ? state?.label === 'У клиента' ? 'done' : 'current' : step === 'handover' ? 'current' : 'ahead'} />
-        </>}
-      </nav>
+      {/* Те же классы, что у таблицы списка «Приёмки»: ячейки этапов выглядят одинаково. */}
+      <table className="sheet mkl-table mkl-bills mk-bill-stages" aria-label="Ход накладной">
+        <thead><tr>{stages.map((_, index) => <th key={index} className="mkl-stage-col">{STAGES[index]}</th>)}</tr></thead>
+        <tbody><tr><Stages stages={stages} details={stageDetails(stages)} mine={waiting ? [TURN_STAGE.sent] : moves.map((move) => TURN_STAGE[move])} /></tr></tbody>
+      </table>
       <div className="mk-head-actions">
-        {status !== 'sent' && <ShipmentBadge status={state?.status ?? status} items={items} label={state?.label} tone={state?.tone} />}
-        {decision && <BillDecision side={decision} bill={bill} back={back} step={step} acting={acting} act={act} error={error} setError={setError} />}
+        {/* Шага у зрителя нет — чем накладная кончилась или где её коды. */}
+        {!(waiting && decision) && moves.length === 0 && <ShipmentBadge status={state?.status ?? status} items={items} label={state?.label} tone={state?.tone} />}
+        {decision && <BillDecision side={decision} bill={bill} back={back} step={step} picked={picked} unpick={() => setPicks(new Set())} acting={acting} act={act} error={error} setError={setError} />}
       </div>
     </header>
     {children}
     {status === 'rejected' && (why || decision) && <p className="alert mk-bill-note">{[why && `${why}.`, decision && `Коды вернулись ${decision.back}.`].filter(Boolean).join(' ')}</p>}
-    {state?.tip && <p className="alert mk-bill-note">{state.tip}</p>}
     {partial && decision && <div className="alert warn mk-bill-note"><div className="alert-body">
       <div>{given ? 'Непринятые коды' : 'Принятые коды у вас, остальные'} вернулись {decision.back}.</div>
       <div>{absentText(bill)}</div>
     </div></div>}
     <div className="dir-table-wrap mk-table-wrap">
       {/* Классы столбцов и закрепление — как у таблицы заказа (MarkingPage); «Операций» нет. */}
-      <table aria-label="Строки накладной" className={['sheet mk-table mk-has-marks', fields.some((field) => field.key === 'article') && 'mk-pin-article', hasPhotos && 'mk-has-photo'].filter(Boolean).join(' ')}>
+      <table aria-label="Строки накладной" className={['sheet mk-table mk-has-marks', fields.some((field) => field.key === 'article') && 'mk-pin-article', hasPhotos && 'mk-has-photo', pickable && 'mk-pick'].filter(Boolean).join(' ')}>
         <thead><tr>
-          <th title="Номер строки">№</th>
+          <th title="Номер строки">{pickable && <input type="checkbox" className="mk-pick-box" aria-label="Выбрать все строки с шагом" checked={allPicked} disabled={locked}
+            ref={(element) => { if (element) element.indeterminate = picked.size > 0 && !allPicked }} onChange={() => setPicks(new Set(allPicked ? [] : steppable.map((line) => line.key)))} />}№</th>
           {hasPhotos && <th className="mk-photo">Фото</th>}
           {fields.map(({ key, title }) => <th key={key} className={key === 'article' ? 'mk-article' : undefined}>
             <div className="mk-th-box"><span className="mk-th" title={SHORT_TITLES[key] ? title : undefined}>{SHORT_TITLES[key] ?? title}</span></div>
@@ -267,20 +334,24 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
           <th className="mk-marks">Коды</th>
           <th className="mk-stage">Статус</th>
         </tr></thead>
-        <tbody>{lines.map(({ item, row, stage, value }, index) => <tr key={stockKey(item)}>
-          <td className="mk-row-no" title={`Строка ${item.sourceRow} в файле`}>{index + 1}</td>
+        <tbody>{lines.map(({ item, key, row, move, stage, note, returned, value }, index) => <tr key={key} className={picked.has(key) ? 'mk-picked' : undefined}>
+          {/* Галочка — у строки, с которой можно сделать шаг, и у отмеченной; у остальных — пустое место той же ширины: номера
+              стоят в одну линию. */}
+          <td className="mk-row-no" title={`Строка ${item.sourceRow} в файле`}>{pickable && (move || picked.has(key)
+            ? <input type="checkbox" className="mk-pick-box" aria-label={`Выбрать строку ${index + 1}`} checked={picked.has(key)} disabled={locked} onChange={() => pick(key)} />
+            : <span className="mk-pick-box mk-pick-none" />)}{index + 1}</td>
           {hasPhotos && <td className="mk-photo">{api && row?.photo && <button type="button" className="mk-thumb" aria-label={`Фото строки ${index + 1}`}
             onClick={() => setPhoto(api.photoUrl(id, item.fileId, item.sourceRow))}><img src={row.photo} alt="" /></button>}</td>}
-          {fields.map(({ key }) => <td key={key} className={key === 'article' ? 'mk-article' : undefined}>{value(key) || dash}</td>)}
+          {fields.map(({ key: field }) => <td key={field} className={field === 'article' ? 'mk-article' : undefined}>{value(field) || dash}</td>)}
           {hasBoxes && <td className="mk-box">{row?.boxCode || dash}</td>}
           <td className="mk-marks">{item.missing ? itemCountText(item) : codesText(item.count)}</td>
           {/* Подсказка — только при наведении, поэтому диктору причина — описанием ячейки. */}
-          <td className="mk-stage" aria-description={stage.tip || undefined}><span className={`badge ${stage.tone}`} data-tip={stage.tip || undefined}>{stage.label}</span></td>
+          <td className="mk-stage" aria-description={stage.tip || undefined}>
+            <span className={`badge ${stage.tone}`} data-tip={stage.tip || undefined}>{stage.label}</span>
+            {note && <span className={returned ? 'mk-stage-note error' : 'mk-stage-note'}>{note}</span>}
+          </td>
         </tr>)}</tbody>
       </table>
-    </div>
-    <div className="mk-bottombar">
-      <span className="mk-bottombar-end"><span>{rowsText(items.length)} · {codesText(bill.codeCount)}</span></span>
     </div>
     {photo && <PhotoLightbox photos={[photo]} startIndex={0} onClose={() => setPhoto('')} />}
   </section>

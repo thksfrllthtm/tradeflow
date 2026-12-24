@@ -150,6 +150,9 @@ type FileView struct {
 	ClientID      *int64         `json:"clientId"`
 	ClientName    string         `json:"clientName"`
 	ClientNoLogin bool           `json:"clientNoLogin"`
+	// ImporterActs — заказ с клиентом создал импортёр: коды наносит и отправляет он сам, как в списке (Files). Подсказка
+	// сайту, чей ход, — прав не меняет.
+	ImporterActs bool `json:"importerActs"`
 	// Producers — производители действующего правила (без повторов названий, только при RulesApplied): налоговый номер
 	// и адрес для вставки на m-ark.asia; клиенту не отдаются (ClientView).
 	Producers []RuleProducer `json:"producers,omitempty"`
@@ -824,6 +827,7 @@ func (s *Service) file(ctx context.Context, id, cargoID int64) (*FileView, error
 		CreatedBy: file.CreatedBy, CreatedByName: file.CreatedByName, CreatedAt: file.CreatedAt, UpdatedAt: file.UpdatedAt,
 		ClientOrder: repository.OrderAuthorRole(file.CreatedByRole), MarksOpenedAt: file.MarksOpenedAt,
 		ClientID: file.ClientID, ClientName: file.ClientName, ClientNoLogin: file.ClientNoLogin,
+		ImporterActs: file.CreatedByRole == repository.RoleImporter && file.ClientID != nil,
 	}
 	view.ImporterID, view.ImporterName, view.Free = importerOf(file.CreatedBy, file.CreatedByRole, file.CreatedByName, file.AssigneeID,
 		file.AssigneeName, file.SentCount > 0)
