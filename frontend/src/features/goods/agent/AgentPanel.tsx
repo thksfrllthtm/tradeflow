@@ -337,7 +337,7 @@ export function AgentPanel({ estimateId, item, rowNumber, rowCount, onPrev, onNe
     </header>
 
     <div className="ag-body" ref={bodyRef}>
-      {status && !status.configured && <Alert>Подбор кода не настроен: на сервере нет ключа (TNVED_AI_API_KEY или DEEPSEEK_API_KEY).</Alert>}
+      {status && !status.configured && <Alert>Подбор кода не настроен: на сервере нет ключа (ANTHROPIC_API_KEY или DEEPSEEK_API_KEY).</Alert>}
       <ItemCard item={agentItem} photos={photos} onOpenPhoto={(index) => setLightbox({ photos, index })} onAddPhoto={() => photoInput.current?.click()} />
       <input ref={photoInput} type="file" accept="image/jpeg,image/png" style={{ display: 'none' }} onChange={onAddPhoto} />
       {agentItem.code && <FileCode code={agentItem.code} />}

@@ -31,6 +31,7 @@ COPY --from=frontend /src/dist /app/public
 COPY backend/migrations /app/migrations
 COPY --chmod=755 deploy/entrypoint.sh /app/entrypoint.sh
 ENV STATIC_DIR=/app/public
+ENV GIN_MODE=release
 # Railway: память оплачивается по факту. Разбор XLSX с фото держит сотни МБ; с потолком сборщик мусора Go
 # отдаёт память раньше, чем процесс до него дорастёт.
 ENV GOMEMLIMIT=1500MiB

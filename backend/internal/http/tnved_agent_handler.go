@@ -20,7 +20,7 @@ import (
 func (s *Server) agentError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, ai.ErrAINotConfigured):
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"message": "ИИ для подбора кодов не настроен на сервере (ключ TNVED_AI_API_KEY или DEEPSEEK_API_KEY)"}})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"message": "ИИ для подбора кодов не настроен на сервере (ключ ANTHROPIC_API_KEY или DEEPSEEK_API_KEY)"}})
 	case errors.Is(err, ai.ErrAITimeout), errors.Is(err, ai.ErrAIUnavailable), errors.Is(err, ai.ErrAIRateLimited), errors.Is(err, ai.ErrAIBadResponse),
 		errors.Is(err, ai.ErrAIModelUnavailable), errors.Is(err, ai.ErrAIRequestRejected), errors.Is(err, ai.ErrAIUnauthorized):
 		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"message": "ИИ сейчас не ответил — попробуйте ещё раз через минуту"}})

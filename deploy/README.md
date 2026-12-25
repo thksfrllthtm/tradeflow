@@ -26,16 +26,16 @@
 |---|---|
 | `DATABASE_URL` | строка Supabase: **Connect → Session pooler** (не Direct и не Transaction), пароль вместо `[YOUR-PASSWORD]`, в конце `?sslmode=require` |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | все четыре или ни одной: задано частично — сервер не запустится |
-| `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `TNVED_AI_*`, `CERAMICS_AI_*`, `TAVILY_API_KEY` | ключи и настройки ИИ |
+| `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `TAVILY_API_KEY` | ключи сервисов: Claude, DeepSeek, Gemini (фото), поиск в интернете |
+| `TNVED_AI_*` | модели агента: основная, фото, тень, уровень размышлений, бюджет тени. Цены токенов задавать не нужно — они в коде |
 | `NCT_API_KEY_<компания>` | ключи API Национального каталога по компаниям |
 | `LEGAL_ACTS_CHECK_TOKEN` | тот же, что в секрете GitHub |
 | `ALLOW_REGISTRATION` | `false` |
 | `COOKIE_SECURE` | `true` |
-| `GIN_MODE` | `release` |
 | `GOMEMLIMIT` | `1500MiB` — потолок, к которому сборщик мусора Go отдаёт память (в образе то же значение) |
 | `BACKGROUND_JOBS` | по умолчанию `true`. `false` — только для второго сервера на той же базе: без фоновых задач и без пометки ошибкой идущих подборов ИИ при его запуске |
 
-`PORT` задаёт Railway сам.
+`PORT` задаёт Railway сам, `GIN_MODE=release` и `STATIC_DIR` заданы в образе.
 
 ## Первый администратор
 

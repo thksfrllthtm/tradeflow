@@ -137,6 +137,10 @@ func NewAgentModelClient(config AgentModelConfig) *AgentModelClient {
 	if config.BaseURL == "" {
 		config.BaseURL = "https://api.deepseek.com"
 	}
+	// Наценка за длинный запрос — свойство модели (Claude Haiku), а не слота: действует и у модели из окружения.
+	if config.LongPromptTokens == 0 {
+		config.LongPromptTokens, config.LongPriceFactor = tableLongPrompt(config.Model), longPromptFactor
+	}
 	return &AgentModelClient{config: config, httpClient: &http.Client{}, retryDelay: 3 * time.Second}
 }
 

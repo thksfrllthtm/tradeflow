@@ -1,7 +1,9 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
+	"log"
 	"os"
 	"strconv"
 	"strings"
@@ -22,14 +24,16 @@ type Config struct {
 	// (по умолчанию ANTHROPIC_API_KEY, затем ключ агента или тени на Claude), модель PRICING_CLAUDE_MODEL (по умолчанию claude-opus-5-6).
 	PricingClaudeAPIKey string
 	PricingClaudeModel  string
-	// Ceramics module AI: any OpenAI-compatible Chat Completions API. Empty key and model fall
-	// back to DeepSeek; CeramicsAIVision sends product photos (deepseek-flash accepts images).
+	// Керамика: любой OpenAI-совместимый Chat Completions API (CERAMICS_AI_*). Не задана ни одна из трёх (ключ,
+	// адрес, модель) — модель для фото TNVED_AI_VISION_MODEL с её ключом и адресом, без неё — DeepSeek.
+	// CeramicsAIVision — отправлять модели фото товара.
 	CeramicsAIAPIKey  string
 	CeramicsAIBaseURL string
 	CeramicsAIModel   string
 	CeramicsAIVision  bool
 	// ИИ-агент подбора кода ТН ВЭД: OpenAI-совместимый API с инструментами (по умолчанию
-	// DeepSeek Flash). Цены — USD за 1 млн токенов, только для учёта расхода.
+	// DeepSeek Flash). Цены — USD за 1 млн токенов, только для учёта расхода: по умолчанию из ModelPrices
+	// по названию модели, TNVED_AI_PRICE_* — только чтобы задать свои.
 	TNVEDAIAPIKey      string
 	TNVEDAIBaseURL     string
 	TNVEDAIModel       string
@@ -41,7 +45,8 @@ type Config struct {
 	TNVEDAIPriceOutput decimal.Decimal
 	// Модель для фото (TNVED_AI_VISION_MODEL, на проде gemini-3.8-flash через OpenAI-совместимый адрес
 	// Gemini): описание фото, вопросы по фото, похожие товары, перевод наименования. Пусто — всё делает
-	// модель TNVED_AI_MODEL, как раньше.
+	// модель TNVED_AI_MODEL, как раньше. Ключ — GEMINI_API_KEY (адрес Gemini подставляется сам); свои
+	// TNVED_AI_VISION_API_KEY и TNVED_AI_VISION_BASE_URL — для другого провайдера.
 	TNVEDAIVisionModel       string
 	TNVEDAIVisionAPIKey      string
 	TNVEDAIVisionBaseURL     string
@@ -114,6 +119,30 @@ type Config struct {
 	BackgroundJobs bool
 }
 
+// ModelPrice — цены модели (USD за 1 млн токенов: ввод, ввод из кэша, вывод) и видит ли она фото.
+type ModelPrice struct {
+	Input, Cached, Output string
+	Vision                bool
+	// LongPrompt — ввод больше стольких токенов — все цены ×5 (Claude Haiku); 0 — цена одна.
+	LongPrompt int64
+}
+
+// ModelPrices — цены известных моделей, только для учёта расхода: значения по умолчанию для TNVED_AI_PRICE_*,
+// TNVED_AI_VISION_PRICE_* и TNVED_AI_SHADOW_PRICE_* (по названию модели) и цены моделей, которые администратор
+// выбирает в слоте (tnvedagent/models.go). Новая модель или новая цена — строка здесь, а не переменные окружения.
+var ModelPrices = map[string]ModelPrice{
+	"deepseek-flash":    {Input: "0.30", Cached: "0.006", Output: "1.20", Vision: true},
+	"deepseek-v4-pro":   {Input: "1.32", Cached: "0.044", Output: "3.96"},
+	"claude-haiku-5-5":  {Input: "0.10", Cached: "0.01", Output: "0.50", Vision: true, LongPrompt: 100_000},
+	"claude-sonnet-5-6": {Input: "2", Cached: "0.10", Output: "10", Vision: true},
+	"claude-opus-5-6":   {Input: "4", Cached: "0.20", Output: "20", Vision: true},
+	// Цены с 2027-01-01; до этой даты вводные, вдвое ниже (0.75 / 0.075 / 3.75).
+	"gemini-3.8-flash": {Input: "1.50", Cached: "0.15", Output: "7.50", Vision: true},
+}
+
+// geminiBaseURL — OpenAI-совместимый адрес Gemini: подставляется модели для фото вместе с ключом GEMINI_API_KEY.
+const geminiBaseURL = "https://generativelanguage.googleapis.com/v1beta/openai"
+
 func Load() (Config, error) {
 	ttlHours, err := positiveIntEnv("SESSION_TTL_HOURS", 24)
 	if err != nil {
@@ -175,24 +204,47 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	prices := map[string]decimal.Decimal{}
-	for name, fallback := range map[string]string{
-		"TNVED_AI_PRICE_INPUT": "0.30", "TNVED_AI_PRICE_CACHED": "0.006", "TNVED_AI_PRICE_OUTPUT": "1.20",
-		"TNVED_AI_VISION_PRICE_INPUT": "0.30", "TNVED_AI_VISION_PRICE_CACHED": "0.006", "TNVED_AI_VISION_PRICE_OUTPUT": "1.20",
-		// Цены тени по умолчанию — Claude Sonnet 5.6 (прайс Anthropic, 2026-12).
-		"TNVED_AI_SHADOW_PRICE_INPUT": "2", "TNVED_AI_SHADOW_PRICE_CACHED": "0.10", "TNVED_AI_SHADOW_PRICE_OUTPUT": "10",
-		"TNVED_AI_SHADOW_BUDGET_USD": "0",
-	} {
-		value, err := nonNegativeDecimalEnv(name, fallback)
-		if err != nil {
-			return Config{}, err
-		}
-		prices[name] = value
+	tnvedModel := stringEnv("TNVED_AI_MODEL", "deepseek-flash")
+	visionModel := stringEnv("TNVED_AI_VISION_MODEL", "")
+	shadowModel := stringEnv("TNVED_AI_SHADOW_MODEL", "")
+	// Цены — по названию модели из ModelPrices; для модели не из таблицы — прежние значения по умолчанию:
+	// основная и фото — DeepSeek Flash, тень — Claude Sonnet 5.6.
+	mainPrices, err := envPrices("TNVED_AI_PRICE", tnvedModel, "deepseek-flash")
+	if err != nil {
+		return Config{}, err
+	}
+	visionPrices, err := envPrices("TNVED_AI_VISION_PRICE", visionModel, "deepseek-flash")
+	if err != nil {
+		return Config{}, err
+	}
+	shadowPrices, err := envPrices("TNVED_AI_SHADOW_PRICE", shadowModel, "claude-sonnet-5-6")
+	if err != nil {
+		return Config{}, err
+	}
+	shadowBudget, err := nonNegativeDecimalEnv("TNVED_AI_SHADOW_BUDGET_USD", "0")
+	if err != nil {
+		return Config{}, err
 	}
 	// TNVED_AI_PROVIDER — anthropic (Claude) или пусто (OpenAI-совместимый API, DeepSeek); ключ по умолчанию — провайдера.
 	tnvedProvider := strings.ToLower(strings.TrimSpace(os.Getenv("TNVED_AI_PROVIDER")))
 	tnvedAPIKey := stringEnv("TNVED_AI_API_KEY", providerAPIKey(tnvedProvider))
 	tnvedBaseURL := stringEnv("TNVED_AI_BASE_URL", "https://api.deepseek.com")
+	// Модель для фото: свой ключ TNVED_AI_VISION_API_KEY, иначе ключ Gemini (GEMINI_API_KEY — с ним и адрес
+	// Gemini), иначе ключ и адрес основной модели, как раньше. Ключ Claude на адрес основной модели не идёт: у
+	// Claude это чужой адрес (по умолчанию DeepSeek), секрет ушёл бы другому провайдеру, — модель для фото тогда
+	// без ключа (не настроена), пока не задан GEMINI_API_KEY или свой адрес TNVED_AI_VISION_BASE_URL.
+	visionKey, visionURL := stringEnv("TNVED_AI_VISION_API_KEY", ""), stringEnv("TNVED_AI_VISION_BASE_URL", "")
+	if geminiKey := stringEnv("GEMINI_API_KEY", ""); visionKey == "" && geminiKey != "" {
+		visionKey, visionURL = geminiKey, cmp.Or(visionURL, geminiBaseURL)
+	} else if visionKey == "" && (tnvedProvider != "anthropic" || visionURL != "") {
+		visionKey = tnvedAPIKey
+	}
+	visionURL = cmp.Or(visionURL, tnvedBaseURL)
+	// Керамика: свои CERAMICS_AI_*; не задана ни одна из трёх — модель для фото (если у неё есть ключ), иначе DeepSeek.
+	ceramicsKey, ceramicsURL, ceramicsModel := stringEnv("DEEPSEEK_API_KEY", ""), "https://api.deepseek.com", stringEnv("DEEPSEEK_MODEL", "deepseek-flash")
+	if visionModel != "" && visionKey != "" && stringEnv("CERAMICS_AI_API_KEY", "")+stringEnv("CERAMICS_AI_BASE_URL", "")+stringEnv("CERAMICS_AI_MODEL", "") == "" {
+		ceramicsKey, ceramicsURL, ceramicsModel = visionKey, visionURL, visionModel
+	}
 
 	// R2 задан частично — ошибка: иначе фото молча остались бы в БД.
 	r2 := [4]string{stringEnv("R2_ACCOUNT_ID", ""), stringEnv("R2_ACCESS_KEY_ID", ""), stringEnv("R2_SECRET_ACCESS_KEY", ""), stringEnv("R2_BUCKET", "")}
@@ -222,14 +274,14 @@ func Load() (Config, error) {
 		DeepSeekModel:               stringEnv("DEEPSEEK_MODEL", "deepseek-flash"),
 		PricingClaudeAPIKey:         pricingClaudeKey(tnvedProvider, tnvedAPIKey, shadowProvider, shadowAPIKey),
 		PricingClaudeModel:          stringEnv("PRICING_CLAUDE_MODEL", "claude-opus-5-6"),
-		CeramicsAIAPIKey:            stringEnv("CERAMICS_AI_API_KEY", strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY"))),
-		CeramicsAIBaseURL:           stringEnv("CERAMICS_AI_BASE_URL", "https://api.deepseek.com"),
-		CeramicsAIModel:             stringEnv("CERAMICS_AI_MODEL", stringEnv("DEEPSEEK_MODEL", "deepseek-flash")),
+		CeramicsAIAPIKey:            stringEnv("CERAMICS_AI_API_KEY", ceramicsKey),
+		CeramicsAIBaseURL:           stringEnv("CERAMICS_AI_BASE_URL", ceramicsURL),
+		CeramicsAIModel:             stringEnv("CERAMICS_AI_MODEL", ceramicsModel),
 		CeramicsAIVision:            ceramicsVision,
 		TNVEDAIProvider:             tnvedProvider,
 		TNVEDAIAPIKey:               tnvedAPIKey,
 		TNVEDAIBaseURL:              tnvedBaseURL,
-		TNVEDAIModel:                stringEnv("TNVED_AI_MODEL", "deepseek-flash"),
+		TNVEDAIModel:                tnvedModel,
 		TranslatorAIAPIKey:          stringEnv("TRANSLATOR_AI_API_KEY", strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY"))),
 		TranslatorAIBaseURL:         stringEnv("TRANSLATOR_AI_BASE_URL", "https://api.deepseek.com"),
 		TranslatorAIModel:           stringEnv("TRANSLATOR_AI_MODEL", stringEnv("DEEPSEEK_MODEL", "deepseek-flash")),
@@ -243,26 +295,26 @@ func Load() (Config, error) {
 		TNVEDAIVision:               tnvedVision,
 		TNVEDAIDailyLimit:           tnvedDailyLimit,
 		TNVEDAINamingRule:           strings.TrimSpace(os.Getenv("TNVED_AI_NAMING_RULE")),
-		TNVEDAIPriceInput:           prices["TNVED_AI_PRICE_INPUT"],
-		TNVEDAIPriceCached:          prices["TNVED_AI_PRICE_CACHED"],
-		TNVEDAIPriceOutput:          prices["TNVED_AI_PRICE_OUTPUT"],
-		TNVEDAIVisionModel:          strings.TrimSpace(os.Getenv("TNVED_AI_VISION_MODEL")),
-		TNVEDAIVisionAPIKey:         stringEnv("TNVED_AI_VISION_API_KEY", tnvedAPIKey),
-		TNVEDAIVisionBaseURL:        stringEnv("TNVED_AI_VISION_BASE_URL", tnvedBaseURL),
-		TNVEDAIVisionPriceInput:     prices["TNVED_AI_VISION_PRICE_INPUT"],
-		TNVEDAIVisionPriceCached:    prices["TNVED_AI_VISION_PRICE_CACHED"],
-		TNVEDAIVisionPriceOutput:    prices["TNVED_AI_VISION_PRICE_OUTPUT"],
+		TNVEDAIPriceInput:           mainPrices[0],
+		TNVEDAIPriceCached:          mainPrices[1],
+		TNVEDAIPriceOutput:          mainPrices[2],
+		TNVEDAIVisionModel:          visionModel,
+		TNVEDAIVisionAPIKey:         visionKey,
+		TNVEDAIVisionBaseURL:        visionURL,
+		TNVEDAIVisionPriceInput:     visionPrices[0],
+		TNVEDAIVisionPriceCached:    visionPrices[1],
+		TNVEDAIVisionPriceOutput:    visionPrices[2],
 		TNVEDAIEmbedModel:           strings.TrimSpace(os.Getenv("TNVED_AI_EMBED_MODEL")),
 		TNVEDAIShadowProvider:       shadowProvider,
-		TNVEDAIShadowModel:          strings.TrimSpace(os.Getenv("TNVED_AI_SHADOW_MODEL")),
+		TNVEDAIShadowModel:          shadowModel,
 		TNVEDAIShadowAPIKey:         shadowAPIKey,
 		TNVEDAIShadowBaseURL:        strings.TrimSpace(os.Getenv("TNVED_AI_SHADOW_BASE_URL")),
 		TNVEDAIShadowEffort:         strings.ToLower(stringEnv("TNVED_AI_SHADOW_EFFORT", "high")),
 		TNVEDAIShadowVision:         shadowVision,
-		TNVEDAIShadowPriceInput:     prices["TNVED_AI_SHADOW_PRICE_INPUT"],
-		TNVEDAIShadowPriceCached:    prices["TNVED_AI_SHADOW_PRICE_CACHED"],
-		TNVEDAIShadowPriceOutput:    prices["TNVED_AI_SHADOW_PRICE_OUTPUT"],
-		TNVEDAIShadowBudgetUSD:      prices["TNVED_AI_SHADOW_BUDGET_USD"],
+		TNVEDAIShadowPriceInput:     shadowPrices[0],
+		TNVEDAIShadowPriceCached:    shadowPrices[1],
+		TNVEDAIShadowPriceOutput:    shadowPrices[2],
+		TNVEDAIShadowBudgetUSD:      shadowBudget,
 		TNVEDAIShadowDailyLimit:     shadowDailyLimit,
 		RegistrationDisabled:        !allowRegistration,
 		NCTAPIKeys:                  nctAPIKeys(os.Environ()),
@@ -309,6 +361,28 @@ func boolEnv(name string, fallback bool) (bool, error) {
 		return false, fmt.Errorf("%s must be true or false", name)
 	}
 	return parsed, nil
+}
+
+// envPrices — цены модели слота (ввод, ввод из кэша, вывод): переменные prefix_INPUT, prefix_CACHED и
+// prefix_OUTPUT, иначе таблица ModelPrices по названию модели. Модели в таблице нет — цены модели fallback и
+// строка в логе: расход (а у тени и бюджет) посчитается неточно, пока цены не заданы.
+func envPrices(prefix, model, fallback string) ([3]decimal.Decimal, error) {
+	price, known := ModelPrices[model]
+	if !known {
+		price = ModelPrices[fallback]
+		if model != "" && (stringEnv(prefix+"_INPUT", "") == "" || stringEnv(prefix+"_CACHED", "") == "" || stringEnv(prefix+"_OUTPUT", "") == "") {
+			log.Printf("config: цены модели %s неизвестны, расход считается по ценам %s: задайте %s_INPUT, _CACHED, _OUTPUT или добавьте модель в config.ModelPrices", model, fallback, prefix)
+		}
+	}
+	var prices [3]decimal.Decimal
+	for i, part := range [3][2]string{{"_INPUT", price.Input}, {"_CACHED", price.Cached}, {"_OUTPUT", price.Output}} {
+		value, err := nonNegativeDecimalEnv(prefix+part[0], part[1])
+		if err != nil {
+			return prices, err
+		}
+		prices[i] = value
+	}
+	return prices, nil
 }
 
 func nonNegativeDecimalEnv(name, fallback string) (decimal.Decimal, error) {

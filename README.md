@@ -22,7 +22,7 @@
 Нужны Docker Desktop и свободные порты `5173`, `8080`, `5432`.
 
 ```powershell
-Copy-Item .env.example .env          # задайте свой POSTGRES_PASSWORD и при желании DEEPSEEK_API_KEY
+Copy-Item .env.example .env          # задайте свой POSTGRES_PASSWORD и ключи ИИ (какие нужны — в самом файле)
 docker compose run --rm migrate      # миграции (безопасно запускать повторно)
 docker compose -f docker-compose.yml -f docker-compose.dev.yml watch
 ```
@@ -64,9 +64,9 @@ cd frontend; npm ci; npm run dev               # сайт на :5173, /api пр�
 | `BACKEND_PORT` / `PORT` | порт API (Railway задаёт `PORT`) |
 | `SESSION_COOKIE_NAME`, `SESSION_TTL_HOURS`, `COOKIE_SECURE` | сессия; `COOKIE_SECURE=true` за HTTPS |
 | `ALLOW_REGISTRATION` | самостоятельная регистрация (на сервере `false`) |
-| `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | ИИ для подбора цен; по умолчанию и для керамики, и для агента |
-| `CERAMICS_AI_*` | свой провайдер ИИ для керамики |
-| `TNVED_AI_*` | агент подбора кода: ключ, модель, фото, дневной лимит, цены токенов, правило наименования |
+| `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `TAVILY_API_KEY` | ключи сервисов: Claude, DeepSeek, Gemini (фото), поиск в интернете |
+| `CERAMICS_AI_*` | свой провайдер ИИ для керамики (по умолчанию — модель для фото) |
+| `TNVED_AI_*` | агент подбора кода: модели (основная, фото, тень), уровень размышлений, бюджет тени; цены токенов — из таблицы в коде по названию модели |
 | `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | первый сотрудник (`cmd/bootstrap-admin`) |
 | `RUN_MIGRATIONS` | применять миграции при старте образа `deploy/Dockerfile` (по умолчанию `true`) |
 

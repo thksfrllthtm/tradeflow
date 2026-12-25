@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/east-trans-logistic/import-calculator/backend/internal/config"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 	"github.com/shopspring/decimal"
 )
@@ -26,23 +27,12 @@ const (
 	secondModelSetting   = "agent_model_second"
 )
 
-// modelPrice — цены модели (USD за 1 млн токенов) и видит ли она фото; для моделей, выбранных вместо модели из окружения.
-type modelPrice struct {
-	input, cached, output string
-	vision                bool
-	// longPrompt — ввод больше стольких токенов — все цены ×5 (Claude Haiku); 0 — цена одна.
-	longPrompt int64
-}
-
-var modelPrices = map[string]modelPrice{
-	"deepseek-flash":    {input: "0.30", cached: "0.006", output: "1.20", vision: true},
-	"deepseek-v4-pro":   {input: "1.32", cached: "0.044", output: "3.96"},
-	"claude-haiku-5-5":  {input: "0.10", cached: "0.01", output: "0.50", vision: true, longPrompt: 100_000},
-	"claude-sonnet-5-6": {input: "2", cached: "0.10", output: "10", vision: true},
-	"claude-opus-5-6":   {input: "4", cached: "0.20", output: "20", vision: true},
-}
+// Цены моделей и видят ли они фото — в config.ModelPrices: та же таблица даёт цены модели из окружения.
 
 var longPromptFactor = decimal.NewFromInt(5)
+
+// tableLongPrompt — порог длинного запроса модели из таблицы цен (Claude Haiku — 100 000 токенов); 0 — цена одна.
+func tableLongPrompt(model string) int64 { return config.ModelPrices[model].LongPrompt }
 
 // Models — модели, которые можно выбрать в этом слоте: у того же провайдера. Пусто — только модель из окружения.
 func (c *AgentModelClient) Models() []string {
@@ -60,17 +50,17 @@ func (c *AgentModelClient) Models() []string {
 // WithModel — тот же слот (ключ, адрес, провайдер) с другой моделью и её ценами; фото — если их видят и слот, и модель.
 // Модель из окружения, "" или не из списка слота — клиент как есть.
 func (c *AgentModelClient) WithModel(model string) *AgentModelClient {
-	price, ok := modelPrices[model]
+	price, ok := config.ModelPrices[model]
 	if c == nil || model == c.config.Model || !ok || !slices.Contains(c.Models(), model) {
 		return c
 	}
 	clone := *c
 	clone.config.Model = model
-	clone.config.Vision = c.config.Vision && price.vision
-	clone.config.PriceInput = decimal.RequireFromString(price.input)
-	clone.config.PriceCached = decimal.RequireFromString(price.cached)
-	clone.config.PriceOutput = decimal.RequireFromString(price.output)
-	clone.config.LongPromptTokens, clone.config.LongPriceFactor = price.longPrompt, longPromptFactor
+	clone.config.Vision = c.config.Vision && price.Vision
+	clone.config.PriceInput = decimal.RequireFromString(price.Input)
+	clone.config.PriceCached = decimal.RequireFromString(price.Cached)
+	clone.config.PriceOutput = decimal.RequireFromString(price.Output)
+	clone.config.LongPromptTokens, clone.config.LongPriceFactor = price.LongPrompt, longPromptFactor
 	return &clone
 }
 

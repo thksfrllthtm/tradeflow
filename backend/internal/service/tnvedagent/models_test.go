@@ -141,6 +141,16 @@ func TestHaikuLongPromptCost(t *testing.T) {
 	if got := haiku.Cost(agentUsage{PromptTokens: 100_001, CachedTokens: 20_000, CompletionTokens: 10_000}); !got.Equal(decimal.RequireFromString("0.0660005")) {
 		t.Fatalf("100 001 токен: %s, нужно 0.0660005", got)
 	}
+	// Haiku из окружения (не выбранная в слоте) считается так же.
+	env := NewAgentModelClient(AgentModelConfig{Provider: providerAnthropic, APIKey: "a", Model: "claude-haiku-5-5",
+		PriceInput: decimal.RequireFromString("0.10"), PriceCached: decimal.RequireFromString("0.01"), PriceOutput: decimal.RequireFromString("0.50")})
+	if got := env.Cost(agentUsage{PromptTokens: 100_001, CachedTokens: 20_000, CompletionTokens: 10_000}); !got.Equal(decimal.RequireFromString("0.0660005")) {
+		t.Fatalf("Haiku из окружения, 100 001 токен: %s, нужно 0.0660005", got)
+	}
+	// Смена на модель без наценки её снимает.
+	if got := env.WithModel("claude-sonnet-5-6").Cost(agentUsage{PromptTokens: 100_001, CompletionTokens: 10_000}); !got.Equal(decimal.RequireFromString("0.300002")) {
+		t.Fatalf("Sonnet после Haiku, 100 001 токен: %s, нужно 0.300002", got)
+	}
 }
 
 func modelSlotsForTest() ModelPair {
