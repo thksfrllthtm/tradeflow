@@ -59,10 +59,6 @@ type Service struct {
 
 	shipmentLocks sync.Map // id отправителя (клиент или карго) → chan struct{} ёмкости 1: замок отправки (lockClient, shipments.go)
 
-	// Moderate запускает имитацию модерации заказа клиента после отправки (Submit): по умолчанию — в фоне через
-	// moderationDelay; тесты подменяют (сразу или никогда).
-	Moderate func(run func())
-
 	// Background запускает разбор ИИ созданного заказа (CreateFile): по умолчанию — в горутине; тесты подменяют (сразу).
 	Background func(run func())
 	parseSlots chan struct{} // места фоновых разборов (maxBackgroundParses)
@@ -76,15 +72,11 @@ const maxBackgroundParses = 2
 // parseSaveTimeout — срок записи итога фонового разбора: свой, потому что срок самого разбора мог уже истечь.
 const parseSaveTimeout = 30 * time.Second
 
-// moderationDelay — через сколько после отправки заказ клиента «проходит модерацию» (имитация, Submit).
-const moderationDelay = 10 * time.Second
-
 // NewService — files — загруженные файлы в БД, sources — их исходные Excel (R2); slot отдаёт модель слота: first —
 // первый, иначе второй; model — выбранная для маркировок, "" или не из списка слота — модель агента ТН ВЭД; никогда
 // не nil.
 func NewService(repository Repository, files FileRepository, sources SourceStore, slot func(first bool, model string) SlotModel) *Service {
 	return &Service{repository: repository, files: files, sources: sources, slot: slot,
-		Moderate:   func(run func()) { time.AfterFunc(moderationDelay, run) },
 		Background: func(run func()) { go run() }, parseSlots: make(chan struct{}, maxBackgroundParses)}
 }
 

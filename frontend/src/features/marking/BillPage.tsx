@@ -285,6 +285,8 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
     status !== 'sent' && bill.decidedAt && `${status === 'accepted' ? 'принята' : 'отклонена'} ${createdText(bill.decidedAt, now)}`].filter(Boolean).join(' · ')
   const stages = billStages(bill, importer)
   const waiting = status === 'sent'
+  // Этапы, где ход зрителя.
+  const turns = waiting ? [TURN_STAGE.sent] : moves.map((move) => TURN_STAGE[move])
   const partial = status === 'accepted' && partialLabel(status, items) !== null
   // Часть кодов уже ушла клиенту.
   const given = progress.some((row) => row.clientWaiting + row.handed > 0)
@@ -303,10 +305,11 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
           <span className="mk-bill-sub">{dates}</span>
         </div>
       </div>
-      {/* Те же классы, что у таблицы списка «Приёмки»: ячейки этапов выглядят одинаково. */}
+      {/* Ячейки этапов — те же, что в списке «Приёмки» (число, полоска, процент), но низкой полосой: название этапа — подписью
+          над ними, того же цвета, что ячейка (жёлтая — ход зрителя). */}
       <table className="sheet mkl-table mkl-bills mk-bill-stages" aria-label="Ход накладной">
-        <thead><tr>{stages.map((_, index) => <th key={index} className="mkl-stage-col">{STAGES[index]}</th>)}</tr></thead>
-        <tbody><tr><Stages stages={stages} details={stageDetails(stages)} mine={waiting ? [TURN_STAGE.sent] : moves.map((move) => TURN_STAGE[move])} /></tr></tbody>
+        <thead><tr>{stages.map((_, index) => <th key={index} className={turns.includes(index) ? 'mkl-stage-col mkl-stage-mine' : 'mkl-stage-col'}>{STAGES[index]}</th>)}</tr></thead>
+        <tbody><tr><Stages stages={stages} details={stageDetails(stages)} mine={turns} /></tr></tbody>
       </table>
       <div className="mk-head-actions">
         {/* Шага у зрителя нет — чем накладная кончилась или где её коды. */}

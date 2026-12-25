@@ -44,12 +44,12 @@
 }
 /* Телефон: кнопки шапки (и накладной) переносятся, а не уезжают за край. */
 @media (max-width: 760px) { .mk-head-actions { flex: 0 1 auto; flex-wrap: wrap; } }
-/* Заказ с кодами и кнопкой шага (за «Скачать коды» идёт кнопка): действия шире — путь уходит своей строкой раньше, иначе
-   названию файла не остаётся места. */
+/* Заказ с кодами и кнопкой шага (за «Скачать коды» идёт кнопка — .mk-head-step, считает страница: по кнопкам всего заказа, от
+   отметок строк не зависит): действия шире — путь уходит своей строкой раньше, иначе названию файла не остаётся места. */
 @media (max-width: 1299px) {
-  .mk-head:has(.mk-head-actions > a ~ button) { flex-wrap: wrap; }
-  .mk-head:has(.mk-head-actions > a ~ button) .mk-head-file { flex: 1 1 240px; }
-  .mk-head:has(.mk-head-actions > a ~ button) .mk-path { order: 1; flex-basis: 100%; flex-wrap: wrap; min-width: 0; justify-content: flex-start; }
+  .mk-head-step { flex-wrap: wrap; }
+  .mk-head-step .mk-head-file { flex: 1 1 240px; }
+  .mk-head-step .mk-path { order: 1; flex-basis: 100%; flex-wrap: wrap; min-width: 0; justify-content: flex-start; }
 }
 /* Меню «⋯»: пункты видны кнопками (рамка и фон как у .secondary), иконка — по первой строке названия; под названием —
    тихая строка (причина недоступности, пояснение). Недоступный — пунктирная рамка без фона. */
@@ -85,25 +85,21 @@
 .mk-swatch.mk-by-rule { background: var(--tf-chip); }
 .mk-swatch-remark { color: var(--tf-warn-text); }
 
-/* Отмеченные галочками строки — плавающая светлая панель внизу по центру (форма как в проверке ОКТРУ, .oc-selection): «Выбрано N»
-   за чертой, «Удалить», «Статус», крестик «Снять выбор». Над нижней строкой (.mk-bottombar, ~30px от низа), а не на ней. */
-.mk-pick-bar { position: fixed; bottom: 48px; left: 50%; z-index: var(--z-dropdown); display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 20px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-card); background: var(--tf-card); box-shadow: var(--tf-shadow-pop); color: var(--tf-text); font-size: var(--fs-md); white-space: nowrap; transform: translateX(-50%); animation: mk-pick-in 160ms ease-out; }
-.mk-pick-bar > span:first-child { margin-right: 4px; padding-right: 12px; border-right: 1px solid var(--tf-border-inner); }
-.mk-pick-bar b { font-family: var(--tf-num); font-weight: 600; }
-/* Светлая полоса (не чёрная): действия — без подложки и рамки, текст и иконки одного цвета, при наведении — подсветка;
-   недоступная — просто бледнее (общая opacity), без серой плашки. У каждого действия свой цвет текста и подсветки:
-   «Скачать» — зелёный (Excel), «Нанести» — синий, «Отправить» — янтарный, «Удалить» — красный; «Статус» — обычный. */
-.mk-pick-bar .secondary, .mk-pick-bar .secondary:hover:not(:disabled) { display: inline-flex; align-items: center; gap: 6px; border-color: transparent; background: transparent; color: var(--tf-text); text-decoration: none; }
-.mk-pick-bar .secondary:hover:not(:disabled) { background: var(--tf-chip); }
-.mk-pick-bar .mk-act-xlsx { --mk-act: var(--tf-ok); --mk-act-bg: var(--tf-ok-bg); }
-.mk-pick-bar .mk-act-apply { --mk-act: var(--tf-info); --mk-act-bg: var(--tf-info-bg); }
-.mk-pick-bar .mk-act-send { --mk-act: var(--tf-warn-text); --mk-act-bg: var(--tf-warn-bg); }
-.mk-pick-bar .mk-act-delete { --mk-act: var(--tf-error); --mk-act-bg: var(--tf-error-bg); }
-.mk-pick-bar .secondary[class*="mk-act-"], .mk-pick-bar .secondary[class*="mk-act-"]:hover:not(:disabled) { color: var(--mk-act); }
-.mk-pick-bar .secondary[class*="mk-act-"]:hover:not(:disabled) { background: var(--mk-act-bg); }
-.mk-pick-bar .icon-button { border-color: transparent; background: transparent; color: var(--tf-text-2); }
-@keyframes mk-pick-in { from { opacity: 0; transform: translate(-50%, 8px); } }
-@media (prefers-reduced-motion: reduce) { .mk-pick-bar { animation: none; } }
+/* Отмеченные галочками строки — в шапке, перед кнопками кодов: «Выбрано: N строк» с крестиком (цветом отмеченных строк),
+   «Статус» и «Удалить». Шапка при этом не меняет число строк — таблица не уезжает из-под курсора на первом же щелчке по
+   галочке: путь, стоящий в одной строке с кнопками, на экране уже 1600px уступает им место; путь, уже стоящий своей строкой
+   (.mk-head-step уже 1300px), остаётся, а названию файла хватает и половины места. Уже 1100px шапка и так в несколько строк —
+   там кнопки отмеченных строк переносятся, а не уезжают за край. */
+.mk-head-picked { display: flex; flex: none; align-items: center; gap: 8px; }
+.mk-head .mk-filter-chip { background: var(--tf-green-soft); color: var(--tf-text); white-space: nowrap; }
+@media (min-width: 1100px) and (max-width: 1599px) { .mk-head:has(.mk-head-picked) .mk-path { display: none; } }
+@media (min-width: 1100px) and (max-width: 1299px) {
+  .mk-head-step:has(.mk-head-picked) .mk-path { display: flex; }
+  .mk-head-step:has(.mk-head-picked) .mk-head-file { flex-basis: 120px; }
+}
+@media (max-width: 1099px) {
+  .mk-head:has(.mk-head-picked) .mk-head-actions, .mk-head-picked { flex: 0 1 auto; flex-wrap: wrap; }
+}
 
 /* Ряд «таблица | боковая панель» — вся оставшаяся высота; прокручиваются таблица и тело панели. */
 .mk-work { display: grid; flex: 1 1 auto; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); gap: 12px; min-height: 0; }
@@ -112,20 +108,47 @@
 .mk-side > .dir-seg button { flex: 1 1 0; padding: 0 8px; font-size: var(--fs-sm); }
 /* Четыре вкладки (с «Передачами») — уже и мельче, чтобы влезли в 300px. */
 .mk-side > .dir-seg.mk-side-tabs4 button { flex: 1 1 auto; gap: 4px; padding: 0 4px; font-size: var(--fs-xs); }
-/* Вкладка «Передачи»: карточки через черту, новые сверху. */
-.mk-transfers, .mk-transfer-items { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.mk-transfer { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid var(--tf-border-inner); font-size: var(--fs-sm); line-height: var(--lh-text); }
+/* Вкладка «Передачи»: карточки через черту, новые сверху. В карточке: получатель и статус, даты столбиком (подпись — значение),
+   причина отказа красной плашкой, состав, кнопки. */
+.mk-transfers { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.mk-transfer { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--tf-border); font-size: var(--fs-sm); line-height: var(--lh-text); }
 .mk-transfer:first-child { padding-top: 0; border-top: 0; }
 .mk-transfer p { margin: 0; overflow-wrap: anywhere; }
-.mk-transfer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--tf-text-2); }
-.mk-transfer-cargo { color: var(--tf-text); font-weight: 600; }
+.mk-transfer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mk-transfer-head .badge { flex: none; }
+.mk-transfer-cargo { min-width: 0; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; }
 .mk-transfer-cargo small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 400; }
-.mk-transfer-time, .mk-transfer-items { color: var(--tf-muted); font-size: var(--fs-xs); }
-.mk-transfer-note { color: var(--tf-text); }
-.mk-transfer-items li { overflow-wrap: anywhere; }
-.mk-transfer-waybill { align-self: flex-start; font-size: var(--fs-xs); }
-/* Кнопки карточки — под строками: «Принять», «Отменить приёмку», «Отправить снова», «Отозвать». */
-.mk-transfer-all { align-self: flex-start; }
+.mk-transfer .mk-transfer-time { margin: -4px 0 0; color: var(--tf-muted); font-size: var(--fs-xs); }
+dl.mk-transfer-time { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; }
+.mk-transfer-time dd { margin: 0; color: var(--tf-text-2); font-family: var(--tf-num); }
+.mk-transfer-note { padding: 6px 8px; border-radius: var(--tf-radius); background: var(--tf-error-bg); color: var(--tf-error); }
+/* Состав: строка «N товаров, M кодов» раскрывает таблицу «Товар (под ним артикул и статус строки) / Размеры / Кодов»; пояснение
+   строки (.mk-transfer-why) — под ней во всю ширину, без черты. Пара размеров («42-1») не переносится по дефису. */
+.mk-transfer-items summary { color: var(--tf-green); font-size: var(--fs-xs); font-weight: 500; cursor: pointer; }
+.mk-transfer-items table { width: 100%; margin-top: 8px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); border-collapse: separate; border-spacing: 0; table-layout: fixed; overflow: clip; }
+.mk-transfer-items :is(th, td) { padding: 6px 8px; border-top: 1px solid var(--tf-border-inner); font-weight: 400; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.mk-transfer-items :is(th, td) + :is(th, td) { border-left: 1px solid var(--tf-border-inner); }
+.mk-transfer-items :is(thead, tfoot) :is(th, td) { background: var(--tf-bg); color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; }
+.mk-transfer-items thead th { border-top: 0; }
+.mk-transfer-items thead th:first-child { width: 38%; }
+.mk-transfer-items thead .mk-transfer-n { width: 21%; }
+.mk-transfer-items :is(th, td).mk-transfer-n { font-family: var(--tf-num); font-weight: 600; text-align: right; }
+.mk-transfer-items tbody td { color: var(--tf-text-2); font-size: var(--fs-xs); }
+.mk-transfer-items tbody td.mk-transfer-n { color: var(--tf-text); font-size: inherit; }
+.mk-transfer-items td span { white-space: nowrap; }
+.mk-transfer-items th small { display: block; color: var(--tf-muted); font-size: var(--fs-xs); }
+.mk-transfer-items small.mk-transfer-state.accepted { color: var(--tf-ok); }
+.mk-transfer-items small.mk-transfer-state.rejected { color: var(--tf-error); }
+.mk-transfer-items .mk-transfer-why td { padding-top: 0; border-top: 0; color: var(--tf-text); }
+/* Кнопки карточки — в ряд на всю ширину, не поместились — переносятся: «Принять», «Отменить приёмку», «Отправить снова»,
+   «Отозвать накладную», «Открыть в приёмке», «Накладная». Мельче обычных .sm: иначе две в панель 300px не входят.
+   .mk-transfer-go — светло-зелёная (следующий шаг), у «Накладной» зелёный только значок. */
+.mk-transfer-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.mk-transfer-acts:empty { display: none; }
+.mk-transfer .mk-transfer-acts > :is(button, a) { display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 6px; padding: 4px 6px; font-size: var(--fs-xs); text-decoration: none; white-space: nowrap; }
+.mk-transfer .mk-transfer-acts > .mk-transfer-go { border-color: var(--tf-green-border); background: var(--tf-green-soft); color: var(--tf-green); }
+.mk-transfer .mk-transfer-acts > .mk-transfer-go:hover:not(:disabled) { border-color: var(--tf-green); background: color-mix(in srgb, var(--tf-green-soft) 85%, var(--tf-green)); }
+.mk-transfer-waybill .icon { color: var(--tf-green); }
 /* «Скрыть панель» — внизу панели, под линией, тихая ссылка. */
 .mk-side-foot { flex: none; padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); font-size: var(--fs-xs); }
 .mk-side-foot .button-link { color: var(--tf-text-2); }
@@ -347,7 +370,7 @@ table.sheet.mk-table tbody tr > td.mk-band { position: sticky; top: var(--row-he
 @media (max-width: 760px) { .mk-band-text { max-width: calc(100vw - 140px); } }
 /* «Код коробки» — текстом, «Коды» — «N кодов» ссылкой; окошко кодов — список моноширинным, прокручивается тело окна. */
 .mk-table tbody td:is(.mk-box, .mk-marks) { padding: 0 6px; }
-/* «Операции» и панель выбора: «Скачать» — стрелка вниз (как везде на сайте); «Нанести» — штрихкод в рамке сканера (серый, как грузовик), нанесено —
+/* «Операции» и кнопки шапки: «Скачать» — стрелка вниз (как везде на сайте); «Нанести» — штрихкод в рамке сканера (серый, как грузовик), нанесено —
    зелёная рамка с галочкой. */
 .mk-flag.on { color: var(--tf-ok); }
 /* Окно «Отправить логистике» строки: сколько кодов уйдёт, логистика — радиокнопками по строке на вариант. */
@@ -544,15 +567,29 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
    накладной, справа — шаг кнопками или итог плашкой. Не помещается — ход и действия переносятся на свои строки. */
 .mk-bill .mk-head { flex-wrap: wrap; }
 .mk-bill-sub { color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: nowrap; }
-/* Ход накладной — ячейки этапов из списка «Приёмки» (.mkl-table.mkl-bills, MarkingListPage.css) маленькой таблицей по
-   ширине содержимого, в рамке. */
-.mk-bill-stages.mkl-table { flex: none; width: auto; min-width: 0; margin-left: 8px; overflow: clip; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); border-collapse: separate; border-spacing: 0; }
-.mk-bill-stages :is(th, td).mkl-stage-col { padding-block: 4px; }
-.mk-bill-stages td.mkl-stage-col { border-bottom: 0; }
+/* Ход накладной — этапы списка «Приёмки» (.mkl-table.mkl-bills, MarkingListPage.css: число, полоска, процент) низкой полосой
+   по ширине содержимого, в рамке. Тёмной шапки, как у таблицы списка, нет — тёмно-зелёная в шапке накладной только кнопка
+   шага: название этапа — тихая подпись над ячейкой, того же цвета, что она. */
+.mk-bill-stages.mkl-table { flex: none; width: auto; min-width: 0; margin-left: 8px; overflow: clip; table-layout: auto; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); border-collapse: separate; border-spacing: 0; }
+.mk-bill .mk-bill-stages :is(th, td).mkl-stage-col { width: auto; padding: 0 8px 4px; border-bottom: 0; text-align: left; }
+.mk-bill .mk-bill-stages.mkl-table thead .mkl-stage-col { padding-block: 4px 0; vertical-align: bottom; border-color: color-mix(in srgb, var(--tf-green) 16%, transparent); background: var(--tf-green-soft); color: var(--tf-muted); font-weight: 500; }
+.mk-bill .mk-bill-stages.mkl-table thead .mkl-stage-mine { border-color: var(--xl-grid); background: var(--tf-warn-bg); }
+/* Шире телефона: название этапа — в одну строку, под ним число, полоска и процент — в ряд. */
+@media (min-width: 761px) {
+  .mk-bill .mk-bill-stages :is(th, td).mkl-stage-col { white-space: nowrap; }
+  .mk-bill-stages :is(.mkl-stage-done, .mkl-stage-pct), .mk-bill-stages .mkl-stage-col .progress { display: inline-block; vertical-align: middle; }
+  .mk-bill-stages .mkl-stage-done { line-height: 20px; }
+  .mk-bill-stages .mkl-stage-col .progress { width: 36px; margin: 0 6px; }
+}
+/* Широкий экран: «строк · кодов» и даты — одной строкой; уже — даты на своей строке, чтобы кнопки не уходили вниз. */
+@media (min-width: 1500px) {
+  .mk-bill .mk-head-title { display: grid; grid-template-columns: auto 1fr; }
+  .mk-bill .mk-head-title > :is(.mk-head-kind, h1) { grid-column: 1 / -1; }
+  .mk-bill-sub + .mk-bill-sub::before { content: ' · '; white-space: pre; }
+}
 .mk-bill .mk-head-actions { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; }
-/* Сколько кодов затронет кнопка — тише её названия. «Выбрано: …» — цветом отмеченных строк. */
+/* Сколько кодов затронет кнопка — тише её названия. */
 .mk-bill-count { font-weight: 400; }
-.mk-bill .mk-head .mk-filter-chip { background: var(--tf-green-soft); color: var(--tf-text); }
 /* Статус строки — слева: плашка и под ней пояснение (чей клиент; что и почему он вернул — красным), переносится. */
 .mk-bill .mk-table :is(th, tbody td).mk-stage { padding: 0 8px 0 12px; text-align: left; }
 .mk-bill .mk-table tbody td.mk-stage { padding-block: 6px; }
@@ -564,7 +601,7 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
    таблицей. */
 @media (max-width: 760px) {
   .mk-bill-sub { white-space: normal; }
-  .mk-bill-stages.mkl-table { margin-left: 0; }
+  .mk-bill-stages.mkl-table { width: 100%; margin-left: 0; table-layout: fixed; }
   .mk-bill .mk-table :is(.mk-box, .mk-marks, .mk-stage) { right: auto; }
 }
 

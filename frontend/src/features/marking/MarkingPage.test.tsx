@@ -230,6 +230,10 @@ async function chooseOne(user: Ev, title: string, sourceRow: number, option: str
   await thisCell(user)
   await user.click(within(popup).getByRole('option', { name: option }))
 }
+// Состав карточки передачи (вкладка «Передачи»), по строке таблицы: «товар · артикул [· статус строки] · размеры · кодов»;
+// пояснение строки — следующей строкой таблицы, как есть.
+const transferLines = (card: HTMLElement) => [...card.querySelectorAll('.mk-transfer-items tbody tr')]
+  .map((tr) => [...tr.querySelectorAll('th > *, td')].map((cell) => cell.textContent).join(' · '))
 // Боковая панель: вкладки «Вопросы», «Строка», «Замечания» (у владельца заказа с кодами — ещё «Передачи»; Segmented,
 // role tablist) и тело выбранной (tabpanel).
 type SideTab = 'Вопросы' | 'Строка' | 'Замечания' | 'Передачи'
@@ -8701,7 +8705,7 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     expect(pathState('На модерацию')).toBe('текущий шаг')
   })
 
-  it('клиент: имитация модерации — через 11 с после отправки файл перечитан, у строк статус «Получена»', async () => {
+  it('клиент: имитации модерации нет — после отправки файл не перечитывается ни сразу, ни через 11 с', async () => {
     await openFile(answered({ check: clean, createdBy: client.id }), client)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -8709,12 +8713,34 @@ describe('MarkingPage: заказ клиента и модерация', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
       expect(submitFile).toHaveBeenCalledWith(12)
       expect(screen.getByText(freeNotice)).toBeTruthy()
-      const moderated = answered({ sent: true, clientOrder: true, createdBy: client.id, marksOpenedAt: '2026-12-17T10:00:00Z', check: clean })
-      moderated.rows = moderated.rows.map((row, i) => ({ ...row, stage: 'received', marks: 1, boxNo: 15271 + i }))
-      file.mockResolvedValue(moderated)
-      await act(async () => { await vi.advanceTimersByTimeAsync(10_999) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(11_000) })
       expect(file).toHaveBeenCalledTimes(1)
-      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    } finally { vi.useRealTimers() }
+  })
+
+  it('повторная отправка снимает отклонение строки и на странице, как на сервере, — без перечитывания файла', async () => {
+    const order = answered({ check: clean, createdBy: client.id, clientOrder: true })
+    order.rows = order.rows.map((row, i) => i === 0 ? { ...row, stage: 'rejected', stageNote: 'нет фото' } : row)
+    const { user } = await openFile(order, client)
+    expect(tableRow(2).querySelector('td.mk-stage')?.textContent).toBe('Отклонена')
+
+    await user.click(submitButton())
+
+    expect(await screen.findByText(freeNotice)).toBeTruthy()
+    expect(tableRow(2).querySelector('td.mk-stage')?.textContent).toBe('На модерации')
+    expect(file).toHaveBeenCalledTimes(1)
+  })
+
+  it('клиент, возвращённый заказ с кодами: после отправки файл перечитан сразу — у строк снова статус «Получена»', async () => {
+    await openFile(answered({ check: clean, createdBy: client.id, clientOrder: true, returnedAt: '2026-12-08T10:00:00Z' }), client)
+    const reopened = answered({ sent: true, clientOrder: true, createdBy: client.id, marksOpenedAt: '2026-12-17T10:00:00Z', check: clean })
+    reopened.rows = reopened.rows.map((row, i) => ({ ...row, stage: 'received', marks: 1, boxNo: 15271 + i }))
+    file.mockResolvedValue(reopened)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      fireEvent.click(submitButton())
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(submitFile).toHaveBeenCalledWith(12)
       expect(file).toHaveBeenCalledTimes(2)
       expect(tableRow(2).querySelector('td.mk-stage')?.textContent).toBe('Получена')
     } finally { vi.useRealTimers() }
@@ -8738,12 +8764,11 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     await openFile(answered({ check: clean, clientOrder: true, createdBy: client.id }))
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
+      let reply: (next: MarkingFile) => void = () => undefined
+      file.mockReturnValue(new Promise((resolve) => { reply = resolve }))
       fireEvent.click(moreItem('Отправить на модерацию'))
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
       expect(submitFile).toHaveBeenCalledWith(12)
-      let reply: (next: MarkingFile) => void = () => undefined
-      file.mockReturnValue(new Promise((resolve) => { reply = resolve }))
-      await act(async () => { await vi.advanceTimersByTimeAsync(11_000) })
       expect(file).toHaveBeenCalledTimes(2)
 
       openCellSync('Размеры', 2)
@@ -10199,22 +10224,25 @@ describe('MarkingPage: выбор и удаление строк', () => {
     expect(pickBar()).toBeNull()
   })
 
-  it('отмеченная строка — плавающая панель «Выбрано 1» (путь файла в шапке остаётся), галочка шапки частичная; «Снять выбор» убирает панель и отметку', async () => {
+  it('отмеченная строка — в шапке «Выбрано: 1 строка» вместо главной кнопки этапа (панели внизу нет, путь файла на месте), галочка шапки частичная; «Снять выбор» возвращает шапку', async () => {
     await openFile()
-    expect(document.querySelector('.mk-pick-bar')).toBeNull()
+    const stageButton = mainButton()?.textContent
+    expect(stageButton).toBeTruthy()
 
     fireEvent.click(rowBox(2))
 
-    // Панель — отдельно от таблицы и шапки; этапы шапки (путь файла) на месте.
-    expect(pickBar()?.classList.contains('mk-pick-bar')).toBe(true)
-    expect(grid().contains(pickBar())).toBe(false)
+    // «Выбрано» — среди действий шапки, а не панелью поверх таблицы; путь файла на месте. Главная кнопка этапа — про весь
+    // заказ: рядом с «Выбрано» её нет.
+    expect(headActions().contains(pickBar())).toBe(true)
+    expect(document.querySelector('.mk-pick-bar')).toBeNull()
+    expect(within(headActions()).queryAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).not.toContain(stageButton)
     expect(path()).toBeTruthy()
     expect(path().contains(pickBar())).toBe(false)
     expect(screen.queryByRole('group', { name: 'Активная ячейка' })).toBeNull()
     expect(rowBox(2).checked).toBe(true)
     expect(tableRow(3).classList.contains('mk-picked')).toBe(true)
     expect(tableRow(2).classList.contains('mk-picked')).toBe(false)
-    expect(pickText()).toBe('Выбрано 1')
+    expect(pickText()).toBe('Выбрано: 1 строка')
     expect(deleteButton().disabled).toBe(false)
     expect(headBox().checked).toBe(false)
     expect(headBox().indeterminate).toBe(true)
@@ -10222,12 +10250,41 @@ describe('MarkingPage: выбор и удаление строк', () => {
     fireEvent.click(within(pickBar() as HTMLElement).getByRole('button', { name: 'Снять выбор' }))
 
     expect(pickBar()).toBeNull()
-    expect(document.querySelector('.mk-pick-bar')).toBeNull()
+    // Плашки с крестиком больше нет — фокус на галочке шапки таблицы.
+    expect(document.activeElement).toBe(headBox())
+    expect(mainButton()?.textContent).toBe(stageButton)
     expect(path()).toBeTruthy()
     expect(rowBox(2).checked).toBe(false)
     expect(tableRow(3).classList.contains('mk-picked')).toBe(false)
     expect(headBox().indeterminate).toBe(false)
     expect(headBox().checked).toBe(false)
+  })
+
+  it('двойной щелчок по «Снять выбор»: второй щелчок не нажимает главную кнопку этапа, вставшую на место плашки; следующий обычный — нажимает', async () => {
+    await openFile(answered({ check: { ...clean, remarks: [] } }))
+    expect(mainButton()).toBe(sendButton())
+    fireEvent.click(rowBox(2))
+    expect(sendButton()).toBeNull()
+
+    fireEvent.click(within(pickBar() as HTMLElement).getByRole('button', { name: 'Снять выбор' }), { detail: 1 })
+    fireEvent.click(sendButton() as HTMLButtonElement, { detail: 2 })
+    await settle()
+    expect(setStages).not.toHaveBeenCalled()
+
+    setStages.mockReturnValue(new Promise(() => undefined))
+    fireEvent.click(sendButton() as HTMLButtonElement, { detail: 1 })
+    await waitFor(() => expect(setStages.mock.calls).toEqual([[12, { all: true, stage: 'received' }]]))
+  })
+
+  it('строку отметили, пока идёт проверка, — «Проверяем…» остаётся в шапке рядом с «Выбрано»', async () => {
+    checkFile.mockReturnValue(new Promise(() => undefined))
+    const { user } = await openFile(answered())
+    await user.click(within(headActions()).getByRole('button', { name: 'Проверить' }))
+
+    fireEvent.click(rowBox(2))
+
+    expect(pickText()).toBe('Выбрано: 1 строка')
+    expect(within(headActions()).getByRole('button', { name: 'Проверяем…' })).toBeTruthy()
   })
 
   it('повторный щелчок по галочке строки снимает отметку', async () => {
@@ -10246,7 +10303,7 @@ describe('MarkingPage: выбор и удаление строк', () => {
     expect([1, 2, 3, 4].map((n) => rowBox(n).checked)).toEqual([true, true, true, true])
     expect(headBox().checked).toBe(true)
     expect(headBox().indeterminate).toBe(false)
-    expect(pickText()).toBe('Выбрано 4')
+    expect(pickText()).toBe('Выбрано: 4 строки')
     expect(deleteButton().disabled).toBe(true)
     expect(deleteButton().getAttribute('data-tip')).toBe('В заказе должна остаться хотя бы одна строка')
 
@@ -10298,7 +10355,7 @@ describe('MarkingPage: выбор и удаление строк', () => {
 
     expect(confirmSpy).toHaveBeenCalledWith('Удалить строк: 2?')
     expect(shownSourceRows()).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле', 'Строка 5 в файле'])
-    expect(pickText()).toBe('Выбрано 2')
+    expect(pickText()).toBe('Выбрано: 2 строки')
     expect(saveFile).not.toHaveBeenCalled()
   })
 
@@ -10393,7 +10450,7 @@ describe('MarkingPage: выбор и удаление строк', () => {
     expect(confirmSpy).toHaveBeenCalledTimes(1)
     expect(confirmSpy).toHaveBeenCalledWith('Удалить строку 2?')
     expect(visibleRows()).toEqual([['Строка 2 в файле', '1'], ['Строка 4 в файле', '2'], ['Строка 5 в файле', '3']])
-    expect(pickText()).toBe('Выбрано 1')
+    expect(pickText()).toBe('Выбрано: 1 строка')
     expect(rowBox(2).checked).toBe(true)
     expect(selected()).toEqual([])
 
@@ -10449,23 +10506,27 @@ describe('MarkingPage: выбор и удаление строк', () => {
     expect(confirmSpy).not.toHaveBeenCalled()
   })
 
-  it('фильтр «С вопросами»: спрятанная отмеченная строка не считается; галочка шапки отмечает только показанные; удаляются только они', async () => {
+  it('фильтр «С вопросами»: спрятанная отмеченная строка в действия не идёт, но шапка говорит о ней; галочка шапки отмечает только показанные; удаляются только они', async () => {
     const { user } = await openFile()
+    const stageButton = mainButton()?.textContent
     fireEvent.click(rowBox(4))
-    expect(pickText()).toBe('Выбрано 1')
+    expect(pickText()).toBe('Выбрано: 1 строка')
 
     await pickFilter(user, 'С вопросами')
 
-    // Строка 5 файла (без вопросов) спрятана — панели нет, шапка не частичная.
+    // Строка 5 файла (без вопросов) спрятана: кнопок для неё нет, галочка шапки не частичная. Но шапка не становится «про
+    // весь заказ» молча — отметка названа, главной кнопки этапа нет, пока её не снимут.
     expect(shownSourceRows()).toEqual(['Строка 2 в файле', 'Строка 3 в файле', 'Строка 4 в файле'])
-    expect(pickBar()).toBeNull()
+    expect(pickText()).toBe('Выбранные строки скрыты: 1')
+    expect(within(pickBar() as HTMLElement).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Снять выбор'])
+    expect(within(headActions()).queryAllByRole('button').map((button) => button.textContent)).not.toContain(stageButton)
     expect(headBox().indeterminate).toBe(false)
 
     fakeTimers()
     fireEvent.click(headBox())
 
     expect(headBox().checked).toBe(true)
-    expect(pickText()).toBe('Выбрано 3')
+    expect(pickText()).toBe('Выбрано: 3 строки, ещё 1 скрыто')
     // Показаны не все строки заказа — удалять можно.
     expect(deleteButton().disabled).toBe(false)
 
@@ -10705,7 +10766,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
     })
   })
 
-  describe('панель «Выбрано N»: кнопка «Статус»', () => {
+  describe('строки отмечены: кнопка «Статус» в шапке', () => {
     it('у выбранных строк есть коды — сначала подтверждение с их числом; «Отклонена…» — предупреждение в окне причины', async () => {
       const data = staged(led({ clientOrder: true, clientId: 9, marksOpenedAt: '2026-12-14T10:00:00Z' }), { 2: { stage: 'received', marks: 3 }, 3: { stage: 'received', marks: 2 } })
       setStages.mockResolvedValue(data)
@@ -11106,7 +11167,8 @@ describe('MarkingPage: статусы строк и коды маркировк�
       expect((within(tableRow(3)).getByRole('button', { name: 'Коды строки 2 нанесены' }) as HTMLButtonElement).disabled).toBe(false)
       expect((within(tableRow(2)).getByRole('button', { name: 'Отправить строку 1 логистике' }) as HTMLButtonElement).disabled).toBe(false)
       await user.click(rowBox(1))
-      expect([...(pickBar() as HTMLElement).querySelectorAll('.mk-act-xlsx, .mk-act-apply, .mk-act-send, .mk-act-delete')].map((el) => el.classList[el.classList.length - 1])).toEqual(['mk-act-xlsx', 'mk-act-apply', 'mk-act-send'])
+      // Строка отмечена — кнопки шапки про неё: её коды нанесены — только «Скачать коды» и «Отправить».
+      expect([...headActions().querySelectorAll('a, button')].map((el) => el.getAttribute('aria-label') ?? el.querySelector('.btn-swap > [aria-hidden="false"]')?.textContent ?? el.textContent)).toEqual(['Снять выбор', 'Скачать коды · 1', 'Отправить логистике · 1'])
       await openCell(user, 'Торговая марка', 2)
       expectViewPop('Торговая марка', 2)
       cleanup()
@@ -11650,7 +11712,8 @@ describe('MarkingPage: статусы строк и коды маркировк�
       // Подписи кнопок и ссылок панели по порядку (у кнопки с индикатором — видимая подпись, у значка — aria-label).
       const barItems = () => [...bar().querySelectorAll('a, button')].map((item) => item.getAttribute('aria-label')
         ?? item.querySelector('.btn-swap > [aria-hidden="false"]')?.textContent ?? item.textContent)
-      const barButton = (name: string) => within(bar()).getByRole('button', { name }) as HTMLButtonElement
+      const barButton = (name: string | RegExp) => within(bar()).getByRole('button', { name }) as HTMLButtonElement
+      const APPLY = /^Нанести коды · /, SEND = /^Отправить логистике · /
 
       it('только чтение и есть коды — галочки в «№» (та же ширина, mk-pick) у владельца и у сотрудника; без кодов — нет', async () => {
         for (const actor of [client, supplier, importer]) {
@@ -11667,74 +11730,90 @@ describe('MarkingPage: статусы строк и коды маркировк�
         expect(grid().classList.contains('mk-pick')).toBe(false)
       })
 
-      it('панель: владелец — «Скачать · Нанести · Отправить · Снять выбор»; сотрудник только смотрит — «Скачать · Снять выбор»; сотрудник правит — «Скачать» к прежнему', async () => {
+      it('строка отмечена — кнопки шапки про неё: владелец — «Скачать коды» и шаг её кодов; сотрудник только смотрит — «Скачать коды»; сотрудник правит — ещё «Статус» и «Удалить»', async () => {
         for (const actor of [client, supplier]) {
           await openFile(owned(), actor)
           fireEvent.click(rowBox(2))
-          expect(bar().querySelector('span')?.textContent).toBe('Выбрано 1')
-          expect(barItems()).toEqual(['Скачать', 'Нанести', 'Отправить', 'Снять выбор'])
+          expect(bar().querySelector('span')?.textContent).toBe('Выбрано: 1 строка')
+          // Коды строки не нанесены — отправлять нечего: кнопки «Отправить» нет. Кнопок про весь заказ рядом тоже нет.
+          expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 1', 'Нанести коды · 1'])
+          expect([...headActions().querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/api/marking/files/12/codes.xlsx?rows=3'])
           cleanup()
         }
 
         await openFile(owned({}, { importerId: 11, importerName: 'Другой' }), importer)
         fireEvent.click(rowBox(2))
-        expect(barItems()).toEqual(['Скачать', 'Снять выбор'])
+        expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 1'])
         fireEvent.click(barButton('Снять выбор'))
         expect(pickBar()).toBeNull()
         expect(rowBox(2).checked).toBe(false)
         cleanup()
 
-        // Импортер ведёт заказ (правит) — «Скачать», затем прежние «Удалить» и «Статус».
+        // Импортер ведёт заказ (правит) — «Статус» и «Удалить», затем «Скачать коды».
         await openFile(owned(), importer)
         fireEvent.click(rowBox(2))
-        expect(barItems()).toEqual(['Скачать', 'Удалить', 'Статус', 'Снять выбор'])
+        expect(barItems()).toEqual(['Снять выбор', 'Статус', 'Удалить', 'Скачать коды · 1'])
       })
 
-      it('«Скачать» — один Excel кодов выбранных строк с кодами; у выбранных нет кодов — недоступна с причиной', async () => {
+      it('строку отметили, пока идёт «Нанести коды» всего заказа, — индикатор на кнопке остаётся', async () => {
+        setAppliedRows.mockReturnValue(new Promise(() => undefined))
+        // Не нанесена только строка 3 файла (строка 2 таблицы).
+        const { user } = await openFile(mixed(), client)
+        await user.click(within(headActions()).getByRole('button', { name: APPLY }))
+
+        fireEvent.click(rowBox(2))
+
+        expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 1', 'Отмечаем…'])
+      })
+
+      it('«Скачать коды · N» — один Excel кодов отмеченных строк с кодами, N — сколько таких строк; без отметок — «Скачать коды» без числа, про все строки; у отмеченных нет кодов — кнопки нет', async () => {
         await openFile(owned(), client)
         fireEvent.click(rowBox(1))
         fireEvent.click(rowBox(2))
-        const link = within(bar()).getByRole('link', { name: 'Скачать' }) as HTMLAnchorElement
+        const link = within(bar()).getByRole('link', { name: 'Скачать коды · 1' }) as HTMLAnchorElement
         // Строка 2 файла без кодов в адрес не входит.
         expect(link.getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=3')
         expect(link.hasAttribute('download')).toBe(true)
         expect(codesUrl).toHaveBeenLastCalledWith(12, [3])
 
         fireEvent.click(rowBox(2))
-        expect(within(bar()).queryByRole('link', { name: 'Скачать' })).toBeNull()
-        expect(barButton('Скачать').disabled).toBe(true)
-        expect(barButton('Скачать').getAttribute('data-tip')).toBe('У выбранных строк нет кодов')
+        expect(barItems()).toEqual(['Снять выбор'])
         cleanup()
 
         await openFile(mixed(), client)
+        expect(within(headActions()).getByRole('link', { name: 'Скачать коды' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,3,4,5')
+        fireEvent.click(rowBox(2))
+        expect(within(bar()).getByRole('link', { name: 'Скачать коды · 1' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=3')
         fireEvent.click(headBox())
-        expect((within(bar()).getByRole('link', { name: 'Скачать' }) as HTMLAnchorElement).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,3,4,5')
+        expect((within(bar()).getByRole('link', { name: 'Скачать коды · 4' }) as HTMLAnchorElement).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,3,4,5')
       })
 
-      it('«Нанести» — подтверждение, setAppliedRows только с ненанесёнными строками, файл из ответа; отказ — запроса нет', async () => {
+      it('«Нанести коды · N» — подтверждение, setAppliedRows только с ненанесёнными отмеченными строками, файл из ответа; отказ — запроса нет', async () => {
         const { user } = await openFile(mixed(), client)
         fireEvent.click(headBox())
+        // Из четырёх отмеченных не нанесена одна, нанесённых с остатком — две.
+        expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 4', 'Отправить логистике · 2', 'Нанести коды · 1'])
         confirmSpy.mockReturnValueOnce(false)
-        await user.click(barButton('Нанести'))
+        await user.click(barButton(APPLY))
         expect(confirmSpy).toHaveBeenLastCalledWith('Коды нанесены у строк: 1?')
         expect(setAppliedRows).not.toHaveBeenCalled()
 
         const after = mixed()
         after.rows = after.rows.map((row) => row.sourceRow === 3 ? { ...row, applied: true } : row)
         setAppliedRows.mockResolvedValue(after)
-        await user.click(barButton('Нанести'))
+        await user.click(barButton(APPLY))
 
         expect(setAppliedRows).toHaveBeenCalledWith(12, [3], true)
         expect(setApplied).not.toHaveBeenCalled()
         await waitFor(() => expect(stageTd(3).textContent).toBe('Коды нанесены'))
         expect(applyButton(2).getAttribute('aria-pressed')).toBe('true')
         // Выбор остаётся — тут же «Отправить» тем же строкам.
-        expect(bar().querySelector('span')?.textContent).toBe('Выбрано 4')
-        expect(barButton('Нанести').disabled).toBe(true)
-        expect(barButton('Отправить').disabled).toBe(false)
+        expect(bar().querySelector('span')?.textContent).toBe('Выбрано: 4 строки')
+        expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 4', 'Отправить логистике · 3'])
+        expect(barButton(SEND).disabled).toBe(false)
       })
 
-      it('после «Нанести» (в панели и флажком в строке) выбор, фильтр столбца и активная ячейка остаются; «Отправить» сразу доступна тем же строкам', async () => {
+      it('после «Нанести коды» (кнопкой шапки и флажком в строке) выбор, фильтр столбца и активная ячейка остаются; «Отправить» сразу доступна тем же строкам', async () => {
         cargos.mockResolvedValue([{ id: 4, name: 'Карго' }])
         const { user } = await openFile(mixed(), client)
         // Фильтр «Торговая марка» без Adidas — видны строки 2–4 файла.
@@ -11744,20 +11823,20 @@ describe('MarkingPage: статусы строк и коды маркировк�
         expect(filterOn('Торговая марка')).toBe(true)
         await user.click(cellButton('Пол', 2))
         fireEvent.click(headBox())
-        expect(bar().querySelector('span')?.textContent).toBe('Выбрано 3')
+        expect(bar().querySelector('span')?.textContent).toBe('Выбрано: 3 строки')
 
         const after = mixed()
         after.rows = after.rows.map((row) => row.sourceRow === 3 ? { ...row, applied: true } : row)
         setAppliedRows.mockResolvedValue(after)
-        await user.click(barButton('Нанести'))
+        await user.click(barButton(APPLY))
         await waitFor(() => expect(applyButton(2).getAttribute('aria-pressed')).toBe('true'))
 
-        expect(bar().querySelector('span')?.textContent).toBe('Выбрано 3')
+        expect(bar().querySelector('span')?.textContent).toBe('Выбрано: 3 строки')
         expect([1, 2, 3].map((n) => rowBox(n).checked)).toEqual([true, true, true])
         expect(filterOn('Торговая марка')).toBe(true)
         expect(tableRow(2).querySelector('td.mk-active')).toBeTruthy()
-        expect(barButton('Отправить').disabled).toBe(false)
-        await user.click(barButton('Отправить'))
+        expect(barButton(SEND).disabled).toBe(false)
+        await user.click(barButton(SEND))
         expect(await within(screen.getByRole('dialog', { name: 'Отправить логистике' })).findByText('Отправятся строки 1–3 (8 кодов)')).toBeTruthy()
         await user.click(screen.getByRole('button', { name: 'Отмена' }))
 
@@ -11767,35 +11846,32 @@ describe('MarkingPage: статусы строк и коды маркировк�
         setApplied.mockResolvedValue(unapplied)
         await user.click(applyButton(2))
         await waitFor(() => expect(applyButton(2).getAttribute('aria-pressed')).toBe('false'))
-        expect(bar().querySelector('span')?.textContent).toBe('Выбрано 3')
+        expect(bar().querySelector('span')?.textContent).toBe('Выбрано: 3 строки')
         expect(filterOn('Торговая марка')).toBe(true)
         expect(tableRow(2).querySelector('td.mk-active')).toBeTruthy()
       })
 
-      it('«Нанести» недоступна: выбранные уже нанесены или без кодов; ошибка сервера — видна', async () => {
+      it('«Нанести коды» нет: отмеченные уже нанесены, отправлены или без кодов; ошибка сервера — видна', async () => {
         const { user } = await openFile(mixed(), client)
         fireEvent.click(rowBox(1))
-        expect(barButton('Нанести').disabled).toBe(true)
-        expect(barButton('Нанести').getAttribute('data-tip')).toBe('Выбранные строки уже нанесены')
+        expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 1', 'Отправить логистике · 1'])
         cleanup()
 
         // Коды ушли без отметки — наносить нечего.
         await openFile(owned({}, { codePath: { 3: { shipped: 2, accepted: 0, importer: 0, circulated: 0, handed: 0 } } }), client)
         fireEvent.click(rowBox(2))
-        expect([barButton('Нанести').disabled, barButton('Отправить').disabled]).toEqual([true, true])
-        expect(barButton('Отправить').getAttribute('data-tip')).toBe('Коды выбранных строк уже отправлены')
+        expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 1'])
         cleanup()
 
         await openFile(owned(), client)
         fireEvent.click(rowBox(1))
-        expect(barButton('Нанести').disabled).toBe(true)
-        expect(barButton('Нанести').getAttribute('data-tip')).toBe('У выбранных строк нет кодов')
+        expect(barItems()).toEqual(['Снять выбор'])
         cleanup()
 
         await openFile(owned(), client)
         setAppliedRows.mockRejectedValue(Object.assign(new Error('Коды строки 3 не выданы'), { status: 409 }))
         fireEvent.click(rowBox(2))
-        await user.click(barButton('Нанести'))
+        await user.click(barButton(APPLY))
         expect(await screen.findByText('Коды строки 3 не выданы')).toBeTruthy()
         expect(applyButton(2).getAttribute('aria-pressed')).toBe('false')
       })
@@ -11806,7 +11882,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
         const { user } = await openFile(mixed(), client)
         fireEvent.click(headBox())
 
-        await user.click(barButton('Отправить'))
+        await user.click(barButton(SEND))
 
         const box = screen.getByRole('dialog', { name: 'Отправить логистике' })
         // Строка 2 файла — 3 кода, строка 4 — остаток 3 из 4; строка 3 не нанесена, строка 5 отправлена целиком.
@@ -11826,37 +11902,34 @@ describe('MarkingPage: статусы строк и коды маркировк�
         expect(headBox().checked).toBe(false)
       })
 
-      it('«Отправить»: без исключений — только итог; одна строка — заголовок как у строки; нечего отправлять — недоступна с причиной', async () => {
+      it('«Отправить»: без исключений — только итог; одна строка — заголовок как у строки; нечего отправлять — кнопки нет', async () => {
         cargos.mockResolvedValue([{ id: 4, name: 'Карго' }])
         const { user } = await openFile(mixed(), client)
         fireEvent.click(rowBox(1))
         fireEvent.click(rowBox(3))
-        await user.click(barButton('Отправить'))
+        await user.click(barButton(SEND))
         const box = screen.getByRole('dialog', { name: 'Отправить логистике' })
         expect(await within(box).findByText('Отправятся строки 1, 3 (6 кодов)')).toBeTruthy()
         expect(within(box).queryByText(/уже отправлен|сначала отметьте/)).toBeNull()
         await user.click(within(box).getByRole('button', { name: 'Отмена' }))
 
         fireEvent.click(rowBox(1))
-        await user.click(barButton('Отправить'))
+        await user.click(barButton(SEND))
         expect(await within(screen.getByRole('dialog', { name: 'Отправить логистике' })).findByText('Отправится строка 3 (3 кода)')).toBeTruthy()
         await user.click(screen.getByRole('button', { name: 'Отмена' }))
 
-        // Только ненанесённая — «Сначала нанесите коды»; только отправленная целиком — «уже отправлены».
+        // Только ненанесённая — сначала «Нанести коды»; только отправленная целиком или без кодов — шага нет.
         fireEvent.click(rowBox(3))
         fireEvent.click(rowBox(2))
-        expect(barButton('Отправить').disabled).toBe(true)
-        expect(barButton('Отправить').getAttribute('data-tip')).toBe('Сначала нанесите коды')
+        expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 1', 'Нанести коды · 1'])
         fireEvent.click(rowBox(2))
         fireEvent.click(rowBox(4))
-        expect(barButton('Отправить').disabled).toBe(true)
-        expect(barButton('Отправить').getAttribute('data-tip')).toBe('Коды выбранных строк уже отправлены')
+        expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 1'])
         cleanup()
 
         await openFile(owned(), client)
         fireEvent.click(rowBox(1))
-        expect(barButton('Отправить').disabled).toBe(true)
-        expect(barButton('Отправить').getAttribute('data-tip')).toBe('У выбранных строк нет кодов')
+        expect(barItems()).toEqual(['Снять выбор'])
         expect(send).not.toHaveBeenCalled()
       })
     })
@@ -12007,6 +12080,11 @@ describe('MarkingPage: статусы строк и коды маркировк�
         expect(downloadAll()?.getAttribute('href')).toBe(ALL_CODES)
         expect(stepLabels()).toEqual([])
         expect(opsLabels(2)).toEqual(['Скачать коды строки 1', 'Коды строки 1 нанесены', 'Отправить строку 1 логистике'])
+        // Отмеченным строкам — как кнопками в строках: клиент наносит и отправляет их и не в свой ход.
+        fireEvent.click(rowBox(2))
+        expect(stepLabels()).toEqual(['Нанести коды · 1'])
+        fireEvent.click(rowBox(1))
+        expect(stepLabels()).toEqual(['Отправить логистике · 1', 'Нанести коды · 1'])
         cleanup()
 
         // Тот же заказ у автора-импортёра — обе кнопки.
@@ -12019,6 +12097,9 @@ describe('MarkingPage: статусы строк и коды маркировк�
         await openFile(ready({ 2: { applied: true } }, noLogin), admin)
         expect(pathNames()[3]).toBe('Отправка логистике, 0 из 4 строк — впереди')
         expect(stepLabels()).toEqual(['Отправить логистике · 1', 'Нанести коды · 3'])
+        // Отмечена нанесённая строка — её шаг и то, что администратор делает со строками сам.
+        fireEvent.click(rowBox(1))
+        expect(stepLabels()).toEqual(['Статус', 'Удалить', 'Отправить логистике · 1'])
         cleanup()
 
         // Подпись не зависит от того, остался ли шаг: всё ушло — «Всё отправлено логистике».
@@ -12143,20 +12224,37 @@ describe('MarkingPage: статусы строк и коды маркировк�
         await openFile(owned({ 3: { applied: true } }), client)
         await waitFor(() => expect(cards()).toHaveLength(2))
         const [system, accepted] = cards()
-        expect(within(system).getByText('Отклонено')).toBeTruthy()
+        expect(system.querySelector('.badge')?.textContent).toBe('Отклонено')
         expect(system.querySelector('.mk-transfer-cargo')?.textContent).toBe('Хоргос · логистика удалена')
         expect(system.querySelector('.mk-transfer-note')?.textContent).toBe('Отклонила система: Логистика удалена')
-        expect(system.querySelector('.mk-transfer-time')?.textContent).toMatch(/^Отправлено .+Отклонено .+/)
-        expect(within(accepted).getByText('Принято')).toBeTruthy()
+        expect(system.querySelector('.mk-transfer-time')?.textContent).toMatch(/^Отправлено.+Отклонено.+/)
+        expect(accepted.querySelector('.badge')?.textContent).toBe('Принято')
         // Коды и строки — только этого заказа: позиция заказа 20 не видна.
-        expect(accepted.querySelector('.mk-transfer-head')?.textContent).toBe('Принято2 кода')
-        expect([...accepted.querySelectorAll('.mk-transfer-items li')].map((li) => li.textContent)).toEqual(['Сапоги · A-1 · 36-40 · 2'])
+        expect(accepted.querySelector('.mk-transfer-head')?.textContent).toBe('Карго ВостокПринято')
+        expect(accepted.querySelector('summary')?.textContent).toBe('1 товар, 2 кода')
+        expect(transferLines(accepted)).toEqual(['Сапоги · A-1 · 36-40 · 2'])
         expect(accepted.querySelector('.mk-transfer-note')).toBeNull()
         cleanup()
 
         shipments.mockResolvedValue([shipment({ id: 6, items: [item(20, 2, 5)] })])
         await openFile(owned(), client)
         expect(await within(sidePanel('Передачи')).findByText('Передач пока нет')).toBeTruthy()
+      })
+
+      it('состав — свёрнутая таблица «Товар / Размеры / Кодов»: «N товаров, M кодов», «Всего» — когда строк больше одной; пары размеров не рвутся', async () => {
+        shipments.mockResolvedValue([
+          shipment({ id: 8, items: [{ ...item(12, 3, 8), sizes: '40-1, 41-2' }, item(12, 4, 5, 'Сапоги')] }),
+          shipment({ id: 7, items: [item(12, 3, 2)] }),
+        ])
+        await openFile(owned(), client)
+        await waitFor(() => expect(cards()).toHaveLength(2))
+        const [two, one] = cards()
+        expect(cards().map((card) => card.querySelector('summary')?.textContent)).toEqual(['2 товара, 13 кодов', '1 товар, 2 кода'])
+        expect(cards().map((card) => card.querySelector('details')?.open)).toEqual([false, false])
+        expect(transferLines(two)).toEqual(['Кеды · A-1 · 40-1, 41-2 · 8', 'Сапоги · A-1 · 36-40 · 5'])
+        expect([...two.querySelectorAll('tbody td span')].map((pair) => pair.textContent)).toEqual(['40-1', '41-2', '36-40'])
+        expect(two.querySelector('tfoot')?.textContent).toBe('Всего13')
+        expect(one.querySelector('tfoot')).toBeNull()
       })
 
       it('у каждой передачи — «Скачать накладную» по адресу накладной', async () => {
@@ -12166,6 +12264,9 @@ describe('MarkingPage: статусы строк и коды маркировк�
         expect(cards().map((card) => within(card).getByRole('link', { name: 'Скачать накладную' }).getAttribute('href')))
           .toEqual(['/api/marking/shipments/5/waybill.xlsx', '/api/marking/shipments/4/waybill.xlsx'])
         expect(within(cards()[0]).getByRole('link', { name: 'Скачать накладную' }).hasAttribute('download')).toBe(true)
+        // На кнопке — короткое «Накладная» (полная подпись — в подсказке и для скринридера).
+        expect(cards().map((card) => { const link = within(card).getByRole('link', { name: 'Скачать накладную' }); return [link.textContent, link.getAttribute('data-tip')] }))
+          .toEqual([['Накладная', 'Скачать накладную'], ['Накладная', 'Скачать накладную']])
       })
 
       it('сотруднику вкладки «Передачи», статуса отказа и «Отправить снова» нет, передачи не загружаются', async () => {
@@ -12215,16 +12316,16 @@ describe('MarkingPage: статусы строк и коды маркировк�
         await openFile(owned(), client)
         await waitFor(() => expect(cards()).toHaveLength(2))
         const [partly, accepted] = cards()
-        const rows = (card: HTMLElement) => [...card.querySelectorAll('.mk-transfer-items li')].map((li) => li.textContent)
-
         expect(partly.querySelector('.badge')?.textContent).toBe('Принимается 1/3')
-        expect(rows(partly)).toEqual(['Кеды · A-1 · 36-40 · 2 · принята', 'Кеды · A-1 · 36-40 · 1 · ждёт приёмки', 'Кеды · A-1 · 36-40 · 1 · ждёт приёмки'])
-        expect(partly.querySelector('.mk-transfer-time')?.textContent).toMatch(/^Отправлено [^П]+$/)
+        expect(transferLines(partly)).toEqual(['Кеды · A-1 · принята · 36-40 · 2', 'Кеды · A-1 · ждёт приёмки · 36-40 · 1', 'Кеды · A-1 · ждёт приёмки · 36-40 · 1'])
+        expect(partly.querySelector('.mk-transfer-time')?.textContent).toMatch(/^Отправлено[^П]+$/)
 
         expect(accepted.querySelector('.badge')?.textContent).toBe('Принято частично')
-        expect(rows(accepted)).toEqual(['Кеды · A-1 · 36-40 · 2 · принята', 'Сапоги · A-1 · 36-40 · 1 · отклонена. Причина: «Брак»'])
-        expect(accepted.querySelector('.mk-transfer-time')?.textContent).toMatch(/^Отправлено .+Принято .+/)
+        expect(transferLines(accepted)).toEqual(['Кеды · A-1 · принята · 36-40 · 2', 'Сапоги · A-1 · отклонена · 36-40 · 1', 'Причина: «Брак»'])
+        expect(accepted.querySelector('.mk-transfer-time')?.textContent).toMatch(/^Отправлено.+Принято.+/)
         expect(accepted.querySelector('.mk-transfer-note')).toBeNull()
+        // У строк свои статусы — состав раскрыт сразу: свёрнутым отказ строки не видно.
+        expect(cards().map((card) => card.querySelector('details')?.open)).toEqual([true, true])
       })
 
       it('отклонена часть строк — статус только у них, по времени отказа строки; «Отправить снова» — только отклонённые строки', async () => {
@@ -12360,7 +12461,8 @@ describe('MarkingPage: статусы строк и коды маркировк�
 
           await waitFor(() => expect(stage(3)).toEqual(['Приехало не всё 108/120', 'badge warn', TEXT]))
           expect(cards()[0].querySelector('.badge')?.textContent).toBe('Принято частично')
-          expect(cards()[0].querySelector('.mk-transfer-items li')?.textContent).toBe(`Кеды · A-1 · 36-40 · 108 из 120${TEXT}`)
+          expect(transferLines(cards()[0])).toEqual(['Кеды · A-1 · 36-40 · 108 из 120', TEXT])
+          expect(cards()[0].querySelector('details')?.open).toBe(true)
 
           await user.click(again(cards()[0])!)
           expect(await within(sendDialog()).findByText('Отправится строка 2 (12 кодов)')).toBeTruthy()
@@ -12373,7 +12475,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
           await waitFor(() => expect(stage(3)).toEqual(['Принято логистикой 108/120', 'badge info', null]))
           expect(cards().map(again)).toEqual([null, null])
           // Что не приехало, в прежней накладной видно и дальше.
-          expect(cards().map((card) => card.querySelector('.mk-transfer-note')?.textContent)).toEqual([undefined, TEXT])
+          expect(cards().map((card) => card.querySelector('.mk-transfer-why')?.textContent)).toEqual([undefined, TEXT])
         })
 
         it('остаток дослали в ждущую накладную, созданную раньше приёмки, — отказ тоже закрыт', async () => {
@@ -12393,7 +12495,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
         await openFile(owned(), client)
         await waitFor(() => expect(cards()).toHaveLength(3))
         expect(cards().map((card) => card.querySelector('.mk-transfer-time')?.textContent))
-          .toEqual([`Отправлено ${created}Изменено ${dateTimeText('2026-12-15T12:30:00Z')}`, `Отправлено ${created}`, `Отправлено ${created}`])
+          .toEqual([`Отправлено${created}Изменено${dateTimeText('2026-12-15T12:30:00Z')}`, `Отправлено${created}`, `Отправлено${created}`])
       })
 
       describe('«Отозвать накладную»', () => {
@@ -12535,13 +12637,13 @@ describe('MarkingPage: статусы строк и коды маркировк�
           expect(lines()).toEqual(['Накладная № 4', 'Накладная № 7', '1', 'Ещё не отправлено', '3'])
 
           fireEvent.click(screen.getByRole('checkbox', { name: 'Выбрать все показанные строки' }))
-          expect(pickBar()?.querySelector('span')?.textContent).toBe('Выбрано 2')
+          expect(pickBar()?.querySelector('span')?.textContent).toBe('Выбрано: 2 строки')
 
           await user.click(band('Накладная № 4'))
           expect(band('Накладная № 4').getAttribute('aria-expanded')).toBe('true')
           expect(lines()).toEqual(BY_BILL)
           expect([1, 2, 3, 4].map((n) => rowBox(n).checked)).toEqual([true, false, true, false])
-          expect(pickBar()?.querySelector('span')?.textContent).toBe('Выбрано 2')
+          expect(pickBar()?.querySelector('span')?.textContent).toBe('Выбрано: 2 строки')
         })
 
         it('свёрнуты все накладные — «Выбрать все показанные строки» недоступна; развернули одну — снова доступна', async () => {
@@ -13238,8 +13340,8 @@ describe('MarkingPage: логистика (cargo)', () => {
       const [sent, done] = cards()
 
       expect(sent.querySelector('.mk-transfer-cargo')?.textContent).toBe('ИП Сёмин')
-      expect(sent.querySelector('.mk-transfer-time')?.textContent).toBe(`Накладная № 5Отправлено ${dateTimeText('2026-12-15T10:00:00Z')}`)
-      expect(sent.querySelectorAll('.mk-transfer-items > li')).toHaveLength(2)
+      expect(sent.querySelector('.mk-transfer-time')?.textContent).toBe(`Накладная№ 5Отправлено${dateTimeText('2026-12-15T10:00:00Z')}`)
+      expect(transferLines(sent)).toHaveLength(2)
       expect(within(sent).getAllByRole('button').map((button) => button.textContent)).toEqual(['Принять'])
       expect(buttonNames(sent)).toEqual(['Принять накладную № 5'])
       expect(within(sent).getByRole('link', { name: 'Скачать накладную' }).getAttribute('href')).toBe('/api/marking/shipments/5/waybill.xlsx')
@@ -13442,7 +13544,7 @@ describe('MarkingPage: логистика (cargo)', () => {
       const { user } = await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(stageBadge(3).textContent).toBe('Ждёт приёмки'))
       fireEvent.click(rowBox(3))
-      const buttons = () => [toImporterButton(3), within(bar()).getByRole('button', { name: 'Отправить импортёру' }), screen.getByRole('button', { name: 'Отправить снова' })] as HTMLButtonElement[]
+      const buttons = () => [toImporterButton(3), within(bar()).getByRole('button', { name: /^Отправить импортёру · / }), screen.getByRole('button', { name: 'Отправить снова' })] as HTMLButtonElement[]
       expect(buttons().map((button) => [button.disabled, button.getAttribute('data-tip')])).toEqual([[true, tip], [true, tip], [true, tip]])
 
       await openAccept(user)
@@ -13561,14 +13663,14 @@ describe('MarkingPage: логистика (cargo)', () => {
       expect(importerSend).toHaveBeenCalledTimes(1)
     })
 
-    it('панель выбора: «Скачать · Отправить импортёру · Снять выбор»; уходят его коды выбранных строк, остальные названы: уже отправлены', async () => {
+    it('строки отмечены — в шапке «Скачать коды» и «Отправить импортёру · N» про них; уходят его коды отмеченных строк, остальные названы: уже отправлены', async () => {
       const { user } = await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
       importerSend.mockResolvedValue({} as Awaited<ReturnType<typeof importerShipmentsApi.send>>)
 
       for (const n of [1, 3, 4]) fireEvent.click(rowBox(n))
-      expect(barItems()).toEqual(['Скачать', 'Отправить импортёру', 'Снять выбор'])
-      await user.click(within(bar()).getByRole('button', { name: 'Отправить импортёру' }))
+      expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 3', 'Отправить импортёру · 2'])
+      await user.click(within(bar()).getByRole('button', { name: 'Отправить импортёру · 2' }))
 
       const box = sendDialog()
       expect(await within(box).findByText('Отправятся строки 1, 3 (4 кода)')).toBeTruthy()
@@ -13579,14 +13681,12 @@ describe('MarkingPage: логистика (cargo)', () => {
       expect(importerSend).toHaveBeenCalledWith(30, [{ fileId: 12, sourceRow: 2, count: 1 }, { fileId: 12, sourceRow: 4, count: 3 }], expect.any(String))
     })
 
-    it('панель выбора: выбраны только отправленные — «Отправить импортёру» недоступна: «уже отправлены»', async () => {
+    it('отмечены только отправленные строки — кнопки «Отправить импортёру» нет', async () => {
       await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
 
       fireEvent.click(rowBox(4))
-      const button = within(bar()).getByRole('button', { name: 'Отправить импортёру' }) as HTMLButtonElement
-      expect(button.disabled).toBe(true)
-      expect(button.getAttribute('data-tip')).toBe('Коды выбранных строк уже отправлены')
+      expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 1'])
     })
   })
 
@@ -13659,7 +13759,7 @@ describe('MarkingPage: логистика (cargo)', () => {
       expect(screen.queryByText('Принято')).toBeNull()
     })
 
-    it('склад упал — «Отправить импортёру» в строке и в панели выбора недоступна: «Не удалось загрузить ваши коды: обновите страницу»', async () => {
+    it('склад упал — «Отправить импортёру» в строке недоступна: «Не удалось загрузить ваши коды: обновите страницу»; у отмеченных строк кнопки нет', async () => {
       stock.mockRejectedValue(new Error('Склад недоступен'))
       await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(stageBadge(4).textContent).toBe('Нет данных'))
@@ -13667,9 +13767,7 @@ describe('MarkingPage: логистика (cargo)', () => {
       expect(toImporterButton(3).disabled).toBe(true)
       expect(toImporterButton(3).getAttribute('data-tip')).toBe('Не удалось загрузить ваши коды: обновите страницу')
       fireEvent.click(rowBox(3))
-      const button = within(bar()).getByRole('button', { name: 'Отправить импортёру' }) as HTMLButtonElement
-      expect(button.disabled).toBe(true)
-      expect(button.getAttribute('data-tip')).toBe('Не удалось загрузить ваши коды: обновите страницу')
+      expect(within(bar()).queryByRole('button', { name: /^Отправить импортёру/ })).toBeNull()
     })
   })
 
@@ -13967,7 +14065,7 @@ describe('MarkingPage: логистика (cargo)', () => {
     describe('карточки передач импортёру', () => {
       const back = (sourceRow: number, note: string, extra: Partial<CargoStockRow['returned'] & object> = {}): CargoStockRow =>
         ({ ...stockRow(sourceRow, 2), returned: { boxes: null, count: 1, note, bySystem: false, at: '2026-12-17T09:00:00Z', importerName: 'Импортёр Алма', ...extra } })
-      const lines = (card: HTMLElement) => [...card.querySelectorAll('.mk-transfer-items > li')].map((li) => li.textContent)
+      const lines = transferLines
 
       it('«Вернул импортёр», «Ждёт импортёра», «Принято»: кто, сколько кодов, строки; строк других заказов нет; у принятой кнопок нет', async () => {
         stock.mockResolvedValue([back(2, 'Не приехала', { boxes: ['15271-001'] }), back(3, 'Не приехала'), { ...stockRow(4, 0, 3), sentTo: 'Импортёр Алма' },
@@ -13976,13 +14074,14 @@ describe('MarkingPage: логистика (cargo)', () => {
         await waitFor(() => expect(importerCards()).toHaveLength(3))
         const [returned, sent, taken] = importerCards()
 
-        expect(importerCards().map((card) => card.querySelector('.mk-transfer-head')?.textContent)).toEqual(['Вернул импортёр2 кода', 'Ждёт импортёра3 кода', 'Принято4 кода'])
+        expect(importerCards().map((card) => card.querySelector('.badge')?.textContent)).toEqual(['Вернул импортёр', 'Ждёт импортёра', 'Принято'])
+        expect(importerCards().map((card) => card.querySelector('summary')?.textContent)).toEqual(['2 товара, 2 кода', '1 товар, 3 кода', '1 товар, 4 кода'])
         expect(importerCards().map((card) => card.querySelector('.mk-transfer-cargo')?.textContent)).toEqual(['Импортёр Алма', 'Импортёр Алма', 'Импортёр Бета'])
         expect(importerCards().map(buttonNames)).toEqual([['Отправить снова'], ['Вернуть от импортёра'], []])
         expect(returned.querySelector('.mk-transfer-time')?.textContent).toBe(`Возвращено ${dateTimeText('2026-12-17T09:00:00Z')}`)
         // Причина одна на всех — один раз над строками, у строки — только неприехавшие коробки.
         expect(within(returned).getAllByText(/Причина/).map((el) => el.textContent)).toEqual(['Причина: «Не приехала»'])
-        expect(lines(returned)).toEqual(['Кеды · A-1 · 36-40 · 1Импортёр не получил: 15271-001.', 'Кеды · A-1 · 36-40 · 1'])
+        expect(lines(returned)).toEqual(['Кеды · A-1 · 36-40 · 1', 'Импортёр не получил: 15271-001.', 'Кеды · A-1 · 36-40 · 1'])
         expect(lines(sent)).toEqual(['Кеды · A-1 · 36-40 · 3'])
         expect(lines(taken)).toEqual(['Кеды · A-1 · 36-40 · 4'])
       })
@@ -13992,7 +14091,7 @@ describe('MarkingPage: логистика (cargo)', () => {
         await openFile(order(mixedPath), cargo)
         await waitFor(() => expect(importerCards()).toHaveLength(1))
         expect(importerCards()[0].querySelector('.mk-transfer-cargo')?.textContent).toBe('Импортёр')
-        expect(lines(importerCards()[0])).toEqual(['Кеды · A-1 · 36-40 · 1Импортёр вернул 1 код. Причина: «Брак»', 'Кеды · A-1 · 36-40 · 1Отклонила система: Импортёр удалён'])
+        expect(lines(importerCards()[0])).toEqual(['Кеды · A-1 · 36-40 · 1', 'Импортёр вернул 1 код. Причина: «Брак»', 'Кеды · A-1 · 36-40 · 1', 'Отклонила система: Импортёр удалён'])
       })
 
       it('«Отправить снова» — окно импортёра со всеми возвращёнными строками и всеми их кодами у логиста; после отправки всё перечитано', async () => {
@@ -14036,7 +14135,7 @@ describe('MarkingPage: логистика (cargo)', () => {
       await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(cards()).toHaveLength(2))
       const times = cards().map((card) => card.querySelector('.mk-transfer-time')?.textContent)
-      expect(times[0]).toBe(`Накладная № 5Отправлено ${dateTimeText('2026-12-15T10:00:00Z')}Изменено ${dateTimeText('2026-12-15T12:30:00Z')}`)
+      expect(times[0]).toBe(`Накладная№ 5Отправлено${dateTimeText('2026-12-15T10:00:00Z')}Изменено${dateTimeText('2026-12-15T12:30:00Z')}`)
       expect(times[1]).not.toContain('Изменено')
     })
   })
@@ -14168,10 +14267,10 @@ describe('MarkingPage: импортёр, у которого коды заказ
   const loaded = () => screen.findByRole('tab', { name: /^Передачи/ })
   const loadedCodes = async () => { await waitFor(() => expect(importerStockApi.stock).toHaveBeenCalled()); await act(async () => {}) }
   const recallButton = () => screen.getByRole('button', { name: 'Отозвать накладную № 5' }) as HTMLButtonElement
-  // Ввод в оборот и передача клиенту — в «Приёмке», по накладным: в заказе этих кнопок нет ни в строке, ни в панели.
+  // Ввод в оборот и передача клиенту — в «Приёмке», по накладным: в заказе этих кнопок нет ни в строке, ни в шапке.
   const noActions = () => expect(screen.queryAllByRole('button', { name: /ввести в оборот|передать/i })).toEqual([])
 
-  it('«Ввести в оборот» и «Передать клиенту» нет ни в строках, ни в панели «Выбрано» — и у не введённых, и у введённых кодов; статусы видны', async () => {
+  it('«Ввести в оборот» и «Передать клиенту» нет ни в строках, ни у отмеченных строк в шапке — и у не введённых, и у введённых кодов; статусы видны', async () => {
     vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { accepted: 10 }), row(3, { circulated: 10 })])
     const { user } = await openFile({ ...order(0), codePath: { 2: path(0), 3: path(10) } }, importer)
     await loadedCodes()
@@ -14180,7 +14279,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
     noActions()
     expect(screen.queryByRole('tab', { name: /^Передачи/ })).toBeNull()
     for (const n of [1, 2]) await user.click(screen.getByRole('checkbox', { name: `Выбрать строку ${n}` }))
-    expect(bar().getByRole('link', { name: 'Скачать' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,3')
+    expect(bar().getByRole('link', { name: 'Скачать коды · 2' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,3')
     noActions()
   })
 
@@ -14191,7 +14290,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
     expect(screen.getByText('Заказ ведёт другой сотрудник: только просмотр')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^Удалить строку/ })).toBeNull()
     await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
-    expect(bar().getByRole('link', { name: 'Скачать' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2')
+    expect(bar().getByRole('link', { name: 'Скачать коды · 1' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2')
     expect(bar().getAllByRole('button').map((one) => one.getAttribute('aria-label'))).toEqual(['Снять выбор'])
     noActions()
   })
@@ -14207,7 +14306,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
     expect(tableRow(2).querySelector('td.mk-stage')?.getAttribute('aria-description')).toBe('Клиент вернул 10 кодов. Причина: «Брак»')
 
     const panel = sidePanel('Передачи')
-    expect(within(panel).getByText('10 кодов')).toBeTruthy()
+    expect(within(panel).getByText('1 товар, 10 кодов')).toBeTruthy()
     expect(within(panel).queryByRole('link')).toBeNull()
     await user.click(recallButton())
     expect(dialog('Отозвать накладную № 5?').textContent).toContain('вернутся и их коды, всего 40 кодов')
@@ -14215,8 +14314,8 @@ describe('MarkingPage: импортёр, у которого коды заказ
     await waitFor(() => expect(clientShipmentsApi.recall).toHaveBeenCalledWith(5))
   })
 
-  // Кнопки «за клиента» — нанести и отправить логистике, в строках и в панели.
-  const forClient = () => screen.queryAllByRole('button', { name: /^(Коды строки \d+ нанесены|Отправить строку \d+ логистике|Нанести|Отправить)$/ }).map((button) => button.getAttribute('aria-label') ?? button.textContent)
+  // Кнопки «за клиента» — нанести и отправить логистике, в строках и в шапке.
+  const forClient = () => screen.queryAllByRole('button', { name: /^(Коды строки \d+ нанесены|Отправить строку \d+ логистике|Нанести коды · \d+|Отправить (логистике|коды) · \d+)$/ }).map((button) => button.getAttribute('aria-label') ?? button.textContent)
   const NO_LOGIN = 'Клиент ИП Сёмин не входит в систему: коды наносите и отправляете вы'
 
   it('ведущий импортёр, клиент без входа: заказ он только обрабатывает — «за клиента» не действует, вкладки «Передачи» и отзыва накладной нет', async () => {
@@ -14227,7 +14326,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
 
     expect([...tableRow(2).querySelectorAll('td.mk-ops a, td.mk-ops button')].map((one) => one.getAttribute('aria-label'))).toEqual(['Скачать коды строки 1'])
     await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
-    expect(bar().getByRole('link', { name: 'Скачать' })).toBeTruthy()
+    expect(bar().getByRole('link', { name: 'Скачать коды · 1' })).toBeTruthy()
     expect(forClient()).toEqual([])
     expect(screen.queryByText(NO_LOGIN)).toBeNull()
     expect(screen.queryByRole('tab', { name: /^Передачи/ })).toBeNull()
@@ -14243,7 +14342,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
     const { user } = await openFile({ ...order(6), clientOrder: true, createdBy, clientId: 3, clientNoLogin: true, marksOpenedAt: '2026-12-14T10:00:00Z' }, actor)
     if (actor === importer) await loadedCodes()
     await user.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
-    expect(bar().getByRole('link', { name: 'Скачать' })).toBeTruthy()
+    expect(bar().getByRole('link', { name: 'Скачать коды · 1' })).toBeTruthy()
     expect(forClient()).toEqual([])
     expect(screen.queryByText(NO_LOGIN)).toBeNull()
   })
@@ -14293,7 +14392,7 @@ describe('MarkingPage: импортёр, у которого коды заказ
     const recalls = () => within(panel).queryAllByRole('button', { name: /^Отозвать накладную/ }).map((button) => button.getAttribute('aria-label'))
     expect(recalls()).toEqual(['Отозвать накладную № 5'])
     expect(within(panel).getByText('Причина: «Не тот цвет»')).toBeTruthy()
-    expect(within(panel).queryByText('Скачать накладную')).toBeNull()
+    expect(within(panel).queryByRole('link', { name: 'Скачать накладную' })).toBeNull()
 
     bills.mockResolvedValue([bill({ status: 'accepted', decidedAt: '2026-12-20T13:00:00Z' }), rejected])
     await user.click(recallButton())

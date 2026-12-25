@@ -1360,8 +1360,7 @@ func (s *Service) ApplyFileRules(ctx context.Context, id int64) (*FileView, erro
 // вопросов и неразобранных замечаний в полях, видных клиенту (clientCounts), проверка состоялась (программой или ИИ) и
 // поля сайта строк вне замечаний после неё не меняли (stale; принятые подсказки в строках из замечаний — не изменение) —
 // для всех ролей одинаково, иначе ошибка проверки. Заказ изменился между чтением и отметкой (сохранили таблицу) —
-// ConflictError, не отправлен. Временно заказ клиента (CreatedByRole — клиент, не поставщик и не сотрудники) после
-// отправки сам проходит модерацию без импортера: через moderationDelay в фоне (Moderate) — moderate.
+// ConflictError, не отправлен. Отправка сама ничего не выдаёт: наименования, столбцы правила и коды — дело импортера.
 func (s *Service) Submit(ctx context.Context, id int64) error {
 	file, err := s.files.MarkingFile(ctx, id)
 	if err != nil {
@@ -1423,76 +1422,6 @@ func (s *Service) Submit(ctx context.Context, id int64) error {
 	if errors.Is(err, repository.ErrMarkingChanged) {
 		return &ConflictError{Message: "Заказ изменился во время отправки: отправьте ещё раз"}
 	}
-	if err != nil || !repository.OrderAuthorRole(file.CreatedByRole) {
-		return err
-	}
-	// ponytail: имитация модерации для заказов клиента и поставщика — убрать, когда модерацию снова будет делать импортер. Таймер в
-	// памяти: перезапуск сервера за эти секунды — коды не выданы, их выдаст импортер вручную.
-	s.Moderate(func() { s.moderate(id) })
-	return nil
-}
-
-// moderate — имитация модерации отправленного заказа клиента или поставщика id (Submit): коды всем строкам с «Итого пар»
-// (SetStages); получили все — маркировки открываются клиенту сами. Ошибки проверки и конфликты (заказ отозвали или изменили,
-// нет строк с «Итого пар») пропускаются молча — заказ остаётся на модерации у импортера; прочие — в лог.
-func (s *Service) moderate(id int64) {
-	ctx := context.Background()
-	// Шаги сотрудника тоже имитируются: пустые наименования (imitateNames) и «Заполнить по правилу».
-	if err := s.imitateNames(ctx, id); unexpected(err) != nil {
-		log.Printf("marking file %d: moderation imitation, names not set: %v", id, err)
-	}
-	if _, err := s.ApplyFileRules(ctx, id); unexpected(err) != nil {
-		log.Printf("marking file %d: moderation imitation, rules not applied: %v", id, err)
-	}
-	if _, err := s.SetStages(ctx, id, nil, true, StageReceived, ""); unexpected(err) != nil {
-		log.Printf("marking file %d: moderation imitation, codes not issued: %v", id, err)
-	}
-}
-
-// imitateNames — имитация «Поставить наименования» без ИИ: пустое «Наименование» — значение списка по виду обуви
-// (photoNameOption), не нашлось — первое из списка; статус ai с заметкой photoNameUnsure.
-// ponytail: наугад, не по фото; убрать вместе с имитацией модерации, когда наименования будет ставить импортер.
-func (s *Service) imitateNames(ctx context.Context, id int64) error {
-	file, err := s.files.MarkingFile(ctx, id)
-	if err != nil {
-		return err
-	}
-	rows, err := fileRows(file)
-	if err != nil {
-		return err
-	}
-	options := Options(nameField)
-	if len(options) == 0 {
-		return nil
-	}
-	changed := false
-	for i, row := range rows {
-		cell, ok := row.Cells[nameField]
-		if !ok || strings.TrimSpace(cell.Value) != "" {
-			continue
-		}
-		name := photoNameOption(row.Cells["kind"].Value)
-		if name == "" {
-			name = options[0]
-		}
-		cell.Value, cell.Status, cell.By, cell.Options, cell.Note = name, StatusAI, "имитация модерации", nil, photoNameUnsure
-		rows[i].Cells[nameField] = cell
-		changed = true
-	}
-	if !changed {
-		return nil
-	}
-	_, _, err = s.SaveFile(ctx, id, file.Sheet, rows, nil, false)
-	return err
-}
-
-// unexpected — err, кроме ошибок проверки и конфликтов (для них nil): имитация модерации их пропускает.
-func unexpected(err error) error {
-	var validation *service.ValidationError
-	var conflict *ConflictError
-	if errors.As(err, &validation) || errors.As(err, &conflict) {
-		return nil
-	}
 	return err
 }
 
@@ -1532,7 +1461,7 @@ func (s *Service) Take(ctx context.Context, id, userID int64) error {
 // UPDATE: из одновременных «взять» и «отозвать» — один); заказ уже взят, не на модерации или у строк есть коды —
 // ConflictError, нет или чужой — repository.ErrNotFound.
 func (s *Service) Withdraw(ctx context.Context, id, userID int64) error {
-	// Строкам уже выданы коды (имитация модерации или выдача без «Взять в работу») — на правку нельзя: коды остались бы
+	// Строкам уже выданы коды (выдача без «Взять в работу») — на правку нельзя: коды остались бы
 	// у строк, которые клиент меняет. Условие есть и в самом UPDATE (выдача между чтением и записью).
 	file, err := s.files.MarkingFile(ctx, id)
 	if err != nil {

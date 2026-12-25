@@ -1257,14 +1257,14 @@ describe('MarkingListPage: закрепление заказов за импор
     })
   })
 
-  it('свободный, где всё уже получено, — «Свободен» без «Взять в работу» и не в «Свободных»', async () => {
+  it('свободный, где всё уже получено, — «—» вместо «Свободен», без «Взять в работу» и не в «Свободных»', async () => {
     files.mockResolvedValue([summary({ id: 3, name: 'готов.xlsx', createdBy: 3, free: true, ...sentOrder, received: 5 }), ...team().slice(0, 1)])
     const { user } = await openList(petr, 'свой.xlsx')
     expect(turnGroup()?.textContent).toBe(NOTHING)
     await chooseScope(user, 'Свободные')
     expect(bodyRows()).toEqual(['Здесь заказов нет'])
     await chooseScope(user, 'Все заказы')
-    expect(importerCell('готов.xlsx').textContent).toBe('Свободен')
+    expect(importerCell('готов.xlsx').textContent).toBe('—')
     expect(within(importerCell('готов.xlsx')).queryByRole('button')).toBeNull()
   })
 

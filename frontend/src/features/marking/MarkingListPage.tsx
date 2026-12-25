@@ -180,9 +180,10 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
         {options.map((option) => <option key={option.id} value={option.id}>{option.company || option.name}</option>)}
       </select>
     }
-    // Две строки, как у файла: статус точкой (никто не начал — нейтральный), под ним действие-ссылка.
-    if (item.free) return <span className="mkl-free"><span className="status-dot">Свободен</span>
-      {user.role === 'importer' && orderTakeable(item) && <Button variant="link" className="mkl-take" loading={pinning === item.id} disabled={pinning !== 0}
+    // Две строки, как у файла: статус точкой (никто не начал — нейтральный), под ним действие-ссылка. «Свободен» — только
+    // у заказа из списка «Свободные»: где брать уже нечего (у всех строк маркировка или отказ) — «—».
+    if (orderTakeable(item)) return <span className="mkl-free"><span className="status-dot">Свободен</span>
+      {user.role === 'importer' && <Button variant="link" className="mkl-take" loading={pinning === item.id} disabled={pinning !== 0}
         onClick={() => void pin(item, () => markingApi.takeFile(item.id))}>Взять в работу</Button>}</span>
     if (item.importerName) return <span className="mkl-client">{item.importerName}{item.importerId === user.id && <span className="dir-none"> (вы)</span>}</span>
     return <span className="dir-none">—</span>

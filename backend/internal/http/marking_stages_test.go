@@ -832,39 +832,33 @@ func TestMarkingMarksResubmit(t *testing.T) {
 	}
 }
 
-// Имитация модерации (временно): заказ клиента (и поставщика) после отправки получает коды всем строкам по «Итого пар», номер коробки
-// и статус «получено», маркировки открыты клиенту; заказ поставщика — так же (коды видит поставщик); заказ импортера — без кодов. Повторная отправка
-// после возврата (новых кодов выдавать нечему — ошибка проверки имитации) проходит: коды те же, маркировки снова открыты.
-func TestMarkingSubmitModerationImitation(t *testing.T) {
-	for _, tc := range []struct {
-		name, role string
-		issued     bool
-	}{
-		{"клиент", repository.RoleClient, true},
-		{"импортер", repository.RoleImporter, false},
-		{"поставщик", repository.RoleSupplier, true},
+// Отправка сама ничего не выдаёт (имитации модерации нет): заказ клиента, поставщика и импортера остаётся на модерации без
+// кодов, наименований и столбцов правила, маркировки закрыты. Коды выдал сотрудник — клиент и поставщик их видят, такой
+// заказ на правку не возвращается. Повторная отправка после возврата: коды те же, маркировки снова открыты.
+func TestMarkingSubmitIssuesNothing(t *testing.T) {
+	for _, tc := range []struct{ name, role string }{
+		{"клиент", repository.RoleClient},
+		{"импортер", repository.RoleImporter},
+		{"поставщик", repository.RoleSupplier},
 	} {
 		_, repo := markingServer(tc.role)
 		repo.users[1] = repository.User{ID: 1, Name: "Владелец", Role: tc.role}
 		id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "")
-		owner := moderateNow(withChecker(as(repo, 1, tc.role), repo))
+		owner := withChecker(as(repo, 1, tc.role), repo)
 		if response := markingSend(owner, http.MethodPost, markingPath(id)+"/check", ""); response.Code != http.StatusOK {
 			t.Fatalf("%s, проверка: %d %s", tc.name, response.Code, response.Body.String())
 		}
 		if response := markingSend(owner, http.MethodPost, markingPath(id)+"/submit", ""); !markingDone(response) || repo.files[id].SentCount != 1 {
 			t.Fatalf("%s, отправка: %d %s", tc.name, response.Code, response.Body.String())
 		}
-		row := storedRows(t, repo, id)[2]
-		if !tc.issued {
-			if row.Stage != "" || len(repo.codes) != 0 || repo.files[id].MarksOpenedAt != nil {
-				t.Errorf("%s: выдано без модерации: %+v, кодов %d", tc.name, row, len(repo.codes))
-			}
+		if row := storedRows(t, repo, id)[2]; row.Stage != "" || row.Cells["name"].Value != "" || len(repo.codes) != 0 ||
+			repo.files[id].MarksOpenedAt != nil || repo.files[id].RulesAppliedAt != nil {
+			t.Errorf("%s: выдано без модерации: %+v, кодов %d, правило %v", tc.name, row, len(repo.codes), repo.files[id].RulesAppliedAt)
+		}
+		if tc.role == repository.RoleImporter {
 			continue
 		}
-		// Имитируются и шаги сотрудника: наименование (по виду обуви, иначе первое из списка) и «Заполнить по правилу».
-		if name := row.Cells["name"]; name.Value == "" || name.Status != marking.StatusAI || repo.files[id].RulesAppliedAt == nil {
-			t.Errorf("%s: наименование %+v, правило %v", tc.name, name, repo.files[id].RulesAppliedAt)
-		}
+		decodeFile(t, stagesPut(as(repo, 5, repository.RoleAdmin), id, `{"all":true,"stage":"received"}`), http.StatusOK)
 		view := decodeMarks(t, markingGet(owner, markingPath(id)))
 		if view.MarksOpenedAt == nil || view.row(2).Stage != marking.StageReceived || view.row(2).Marks != 1 || view.row(2).BoxNo != 15271 {
 			t.Errorf("%s: клиент видит %+v", tc.name, view)

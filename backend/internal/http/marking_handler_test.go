@@ -1347,19 +1347,10 @@ func as(repo *markingRepository, id int64, role string) *Server {
 	return server
 }
 
-// useSlots — сервис маркировок сервера поверх repo с этими слотами ИИ; имитация модерации после отправки заказа клиента
-// выключена (заказ остаётся на модерации у импортера), включает её moderateNow. Фоновый разбор ИИ идёт сразу, в запросе
-// создания.
+// useSlots — сервис маркировок сервера поверх repo с этими слотами ИИ. Фоновый разбор ИИ идёт сразу, в запросе создания.
 func useSlots(server *Server, repo *markingRepository, first, second marking.SlotModel, chosen ...marking.SlotModel) {
 	server.marking = marking.NewService(repo, repo, repo.store, slotSource(first, second, chosen...))
-	server.marking.Moderate = func(func()) {}
 	server.marking.Background = func(run func()) { run() }
-}
-
-// moderateNow — server, у которого имитация модерации после отправки заказа клиента идёт сразу, в запросе отправки.
-func moderateNow(server *Server) *Server {
-	server.marking.Moderate = func(run func()) { run() }
-	return server
 }
 
 // slotSource — источник слотов маркировок: выбранная модель из chosen по имени, иначе модель агента first, second.
