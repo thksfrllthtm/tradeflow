@@ -47,7 +47,8 @@ func TestMarkingFileQueries(t *testing.T) {
 	clientTable := run(func() { clientErr = repo.saveMarkingTable(ctx, file, false, true) })
 	// Смена листа — транзакция (в DryRun не открывается): её записи — без неё; файла нет — до удаления кодов не доходит
 	// (удаление кодов — TestSaveMarkingStages).
-	sheet := run(func() { _ = repo.replaceMarkingSheet(ctx, file) })
+	var sheetErr error
+	sheet := run(func() { sheetErr = repo.replaceMarkingSheet(ctx, file) })
 	check := run(func() { _ = repo.SaveMarkingCheck(ctx, file) })
 	deleted := run(func() { _ = repo.DeleteMarkingFile(ctx, 7) })
 	empty := *file
@@ -117,7 +118,13 @@ func TestMarkingFileQueries(t *testing.T) {
 		t.Errorf("отправка: %v, %v", sent, sentErr)
 	}
 
-	for name, got := range map[string][]string{"список": list, "файл": one, "смена листа": sheet, "удаление": deleted, "ключи": sources,
+	// Смена листа — только пока у строк нет кодов (условие в самом UPDATE: коды могли выдать, пока лист разбирался); в
+	// DryRun строк нет — второй запрос ищет файл, чтобы назвать причину.
+	if len(sheet) != 2 || !strings.HasSuffix(sheet[0], `WHERE id = 7 AND received_count = 0`) || sheet[1] != `SELECT "id" FROM "marking_files" WHERE id = 7` ||
+		!errors.Is(sheetErr, ErrNotFound) {
+		t.Errorf("смена листа: %v, %v", sheet, sheetErr)
+	}
+	for name, got := range map[string][]string{"список": list, "файл": one, "удаление": deleted, "ключи": sources,
 		"создание": created, "состояние проверки": state} {
 		if len(got) != 1 {
 			t.Fatalf("%s: запросов %d: %v", name, len(got), got)
@@ -328,8 +335,22 @@ func TestSaveMarkingStages(t *testing.T) {
 	if after.ReceivedCount != 2 || string(after.TableRows) != `[{"sourceRow": 5}]` || len(five) != 0 || len(six) != 1 || len(seven) != 1 {
 		t.Errorf("после снятия: received %d, таблица %s, коды %v %v %v", after.ReceivedCount, after.TableRows, five, six, seven)
 	}
-	// Смена листа той же транзакцией удаляет все коды файла и обнуляет счётчики; файла нет — ErrNotFound.
+	// Смена листа заказа с кодами — ErrMarkingReceived, ничего не записано; сняли статусы (кодов нет) — лист меняется,
+	// счётчики — 0; файла нет — ErrNotFound.
 	sheet := MarkingFile{ID: file.ID, Sheets: JSON(`["Sheet1","Второй"]`), Sheet: "Второй", TableRows: JSON("[]")}
+	if err := repo.ReplaceMarkingSheet(ctx, &sheet); !errors.Is(err, ErrMarkingReceived) {
+		t.Fatalf("смена листа с кодами: %v", err)
+	}
+	if kept, err := repo.MarkingFile(ctx, file.ID); err != nil || kept.Sheet != "Sheet1" || !kept.UpdatedAt.Equal(after.UpdatedAt) {
+		t.Errorf("смена листа с кодами записала: лист %q, updated_at %v → %v, %v", kept.Sheet, after.UpdatedAt, kept.UpdatedAt, err)
+	}
+	if six, _ = repo.MarkingCodes(ctx, file.ID, 6); len(six) != 1 {
+		t.Errorf("смена листа с кодами удалила коды: %v", six)
+	}
+	stale.ReceivedCount = 0
+	if err := repo.SaveMarkingStages(ctx, &stale, after.UpdatedAt, []int{6, 7}, nil); err != nil {
+		t.Fatalf("снятие статусов: %v", err)
+	}
 	if err := repo.ReplaceMarkingSheet(ctx, &sheet); err != nil {
 		t.Fatalf("смена листа: %v", err)
 	}
@@ -559,9 +580,9 @@ func TestReadyMarksWrites(t *testing.T) {
 		}, nil, false},
 		{"возврат", readyMarksCases[0], true, func(file *MarkingFile) error { return repo.MarkMarkingReturned(ctx, file.ID) }, nil, false},
 		{"возврат заказа сотрудника", readyMarksCases[11], true, func(file *MarkingFile) error { return repo.MarkMarkingReturned(ctx, file.ID) }, nil, false},
-		{"смена листа", readyMarksCases[10], true, func(file *MarkingFile) error {
+		{"смена листа: коды выданы", readyMarksCases[10], true, func(file *MarkingFile) error {
 			return repo.ReplaceMarkingSheet(ctx, &MarkingFile{ID: file.ID, Sheets: JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: JSON("[]"), RowCount: 3})
-		}, nil, false},
+		}, ErrMarkingReceived, true},
 	} {
 		file := f.readyOrder(tc.order)
 		if tc.open {
@@ -744,7 +765,7 @@ func TestMarkMarkingRulesAppliedQuery(t *testing.T) {
 }
 
 // Клиент заказа (на настоящей базе: TEST_DATABASE_URL): client_id пишется той же вставкой, файл и список отдают его имя
-// (пустое — email); выбор клиента — только действующие клиенты по имени, затем id; удаление клиента обнуляет client_id,
+// (пустое — email); выбор клиента — только действующие клиенты по имени, затем id, у клиента без входа — NoLogin; удаление клиента обнуляет client_id,
 // а создатель-сотрудник при этом остаётся.
 func TestMarkingFileClient(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
@@ -775,6 +796,10 @@ func TestMarkingFileClient(t *testing.T) {
 	}
 	admin, importer := user("Админ", RoleAdmin), user("Импортер", RoleImporter)
 	unnamed, named, twin, blocked := user("", RoleClient), user("Яна "+suffix, RoleClient), user("Яна "+suffix, RoleClient), user("Блок", RoleClient)
+	noLogin := user("Юна "+suffix, RoleClient)
+	if err := tx.Exec(`UPDATE users SET email = 'order-client-' || id || '@clients.invalid' WHERE id = ?`, noLogin.ID).Error; err != nil {
+		t.Fatal(err)
+	}
 	if _, err := repo.UpdateUser(ctx, blocked.ID, map[string]any{"disabled_at": time.Now()}); err != nil {
 		t.Fatal(err)
 	}
@@ -804,12 +829,12 @@ func TestMarkingFileClient(t *testing.T) {
 	}
 	var ours []MarkingClient
 	for _, client := range clients {
-		if slices.Contains([]int64{admin.ID, importer.ID, unnamed.ID, named.ID, twin.ID, blocked.ID}, client.ID) {
+		if slices.Contains([]int64{admin.ID, importer.ID, unnamed.ID, named.ID, twin.ID, blocked.ID, noLogin.ID}, client.ID) {
 			ours = append(ours, client)
 		}
 	}
 	// Имя без имени — email («order-client-client-…» латиницей — раньше кириллицы «Яна»), одинаковые имена — по id.
-	want := []MarkingClient{{unnamed.ID, unnamed.Email}, {named.ID, named.Name}, {twin.ID, twin.Name}}
+	want := []MarkingClient{{ID: unnamed.ID, Name: unnamed.Email}, {ID: noLogin.ID, Name: noLogin.Name, NoLogin: true}, {ID: named.ID, Name: named.Name}, {ID: twin.ID, Name: twin.Name}}
 	if !slices.Equal(ours, want) {
 		t.Errorf("клиенты %+v, ждали %+v", ours, want)
 	}

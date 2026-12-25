@@ -14,8 +14,8 @@ export type MarkingCell = { source: string; value: string; status: MarkingStatus
 // причина). Нет stage — статуса нет. boxNo — номер строки для кода коробки (общий счётчик с 15271, выдаётся с первыми
 // кодами строки; клиенту до открытия маркировок не приходит). Сохранение таблицы (saveFile) эти поля не меняет:
 // сервер берёт сохранённые. applied — владелец отметил, что коды строки нанесены на товар (вся строка; нет — false).
-// locked — у строки уже есть выданные коды (клиенту — и когда их число от него скрыто): артикул, размеры и количества
-// сервер менять не даёт (409).
+// locked — у строки уже есть выданные коды (клиенту — и когда их число от него скрыто): строка закрыта — менять её
+// значения и удалять её сервер не даёт (409).
 export type MarkingStage = 'processing' | 'received' | 'rejected'
 export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell>; stage?: MarkingStage; stageNote?: string; marks?: number; boxNo?: number; applied?: boolean; locked?: boolean }
 // options — только у полей-списков (значения выпадающего списка m-ark.asia); rule — поле правила маркировок (документ,
@@ -41,8 +41,10 @@ export type MarkingRuleValues = { groups: RuleGroup[]; adult: RuleProfileValues;
 // в файле сервер отдаёт null и '', а free — настоящий (можно вернуть на правку); в списке — импортёра, а free — false.
 export type MarkingAssignee = { importerId: number | null; importerName: string; free: boolean }
 // Сколько кодов строки дошло до каждого шага: отправлено логистике, принято логистикой, принято импортёром, введено
-// в оборот (вместе с переданными дальше), у клиента; clientWaiting — передано клиенту и ждёт его приёмки (нет — 0).
-export type CodePath = { shipped: number; accepted: number; importer: number; circulated: number; handed: number; clientWaiting?: number }
+// в оборот (вместе с переданными дальше), у клиента; clientWaiting — передано клиенту и ждёт его приёмки (нет — 0). Коды строки
+// переданы не клиенту заказа: recipient — имена таких получателей, otherWaiting — сколько кодов из clientWaiting ждёт приёмки у
+// них; нет — полей нет.
+export type CodePath = { shipped: number; accepted: number; importer: number; circulated: number; handed: number; clientWaiting?: number; recipient?: string; otherWaiting?: number }
 // Файл на сервере: таблица (ai — итог ИИ при разборе, до первой проверки), последняя проверка (null — не
 // проверяли; remarks — только неразобранные), хранится ли исходный Excel (без него лист не сменить),
 // sent — заказ отправлен на модерацию (клиенту-владельцу — только чтение, пока импортер не вернёт); createdBy — id
@@ -154,8 +156,9 @@ export type MarkingFileSummary = {
 // модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
 // available: false — выбранная модель не настроена; старый сервер photo не присылает.
 export type MarkingModel = { name: string; enabled: boolean; available: boolean; models?: string[] }
-// Клиент для выбора при создании заказа.
-export type MarkingClient = { id: number; name: string }
+// Клиент для выбора — при создании заказа и в окне «Передать клиенту». noLogin — у клиента нет входа: принять накладную некому;
+// bin — его ИИН/БИН из прошлых актов этого импортёра; нет и у старого сервера — полей нет.
+export type MarkingClient = { id: number; name: string; noLogin?: boolean; bin?: string }
 export type MarkingAISettings = { first: MarkingModel; second: MarkingModel; photo?: MarkingModel }
 
 // Vercel выкатывается раньше Render, а превью ветки ходит в прод: поля, которых нет у старого сервера, — запасными значениями.
@@ -191,7 +194,7 @@ const filePath = (id: number) => `/api/marking/files/${id}`
 // Маркировки (только администратор): Excel поставщика → строки в порядке столбцов m-ark.asia; каждый файл хранится на сервере.
 export const markingApi = {
   files: () => request<MarkingFileSummary[]>('/api/marking/files').then((list) => (Array.isArray(list) ? list : []).map(summary)),
-  // Активные клиенты для выбора при создании заказа (клиенту — 403, ему не нужно).
+  // Активные клиенты для выбора — в заказе и в окне «Передать клиенту» (клиенту — 403, ему не нужно).
   clients: () => request<MarkingClient[]>('/api/marking/clients').then((list) => Array.isArray(list) ? list : []),
   // Клиент созданного заказа — сотруднику; уже не сменить (заказ создал он сам, маркировки открыты, коды отправлены) — 409.
   setClient: (id: number, clientId: number) => request<void>(`${filePath(id)}/client`, { method: 'PUT', body: JSON.stringify({ clientId }) }),

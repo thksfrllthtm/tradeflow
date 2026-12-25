@@ -5,7 +5,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
-import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, TrashIcon } from '@/shared/components/icons'
+import { ChevronLeftIcon, ChevronRightIcon, DocumentIcon, PlusIcon, RestoreIcon, TrashIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { ProgressBar } from '@/shared/components/ProgressBar/ProgressBar'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
@@ -208,8 +208,8 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
     <section className="directory-page mkl-page">
       <PageHead title="Маркировки"
         actions={<>
-          {canMarkingRules(user) && <Button variant="secondary" onClick={() => navigate(paths.markingRules)}>Правила маркировок</Button>}
-          <Button className="with-icon" icon={<PlusIcon />} onClick={pick} loading={uploading !== ''} loadingText="Загружаем файл…">Создать заказ</Button>
+          {canMarkingRules(user) && <Button variant="secondary" icon={<DocumentIcon />} onClick={() => navigate(paths.markingRules)}>Правила маркировок</Button>}
+          <Button icon={<PlusIcon />} onClick={pick} loading={uploading !== ''} loadingText="Загружаем файл…">Создать заказ</Button>
         </>} />
       {/* Поле для кнопки в шапке. Значение сбрасывается — тот же файл можно выбрать снова. */}
       <input ref={fileInput} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={(event) => {
@@ -218,7 +218,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
         if (upload) picked(upload)
       }} />
       {pending && <ClientDialog admin={admin} withImporter={user.role === 'supplier'} subtitle={pending.name} action="Создать заказ" onCancel={() => setPending(null)} onPick={(client, importerId) => void create(pending, client.id, importerId)} />}
-      {loadError && <Alert action={<Button variant="secondary" size="sm" onClick={reload}>Повторить</Button>}>{loadError}</Alert>}
+      {loadError && <Alert action={<Button variant="secondary" size="sm" icon={<RestoreIcon size={14} />} onClick={reload}>Повторить</Button>}>{loadError}</Alert>}
       {parseError && <Alert onClose={() => setParseError('')}>{parseError}</Alert>}
       {uploading && <p className="loading-text" role="status">Загружаем файл «{uploading}»: не закрывайте вкладку, пока он не загрузится</p>}
       {/* Первая загрузка — только «Загружаем…», не пришёл — только ошибка; пустой список — та же таблица без строк. */}

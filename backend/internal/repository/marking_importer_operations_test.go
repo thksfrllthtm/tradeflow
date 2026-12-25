@@ -41,7 +41,7 @@ func (f *shipmentsFixture) importerStock(importer, fileID int64) map[int][3]int 
 // operate — операция kind импортёра importer без ключа; ошибка — сбой теста.
 func (f *shipmentsFixture) operate(importer int64, kind string, items ...MarkingShipmentItem) int64 {
 	f.t.Helper()
-	id, err := f.repo.CreateMarkingImporterOperation(f.ctx, importer, kind, 0, "", items, nil)
+	id, err := f.repo.CreateMarkingImporterOperation(f.ctx, importer, kind, 0, "", items, nil, nil)
 	if err != nil {
 		f.t.Fatalf("операция %s %+v: %v", kind, items, err)
 	}
@@ -111,7 +111,7 @@ func TestMarkingImporterOperation(t *testing.T) {
 		"клиенту, ждёт приёмки":     {importer.ID, MarkingOperationHandover, []MarkingShipmentItem{item(a.ID, 6, 1)}, 0},
 	} {
 		err := f.guarded(func() error {
-			_, err := repo.CreateMarkingImporterOperation(ctx, tc.importer, tc.kind, 0, "", tc.items, nil)
+			_, err := repo.CreateMarkingImporterOperation(ctx, tc.importer, tc.kind, 0, "", tc.items, nil, nil)
 			return err
 		})
 		var short *MarkingStockShortError
@@ -123,13 +123,13 @@ func TestMarkingImporterOperation(t *testing.T) {
 		t.Errorf("записано: %v %v", circulated, handed)
 	}
 	if err := f.guarded(func() error {
-		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, "other", 0, "", []MarkingShipmentItem{item(a.ID, 5, 1)}, nil)
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, "other", 0, "", []MarkingShipmentItem{item(a.ID, 5, 1)}, nil, nil)
 		return err
 	}); err == nil {
 		t.Error("неизвестный вид операции")
 	}
 
-	first, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 2)}, nil)
+	first, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 2)}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestMarkingImporterOperation(t *testing.T) {
 		t.Errorf("операция: %+v, %v", got, err)
 	}
 	if err := f.guarded(func() error {
-		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 1)}, nil)
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 1)}, nil, nil)
 		return err
 	}); !errors.Is(err, ErrMarkingShipmentKeyTaken) {
 		t.Errorf("тот же ключ: %v", err)
@@ -160,7 +160,7 @@ func TestMarkingImporterOperation(t *testing.T) {
 	}
 
 	// Тот же ключ у другого вида — можно; клиенту — только введённые, самые ранние.
-	handed, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 1)}, nil)
+	handed, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 1)}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestMarkingImporterOperation(t *testing.T) {
 		t.Errorf("склад после передачи клиенту: %v", got)
 	}
 	if err := f.guarded(func() error {
-		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "", []MarkingShipmentItem{item(a.ID, 5, 2)}, nil)
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "", []MarkingShipmentItem{item(a.ID, 5, 2)}, nil, nil)
 		return err
 	}); !errors.Is(err, ErrMarkingStockShort) {
 		t.Errorf("клиенту больше, чем в обороте: %v", err)
@@ -216,7 +216,7 @@ func TestDeleteUserMarkingImporterOperations(t *testing.T) {
 	if err := repo.AcceptMarkingImporterShipment(ctx, accepted, importer.ID, 0, nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	circulate, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 2)}, nil)
+	circulate, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 2)}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestMarkingImporterOperationShipment(t *testing.T) {
 
 	operate := func(kind string, shipment int64, items ...MarkingShipmentItem) int64 {
 		t.Helper()
-		id, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, kind, shipment, "", items, nil)
+		id, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, kind, shipment, "", items, nil, nil)
 		if err != nil {
 			t.Fatalf("%s по накладной %d: %v", kind, shipment, err)
 		}
@@ -292,7 +292,7 @@ func TestMarkingImporterOperationShipment(t *testing.T) {
 	short := func(name, kind string, shipment int64, stock int, items ...MarkingShipmentItem) {
 		t.Helper()
 		before := state()
-		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, kind, shipment, "", items, nil)
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, kind, shipment, "", items, nil, nil)
 		var lack *MarkingStockShortError
 		if !errors.As(err, &lack) || !slices.Equal(lack.Short, []MarkingStockShort{{FileID: a.ID, SourceRow: 5, Stock: stock}}) {
 			t.Errorf("%s: %v, ждали нехватку, есть %d", name, err, stock)
@@ -380,7 +380,7 @@ func TestMarkingImporterOperationDetails(t *testing.T) {
 		{"without", MarkingOperationCirculate, nil, true, nil},
 		{"handover", MarkingOperationHandover, nil, true, nil},
 	} {
-		id, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, tc.kind, 0, tc.key, []MarkingShipmentItem{item(a.ID, 5, 1)}, tc.details)
+		id, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, tc.kind, 0, tc.key, []MarkingShipmentItem{item(a.ID, 5, 1)}, tc.details, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.key, err)
 		}

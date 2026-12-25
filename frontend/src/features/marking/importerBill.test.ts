@@ -118,6 +118,12 @@ describe('stepAction: запрос; кому уйдут коды', () => {
     expect(handOverText(stepRows(bill(progress), 'handover'))).toBe(text)
   })
 
+  it('кому и что дальше: все покупатели выбраны вместо клиентов заказов (sure) — без оговорки про отключённый вход', () => {
+    expect(handOverText(stepRows(bill([at('ИП Сёмин', true)]), 'handover'), true)).toBe(`Клиент — «ИП Сёмин». ${RECALL}`)
+    expect(handOverText(stepRows(bill([at('ИП Сёмин', true), at('', false, 2)]), 'handover'), true))
+      .toBe(`Клиент — «ИП Сёмин». ${RECALL} У части строк клиент в заказе не указан, приёмки не будет. Если приёмки нет, ${ONCE}`)
+  })
+
   const FOUND: ImporterOperation = { id: 1, kind: 'circulate', codeCount: 60, createdAt: '', items: [] }
   describe.each([['circulate', api.circulate, api.circulateByKey], ['handover', api.handOver, api.handOverByKey]] as const)('ответ потерян: %s', (step, send, byKey) => {
     const fail = (status?: number) => Object.assign(new Error('Сбой'), status ? { status } : {})

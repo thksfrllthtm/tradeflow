@@ -4,7 +4,7 @@ import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { Button } from '@/shared/components/Button/Button'
 import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
-import { ChevronRightIcon } from '@/shared/components/icons'
+import { ChevronRightIcon, RestoreIcon } from '@/shared/components/icons'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
 import { Toast } from '@/shared/components/Toast/Toast'
@@ -47,7 +47,8 @@ function stateNote(bill: SideBill, step: Status | null, tip = '') {
     return reason && `Причина: ${reason}`
   }
   if (tip || (step !== 'handover' && step !== 'done')) return tip
-  return [...new Set((bill.progress ?? []).flatMap((row) => row.clientName ? [row.clientName] : []))].join(', ')
+  // Переданное — кому ушло (recipient: бывает не клиент заказа), как на странице накладной.
+  return [...new Set((bill.progress ?? []).flatMap((row) => (step === 'done' && row.recipient) || row.clientName || []))].join(', ')
 }
 
 // Чья «Приёмка»: пункт шапки, адрес, отправитель (столбец и «Передач от … пока нет»), загрузка.
@@ -180,7 +181,7 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
   const titles = importer ? STAGES : STAGES.slice(0, 1)
 
   const header = <AppHeader user={user} section={side.section} onLogout={onLogout} />
-  const failed = loadError && <Alert action={<Button variant="secondary" size="sm" onClick={() => void load()}>Повторить</Button>}>{loadError}</Alert>
+  const failed = loadError && <Alert action={<Button variant="secondary" size="sm" icon={<RestoreIcon size={14} />} onClick={() => void load()}>Повторить</Button>}>{loadError}</Alert>
   const toast = error && <Toast onClose={() => setError('')}>{error}</Toast>
 
   if (id !== null && items) {

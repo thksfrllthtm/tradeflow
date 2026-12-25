@@ -28,8 +28,9 @@ const (
 
 // SetStages — статус stage ("" — снять) строкам заказа с номерами rows (повторы схлопываются) или при all — всем, кроме
 // отклонённых и уже получивших коды (all — только для received). received — выдача кодов: у строки — «Итого пар» кодов (при all
-// строка без него пропускается, при rows — ошибка проверки; так же — строка с вопросом в lockedFields: с кодами на него уже
-// не ответить), уже получившая коды пропускается; rejected — с причиной
+// строка без него пропускается, при rows — ошибка проверки; так же — строка с вопросом в любой ячейке или без
+// «Наименования» (codesBlock): с кодами строка закрыта, ответить и вписать уже не выйдет), уже получившая коды
+// пропускается; rejected — с причиной
 // note; любой другой статус у получившей коды строки удаляет её коды. Снятые и новые коды — без отметки «Коды нанесены»
 // (Applied). Строка, получающая коды впервые, получает и номер
 // коробки (BoxNo, по порядку строк таблицы); номер потом не меняется и не снимается. Заказ клиента, ещё не отправленный на модерацию, —
@@ -90,8 +91,21 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 			}
 		}
 	}
-	// removed — строки, чьи прежние коды удаляются: снятые с «получено» и получающие коды сейчас (остатки кодов
-	// удалённой строки с тем же номером — saveFile).
+	// ruled — те же строки с ячейками правила, как их видит сотрудник: вопросы перед выдачей кодов ищутся в них (в базе
+	// столбцы правила — на момент последнего сохранения). Сохраняется по-прежнему table.
+	var ruled []Row
+	var fields []Field
+	if stage == StageReceived {
+		if ruled, err = fileRows(file); err != nil {
+			return nil, err
+		}
+		if err := s.applyRules(ctx, ruled, file.RulesAppliedAt != nil); err != nil {
+			return nil, err
+		}
+		fields = Fields()
+	}
+	// removed — строки, чьи прежние коды удаляются: снятые с «получено» и получающие коды сейчас (остатков под тем же
+	// номером быть не должно: строку с кодами из таблицы не удалить — saveFile).
 	var removed []int
 	var codes []repository.MarkingCode
 	var boxless []int // индексы строк table, получающих коды без номера коробки
@@ -106,13 +120,11 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		if row.Stage == StageReceived {
 			continue
 		}
-		if at := slices.IndexFunc(lockedFields, func(key string) bool { return row.Cells[key].Status == StatusAsk }); at >= 0 {
+		if reason := codesBlock(ruled[i], fields); reason != "" {
 			if all {
 				continue
 			}
-			fields := Fields()
-			title := fields[slices.IndexFunc(fields, func(f Field) bool { return f.Key == lockedFields[at] })].Title
-			return nil, &service.ValidationError{Field: "rows", Message: fmt.Sprintf("В строке %d файла есть вопрос в поле «%s»: сначала ответьте на него", row.SourceRow, title)}
+			return nil, &service.ValidationError{Field: "rows", Message: fmt.Sprintf("В строке %d файла %s", row.SourceRow, reason)}
 		}
 		// Как проверка программой: «1 200», «12,00» читаются.
 		n, ok := parseCount(row.Cells["totalPairs"].Value)
@@ -149,7 +161,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		}
 	}
 	if all && len(codes) == 0 {
-		return nil, &service.ValidationError{Field: "rows", Message: "Нет строк для выдачи кодов: проверьте «Итого пар» и вопросы по артикулу, размерам и количествам"}
+		return nil, &service.ValidationError{Field: "rows", Message: "Нет строк для выдачи кодов: проверьте «Наименование», «Итого пар» и вопросы в строках"}
 	}
 	if len(boxless) > 0 {
 		numbers, err := s.files.NextMarkingBoxNumbers(ctx, len(boxless))
@@ -176,6 +188,21 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		return nil, err
 	}
 	return s.File(ctx, id)
+}
+
+// codesBlock — почему строке не выдать коды: вопрос в ячейке (первый по порядку полей fields) или пустое «Наименование»;
+// "" — можно. С кодами строка закрыта (saveFile): ни ответить, ни вписать после выдачи уже не выйдет. row — с ячейками
+// правила (applyRules).
+func codesBlock(row Row, fields []Field) string {
+	for _, field := range fields {
+		if row.Cells[field.Key].Status == StatusAsk {
+			return "есть вопрос в поле «" + field.Title + "»: сначала ответьте на него"
+		}
+	}
+	if strings.TrimSpace(row.Cells[nameField].Value) == "" {
+		return "не указано «Наименование»: сначала впишите его"
+	}
+	return ""
 }
 
 // MarkCodes — коды строки sourceRow заказа по порядку выдачи; нет кодов или клиенту (client) они не открыты —

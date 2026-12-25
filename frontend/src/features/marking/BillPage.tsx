@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
 import { Button, IconButton } from '@/shared/components/Button/Button'
 import { ConfirmOptions, useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { CloseIcon } from '@/shared/components/icons'
+import { BanIcon, BoxIcon, CheckIcon, CloseIcon, CycleIcon, PersonIcon, UndoIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { CirculateDialog } from './CirculateDialog'
@@ -166,17 +166,17 @@ function BillDecision({ side: { api, importer }, bill, back, step, picked, stepL
   return <>
     <p className="sr-only" role="status" ref={result}>{done}</p>
     {waiting && <>
-      <Button variant="secondary" disabled={locked} onClick={() => { setError(''); setMissing(true) }}>Приехало не всё</Button>
-      <Button variant="secondary" loading={busy === 'reject'} disabled={locked} onClick={() => setRejecting(true)}>Отклонить</Button>
-      <Button loading={busy === 'sent'} disabled={locked} onClick={() => void accept()}>Принять <Count codes={bill.codeCount} /></Button>
+      <Button variant="secondary" icon={<BoxIcon />} disabled={locked} onClick={() => { setError(''); setMissing(true) }}>Приехало не всё</Button>
+      <Button variant="secondary" icon={<BanIcon />} loading={busy === 'reject'} disabled={locked} onClick={() => setRejecting(true)}>Отклонить</Button>
+      <Button icon={<CheckIcon />} loading={busy === 'sent'} disabled={locked} onClick={() => void accept()}>Принять <Count codes={bill.codeCount} /></Button>
     </>}
-    {bill.status === 'accepted' && bill.undoable && api.undo && <Button variant="secondary" loading={busy === 'undo'} disabled={locked} onClick={() => void undo()}>{bill.direct ? 'Вернуть в заказ' : 'Отменить приёмку'}</Button>}
+    {bill.status === 'accepted' && bill.undoable && api.undo && <Button variant="secondary" icon={<UndoIcon />} loading={busy === 'undo'} disabled={locked} onClick={() => void undo()}>{bill.direct ? 'Вернуть в заказ' : 'Отменить приёмку'}</Button>}
     {picked.size > 0 && <span className="chip mk-filter-chip">
       Выбрано: {rowsText(picked.size)}
       <IconButton size="xs" tone="ghost" label="Снять выбор" disabled={locked} onClick={unselect}><CloseIcon size={14} /></IconButton>
     </span>}
     {/* key — у каждого шага своя кнопка: второе нажатие подряд не попадёт на следующий шаг. */}
-    {moves.map((kind) => <Button key={kind} variant={kind === moves[moves.length - 1] ? 'primary' : 'secondary'} loading={busy === kind} disabled={locked}
+    {moves.map((kind) => <Button key={kind} variant={kind === moves[moves.length - 1] ? 'primary' : 'secondary'} icon={kind === 'circulate' ? <CycleIcon /> : <PersonIcon />} loading={busy === kind} disabled={locked}
       onClick={() => { setError(''); setOpened(kind) }}>{NEXT_LABELS[kind]} <Count codes={stepCodes(bill, kind, picked)} /></Button>)}
     {rejecting && waiting && <RejectDialog title="Отклонить передачу" busy={busy === 'reject'} onCancel={() => { if (!locked) setRejecting(false) }}
       onReject={(note) => void decide('reject', () => api.reject(bill.id, note, bill.codeCount))} />}
@@ -234,7 +234,7 @@ const SAVED_FIELDS = [{ key: 'article', title: 'Артикул' }, { key: 'name'
 // (жёлтая — этап, где шаг зрителя); справа — шаг кнопками (decision) или, когда шага нет, итог плашкой.
 // У импортёра шаги с принятыми кодами — «Ввести в оборот» и «Передать клиенту» — делаются со всеми строками сразу или только
 // с отмеченными: галочки — у строк, с которыми шаг возможен, когда таких больше одной. Статус строки получателя — её шаг жёлтой
-// плашкой либо где её коды; под ним — чей клиент или что и почему клиент вернул.
+// плашкой либо где её коды; под ним — чей клиент (коды переданы — кому) или что и почему клиент вернул.
 // kind — другая сторона («Логистика · 575»), back — адрес списка, decision — решение получателя (логисту — ничего: решает он
 // в «Маркировках»), children — сообщения страницы под шапкой. Другая накладная — другой key.
 export function BillPage({ bill, kind, back, decision, acting, act, error, setError, children }: {
@@ -274,10 +274,11 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
     const move = moves.length > 0 ? rowSteps(own)[0] : undefined
     const where = progressState(own)
     const fact = where ?? itemStage(item, bill, decision !== undefined)
-    // Под статусом: что и почему вернул клиент; иначе — чей клиент, когда коды пора ему передать или они уже у него.
+    // Под статусом: что и почему вернул клиент; иначе — чей клиент, когда коды пора ему передать, или кому их
+    // передали (recipient — не обязательно клиент заказа; старый сервер его не присылает).
     const returned = own.some((one) => one.returned)
     const note = returned ? where?.tip ?? ''
-      : move === 'handover' || own.some((one) => one.clientWaiting + one.handed > 0) ? [...new Set(own.flatMap((one) => one.clientName ? [one.clientName] : []))].join(', ') : ''
+      : move === 'handover' || own.some((one) => one.clientWaiting + one.handed > 0) ? [...new Set(own.flatMap((one) => (move !== 'handover' && one.clientWaiting + one.handed > 0 && one.recipient) || one.clientName || []))].join(', ') : ''
     // Подсказка — о приёмке (что не приехало) и у строки с шагом; причина возврата видна под статусом и в ней не повторяется.
     const stage = { ...(move ? { label: TURNS[move], tone: 'warn' } : fact), tip: returned ? '' : fact.tip }
     return { item, key, row, move, stage, note, returned, value: (field: string) => saved[field] || row?.cells[field] || '' }

@@ -574,17 +574,17 @@ func TestDecideMarkingShipmentRowsHTTP(t *testing.T) {
 }
 
 // Изменение заказа, которое удалило бы коды в передаче карго, — 409 (не 500), ничего не записано: смена статуса строки,
-// удаление строки сохранением таблицы (проверка до записи), удаление заказа. Строки без переданных кодов меняются; после
-// отклонения передачи — и эти.
+// удаление заказа. Строку с кодами сохранением таблицы не удалить и без передачи (закрыта). У строки без переданных кодов
+// статус меняется; после отклонения передачи — и у этой: сняли «Получена» — строка удаляется.
 func TestMarkingShippedRowsConflict(t *testing.T) {
 	repo, id := shipmentOrder(t)
 	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
 	admin := as(repo, 5, repository.RoleAdmin)
-	conflict := func(name, method, path, body string) {
+	conflict := func(name, method, path, body, message string) {
 		t.Helper()
 		before, codes := *repo.files[id], slices.Clone(repo.codes)
 		response := markingSend(admin, method, path, body)
-		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), marking.ShippedRowsMessage) {
+		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), message) {
 			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
 		}
 		if file, ok := repo.files[id]; !ok || !reflectEqualFile(before, *file) || !slices.Equal(codes, repo.codes) {
@@ -592,7 +592,7 @@ func TestMarkingShippedRowsConflict(t *testing.T) {
 		}
 	}
 	for _, body := range []string{`{"rows":[5],"stage":""}`, `{"rows":[5],"stage":"processing"}`, `{"rows":[5,6],"stage":"rejected","note":"брак"}`} {
-		conflict("статус "+body, http.MethodPut, markingPath(id)+"/stages", body)
+		conflict("статус "+body, http.MethodPut, markingPath(id)+"/stages", body, marking.ShippedRowsMessage)
 	}
 	var rows []marking.Row
 	if err := json.Unmarshal(repo.files[id].TableRows, &rows); err != nil {
@@ -603,8 +603,8 @@ func TestMarkingShippedRowsConflict(t *testing.T) {
 		encoded, _ := json.Marshal(kept)
 		return `{"sheet":"Sheet1","rows":` + string(encoded) + `}`
 	}
-	conflict("удаление строки 5", http.MethodPut, markingPath(id), without(5))
-	conflict("удаление заказа", http.MethodDelete, markingPath(id), "")
+	conflict("удаление строки 5", http.MethodPut, markingPath(id), without(5), "Строка 5 файла: коды уже выданы")
+	conflict("удаление заказа", http.MethodDelete, markingPath(id), "", marking.ShippedRowsMessage)
 
 	// Строка 6 без переданных кодов: статус меняется, коды удаляются; повторная выдача строке 5 её коды не трогает.
 	decodeFile(t, stagesPut(admin, id, `{"rows":[6],"stage":""}`), http.StatusOK)
@@ -614,47 +614,16 @@ func TestMarkingShippedRowsConflict(t *testing.T) {
 	}
 
 	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(1, "reject"), `{"note":"брак"}`), http.StatusOK)
+	conflict("удаление строки после отклонения", http.MethodPut, markingPath(id), without(5), "Строка 5 файла: коды уже выданы")
+	decodeFile(t, stagesPut(admin, id, `{"rows":[5],"stage":""}`), http.StatusOK)
 	if response := markingSend(admin, http.MethodPut, markingPath(id), without(5)); response.Code != http.StatusOK {
-		t.Fatalf("удаление строки после отклонения: %d %s", response.Code, response.Body.String())
+		t.Fatalf("удаление строки без статуса: %d %s", response.Code, response.Body.String())
 	}
 	if _, ok := storedRows(t, repo, id)[5]; ok || len(rowCodes(t, admin, id, 5)) != 0 {
 		t.Errorf("строка 5 после отклонения не удалена")
 	}
 	if response := markingSend(admin, http.MethodDelete, markingPath(id), ""); !markingDone(response) || repo.files[id] != nil {
 		t.Errorf("удаление заказа после отклонения: %d %s", response.Code, response.Body.String())
-	}
-}
-
-// Смена листа заказа с кодами в передаче карго — 409, лист и коды прежние; после отклонения передачи — проходит.
-func TestMarkingShippedSheetConflict(t *testing.T) {
-	noTempLeft(t)
-	repo, _ := shipmentOrder(t)
-	client, admin := as(repo, shipClient, repository.RoleClient), as(repo, 5, repository.RoleAdmin)
-	id := decodeFile(t, serveMarking(client, true, multipartRequest(t, "заказ.xlsx", twoSheetBook(t), "Sheet1")), http.StatusCreated).ID
-	repo.files[id].SentCount = repo.files[id].RowCount
-	decodeFile(t, stagesPut(admin, id, `{"all":true,"stage":"received"}`), http.StatusOK)
-	codes := len(repo.codes)
-	var row int
-	for _, code := range repo.codes {
-		if code.FileID == id {
-			row = code.SourceRow
-			break
-		}
-	}
-	applyRows(t, repo, id, row)
-	ship(t, repo, id, fmt.Sprintf(`[{"fileId":{file},"sourceRow":%d,"count":1}]`, row))
-	before := *repo.files[id]
-	response := markingSend(admin, http.MethodPost, markingPath(id)+"/sheet", `{"sheet":"Второй"}`)
-	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), marking.ShippedRowsMessage) {
-		t.Errorf("смена листа: %d %s", response.Code, response.Body.String())
-	}
-	if !reflectEqualFile(before, *repo.files[id]) || len(repo.codes) != codes {
-		t.Errorf("смена листа записана: лист %q, кодов %d", repo.files[id].Sheet, len(repo.codes))
-	}
-	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(1, "reject"), `{"note":"брак"}`), http.StatusOK)
-	decodeFile(t, markingSend(admin, http.MethodPost, markingPath(id)+"/sheet", `{"sheet":"Второй"}`), http.StatusOK)
-	if repo.files[id].Sheet != "Второй" || len(rowCodes(t, admin, id, row)) != 0 {
-		t.Errorf("после отклонения: лист %q", repo.files[id].Sheet)
 	}
 }
 

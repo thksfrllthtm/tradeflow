@@ -125,7 +125,8 @@ func markingOperationStep(kind string) (column, available string, err error) {
 // коды этой накладной от карго (строка заказа может прийти несколькими), она же — в снимке, 0 — всех принятых; ключ уже у другой
 // операции этого вида — ErrMarkingShipmentKeyTaken; в обоих случаях ничего не записано. Возвращает id операции.
 // Передача клиенту (handover) — ещё и накладные клиентам заказов (createMarkingClientShipments), коды помечаются вместе
-// с накладной.
+// с накладной; redirect — клиент заказа → покупатель, которому уходят его строки (nil — все своим клиентам): принять ему
+// нельзя — ErrMarkingRecipientGone, ничего не записано.
 //
 // Блокировки — по порядку: замок операций импортёра (lockMarkingImporterOperations: операции и чтение по ключу — по
 // очереди на всех экземплярах), клиенты накладных в users (KEY SHARE по id), вставка операции и накладных, коды по
@@ -134,7 +135,7 @@ func markingOperationStep(kind string) (column, available string, err error) {
 // Доступные для шага коды никто, кроме импортёра, не меняет: карго и отправитель меняют
 // только свои (importer_shipment_id NULL и shipment_id NULL), а решение клиента и отзыв — только коды накладных ему.
 // ponytail: по UPDATE на позицию, как CreateMarkingImporterShipment.
-func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []MarkingShipmentItem, details JSON) (int64, error) {
+func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []MarkingShipmentItem, details JSON, redirect map[int64]int64) (int64, error) {
 	column, available, err := markingOperationStep(kind)
 	if err != nil {
 		return 0, err
@@ -168,10 +169,11 @@ func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importe
 		if err := lockMarkingImporterOperations(tx, importerID); err != nil {
 			return err
 		}
-		var clients map[int64]int64 // заказ → его действующий клиент; нет — принимать некому
+		var clients map[int64]int64 // заказ → получатель, действующий клиент; нет — принимать некому
+		var foreign map[int64]bool  // заказы, чей получатель — не их клиент
 		if kind == MarkingOperationHandover {
 			var err error
-			if clients, err = lockMarkingOrderClients(tx, items); err != nil {
+			if clients, foreign, err = lockMarkingOrderClients(tx, items, redirect); err != nil {
 				return err
 			}
 		}
@@ -182,7 +184,7 @@ func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importe
 			}
 			return fmt.Errorf("create marking importer operation: %w", err)
 		}
-		shipments, err := createMarkingClientShipments(tx, operation, items, clients)
+		shipments, err := createMarkingClientShipments(tx, operation, items, clients, foreign)
 		if err != nil {
 			return err
 		}

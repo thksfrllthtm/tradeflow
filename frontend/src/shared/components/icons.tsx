@@ -67,6 +67,9 @@ export const iconPaths = {
   Box: 'M8 1.8l5.5 3v6.4L8 14.2l-5.5-3V4.8zM2.5 4.8L8 8l5.5-3.2M8 8v6.2', // Ещё не отправлено: коробка
   Barcode: 'M2 5V2.5h2.5M11.5 2.5H14V5M14 11v2.5h-2.5M4.5 13.5H2V11M5.5 5.5v5M8 5.5v5M10.5 5.5v5', // Нанести коды: штрихкод в рамке сканера
   BarcodeCheck: 'M2 5V2.5h2.5M11.5 2.5H14V5M14 11v2.5h-2.5M4.5 13.5H2V11M5 8.25l2 2 4-4.5', // Коды нанесены: рамка сканера с галочкой
+  Ban: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM3.75 3.75l8.5 8.5', // Отклонить: перечёркнутый круг (крестик — «Отмена»)
+  Cycle: 'M13 2.5V6H9.5M3.3 6.3a5 5 0 0 1 8.2-1.9L13 6M3 13.5V10H6.5M12.7 9.7a5 5 0 0 1-8.2 1.9L3 10', // Ввести в оборот: две стрелки по кругу
+  Play: 'M5.5 3.5v9l7-4.5z', // Взять в работу: треугольник «пуск»
   Snowflake: 'M8 2.5V13.5M12.76 5.25L3.24 10.75M12.76 10.75L3.24 5.25M6.6 2.9L8 4.2L9.4 2.9M11.72 4.24L11.29 6.1L13.12 6.66M13.12 9.34L11.29 9.9L11.72 11.76M9.4 13.1L8 11.8L6.6 13.1M4.28 11.76L4.71 9.9L2.88 9.34M2.88 6.66L4.71 6.1L4.28 4.24', // Снег: включить/выключить
 } as const
 
@@ -143,6 +146,9 @@ export const TruckIcon = make('Truck')
 export const BoxIcon = make('Box')
 export const BarcodeIcon = make('Barcode')
 export const BarcodeCheckIcon = make('BarcodeCheck')
+export const BanIcon = make('Ban')
+export const CycleIcon = make('Cycle')
+export const PlayIcon = make('Play')
 
 // Значки для разметки, собранной строкой (листы jspreadsheet): тот же рисунок и та же толщина.
 export function iconMarkup(name: IconName, size = 16) {

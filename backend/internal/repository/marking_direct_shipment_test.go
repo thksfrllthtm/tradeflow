@@ -159,7 +159,7 @@ func TestMarkingDirectShipmentConcurrent(t *testing.T) {
 		}
 		bill := *f.shipment(max(ids[0], ids[1])).DirectID
 		errs = together(t, func() error { _, err := f.repo.UndoMarkingImporterShipment(f.ctx, bill, importer.ID); return err }, func() error {
-			_, err := f.repo.CreateMarkingImporterOperation(f.ctx, importer.ID, MarkingOperationCirculate, bill, "", []MarkingShipmentItem{item(o.ID, 5, 2)}, nil)
+			_, err := f.repo.CreateMarkingImporterOperation(f.ctx, importer.ID, MarkingOperationCirculate, bill, "", []MarkingShipmentItem{item(o.ID, 5, 2)}, nil, nil)
 			return err
 		})
 		path := f.codePaths(o.ID)[5]

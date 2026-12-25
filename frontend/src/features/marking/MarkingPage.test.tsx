@@ -622,9 +622,12 @@ describe('MarkingPage', () => {
       expect(tabs()).toBe(SAMPLE_TABS)
     })
 
-    it('кнопка фильтра строк показывает выбранный фильтр с числом; aria-expanded открытого списка; подписи «Показать строки:» нет', async () => {
+    it('кнопка фильтра строк показывает выбранный фильтр с числом; зелёная и с образцом цвета — только при включённом фильтре; aria-expanded открытого списка; подписи «Показать строки:» нет', async () => {
       const { user } = await openFile()
       expect(screen.getByRole('button', { name: 'Строки: Все 4' })).toBe(rowsButton())
+      // Фильтра нет — кнопка обычная: зелёный значит «что-то включено».
+      expect(rowsButton().classList.contains('active')).toBe(false)
+      expect(rowsButton().querySelector('.mk-swatch')).toBeNull()
       expect(rowsButton().getAttribute('aria-expanded')).toBe('false')
       expect(screen.queryByRole('menu', { name: 'Строки' })).toBeNull()
       expect(screen.queryByText(/Показать строки/)).toBeNull()
@@ -637,6 +640,7 @@ describe('MarkingPage', () => {
       expect(rowsButton().getAttribute('aria-expanded')).toBe('false')
       expect(screen.getByRole('button', { name: 'Строки: С вопросами 3' })).toBe(rowsButton())
       expect(rowsButton().querySelector('.mk-swatch[aria-hidden="true"]')?.className).toBe('mk-swatch mk-ask')
+      expect(rowsButton().classList.contains('active')).toBe(true)
       await user.click(rowsButton())
       expect(rowsItem('С вопросами').getAttribute('aria-checked')).toBe('true')
       expect(rowsItem('Все').getAttribute('aria-checked')).toBe('false')
@@ -5263,9 +5267,12 @@ describe('MarkingPage', () => {
     it('легенда цветов: вопрос, человек или расчёт, ИИ, по правилу, из файла или словарь, замечание — с образцами тех же тонов', async () => {
       const { user } = await openFile()
 
-      await user.click(screen.getByRole('button', { name: 'Легенда цветов' }))
+      await user.click(within(statusBar()).getByRole('button', { name: 'Вид' }))
 
-      const items = within(screen.getByRole('dialog', { name: 'Легенда цветов' })).getAllByRole('listitem')
+      // Накладных нет — в окошке только цвета ячеек; отдельного значка легенды в строке больше нет.
+      expect(screen.queryByRole('button', { name: 'Легенда цветов' })).toBeNull()
+      expect(within(screen.getByRole('dialog', { name: 'Вид' })).queryByRole('radiogroup')).toBeNull()
+      const items = within(screen.getByRole('dialog', { name: 'Вид' })).getAllByRole('listitem')
       // Подпись — без образца (он aria-hidden).
       const label = (li: HTMLElement) => Array.from(li.childNodes).filter((node) => !(node instanceof Element && node.classList.contains('mk-swatch'))).map((node) => node.textContent).join('')
       expect(items.map(label)).toEqual([
@@ -7798,6 +7805,31 @@ describe('MarkingPage', () => {
         await openFake(answered({ updatedAt, returnedAt: '2026-12-08T10:00:00Z' }))
         expect(headBadge()).toEqual(['badge warn', 'Возвращён на доработку'])
       })
+
+      it('плашка статуса: коды ждут приёмки у другого получателя (otherWaiting) — не ход клиента заказа, у строки — «Передано: имя»; ждёт и часть его кодов — «Нужно действие»', async () => {
+        const open = async (path: { handed: number; clientWaiting: number; otherWaiting: number }) => {
+          const data = answered({ updatedAt, sent: true, clientOrder: true, createdBy: 9, clientId: 9, marksOpenedAt: '2026-12-14T10:00:00Z',
+            codePath: { 3: { shipped: 2, accepted: 2, importer: 2, circulated: 2, recipient: 'Другой Клиент', ...path } } })
+          data.rows = data.rows.map((row) => row.sourceRow === 3 ? { ...row, stage: 'received', marks: 2 } : { ...row, stage: 'rejected', stageNote: 'Нет фото' })
+          await openFake(data, { ...admin, id: 9, role: 'client' })
+        }
+        const rowBadge = () => { const el = tableRow(3).querySelector('td.mk-stage .badge'); return [el?.textContent, el?.getAttribute('data-tip')] }
+        await open({ handed: 0, clientWaiting: 2, otherWaiting: 2 })
+        expect(headBadge()).toBeNull()
+        expect(rowBadge()).toEqual(['Передано: Другой Клиент', 'Передано: Другой Клиент, ждёт приёмки'])
+        cleanup()
+        vi.useRealTimers()
+
+        // Получатель принял — подсказка та же, что в плашке: длинное имя в ней обрезается.
+        await open({ handed: 2, clientWaiting: 0, otherWaiting: 0 })
+        expect(headBadge()).toBeNull()
+        expect(rowBadge()).toEqual(['Передано: Другой Клиент', 'Передано: Другой Клиент'])
+        cleanup()
+        vi.useRealTimers()
+
+        await open({ handed: 0, clientWaiting: 2, otherWaiting: 1 })
+        expect(headBadge()).toEqual(['badge warn', 'Нужно действие'])
+      })
     })
   })
 })
@@ -8949,7 +8981,7 @@ describe('MarkingPage: заказ клиента и модерация', () => {
 
       const note = screen.getByText(freeNotice).closest('.alert') as HTMLElement
       expect(note.className).toBe('alert info')
-      expect(within(note).getByRole('button', { name: 'Вернуть на правку' }).className).toBe('secondary sm')
+      expect(within(note).getByRole('button', { name: 'Вернуть на правку' }).className).toBe('secondary sm with-icon')
       expect(screen.queryByText(notice)).toBeNull()
       expect(document.querySelector('.mk-head-actions')).toBeNull()
     })
@@ -9343,7 +9375,7 @@ describe('MarkingPage: заказ за импортером', () => {
 
     const note = screen.getByText(freeNote).closest('.alert') as HTMLElement
     expect(note.className).toBe('alert warn')
-    expect(within(note).getByRole('button', { name: 'Взять в работу' }).className).toBe('secondary sm')
+    expect(within(note).getByRole('button', { name: 'Взять в работу' }).className).toBe('secondary sm with-icon')
     expect(screen.queryByText('Заказ на модерации у импортёра: изменения недоступны')).toBeNull()
     // У импортера после «Проверки» — «Наименование» и «По правилу» (старый сервер без столбца — пройдены).
     expect(pathStates()).toBe('Вопросы: пройдено · Проверка: текущий шаг · Наименование: пройдено · По правилу: пройдено')
@@ -9636,6 +9668,21 @@ describe('MarkingPage: значения списка из окошка ячей�
     expect(rows.map((row) => row.cells.brand.value)).toEqual(['Nike', 'Puma Sport', 'Puma Sport', 'Adidas'])
   })
 
+  it('переименование строку с кодами не трогает: в ней значение прежнее, в остальных — новое', async () => {
+    renameOption.mockResolvedValue(reply(['Nike', 'Adidas', 'Puma Sport'], ['Puma Sport']))
+    const data = lists()
+    data.rows[1] = { ...data.rows[1], stage: 'received', marks: 2, locked: true }
+    const { user, popup } = await openBrand(importer, data)
+
+    await user.click(within(popup).getByRole('button', { name: 'Переименовать «Puma»' }))
+    const input = within(popup).getByRole('textbox', { name: 'Новое название «Puma»' })
+    await user.clear(input)
+    await user.type(input, 'Puma Sport{Enter}')
+
+    await waitFor(() => expect(brands()).toEqual(['Nike', 'Puma', 'Puma Sport', 'Adidas']))
+    expect(screen.queryByText(/коды уже выданы/)).toBeNull()
+  })
+
   it('удаление: подтверждение; отказ — запроса нет; «Удалить» — deleteOption, пункта нет в списке, ячейки не тронуты', async () => {
     deleteOption.mockResolvedValue(reply(['Nike', 'Adidas'], []))
     const { user, popup } = await openBrand()
@@ -9859,6 +9906,13 @@ describe('MarkingPage: «Наименование» и «Заполнить по
 
   it('наименование из одних пробелов — пустое: «Вписать наименование · 1», а не «Заполнить по правилу»', async () => {
     await openFile(named(['  ', 'Сапоги', 'Кроссовки', 'Кеды'], { rulesApplied: false }))
+
+    await waitFor(() => expect(mainLabel()).toBe('Вписать наименование · 1'))
+  })
+
+  it('пустое наименование строки с кодами не в счёт (строка закрыта, вписать нельзя): «Вписать наименование · 1»', async () => {
+    const data = named(['', '', 'Кроссовки', 'Кеды'], { rulesApplied: false })
+    await openFile({ ...data, rows: data.rows.map((row, index) => index === 0 ? { ...row, stage: 'received' as const, marks: 2, locked: true } : row) })
 
     await waitFor(() => expect(mainLabel()).toBe('Вписать наименование · 1'))
   })
@@ -10646,16 +10700,16 @@ describe('MarkingPage: у строки уже есть коды (locked)', () =>
     data.rows[0] = { ...data.rows[0], stage: 'received', marks: 60, locked: true }
     return { ...data, ...extra }
   }
-  const NOTE = 'оды уже выданы, поэтому артикул, размеры и количества не меняются. Сначала снимите статус «Получена»'
+  const NOTE = 'оды уже выданы, поэтому строка не меняется. Сначала снимите статус «Получена»'
   const undoButton = () => screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement
   const save = () => act(async () => { await vi.advanceTimersByTimeAsync(800) })
   const dialogTextbox = (popup: HTMLElement) => within(popup).getByRole('textbox') as HTMLInputElement
   const fake = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   afterEach(() => vi.useRealTimers())
 
-  it('окошко артикула и количеств — просмотр с причиной, Delete — ошибка; остальные ячейки и строки правятся', async () => {
+  it('окошко любой ячейки — просмотр с причиной, Delete — ошибка; строки без кодов правятся', async () => {
     const { user } = await openFile(coded())
-    for (const title of ['Артикул', 'Количество коробок', 'Количество пар в одной коробке', 'Итого пар']) {
+    for (const title of ['Артикул', 'Количество коробок', 'Количество пар в одной коробке', 'Итого пар', 'Продукция для детей/подростков']) {
       expect(await openCell(user, title, 2)).toBeTruthy()
       expectViewPop(title, 2)
       expect(dialog(title).textContent).toContain(`К${NOTE}`)
@@ -10668,8 +10722,8 @@ describe('MarkingPage: у строки уже есть коды (locked)', () =>
     expect(cellButton('Артикул', 2).textContent).toBe('A-1')
     expect(undoButton().disabled).toBe(true)
 
-    await chooseOne(user, 'Продукция для детей/подростков', 2, 'Да')
-    expect(cellButton('Продукция для детей/подростков', 2).textContent).toBe('Да')
+    await chooseOne(user, 'Продукция для детей/подростков', 3, 'Да')
+    expect(cellButton('Продукция для детей/подростков', 3).textContent).toBe('Да')
     expect(dialogTextbox(await openCell(user, 'Артикул', 3))).toBeTruthy()
   })
 
@@ -10748,19 +10802,20 @@ describe('MarkingPage: у строки уже есть коды (locked)', () =>
     expect(saveFile).toHaveBeenCalledTimes(1)
   })
 
-  it('строка, возвращённая отменой удаления, — без кодов: артикул снова правится', async () => {
-    await openFile(coded())
-    fake()
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
-    fireEvent.click(within(screen.getByRole('group', { name: 'Выбранные строки' })).getByRole('button', { name: 'Удалить' }))
-    await save()
-    // Для сервера она новая: ни статуса, ни кодов.
-    saveFile.mockImplementation(async (_id, _sheet, rows) => ({ rows: rows.map(({ sourceRow, cells }) => ({ sourceRow, cells })) }))
-    fireEvent.click(undoButton())
-    await save()
+  it('лист у заказа с кодами не сменить: выбор недоступен, с причиной', async () => {
+    await openFile(coded({ sheets: ['Лист1', 'Лист2'] }))
+    const sheet = screen.getByRole('combobox', { name: 'Лист' }) as HTMLSelectElement
+    expect([sheet.disabled, sheet.getAttribute('aria-description')]).toEqual([true, 'Коды уже выданы: лист не сменить. Сначала снимите статус «Получена»'])
+  })
 
-    expect(saveFile.mock.calls[1][2].map((row) => [row.sourceRow, Boolean(row.locked)])).toEqual([[2, false], [3, false]])
-    expect(dialogTextbox(openCellSync('Артикул', 2))).toBeTruthy()
+  it('строку с кодами не удалить: «Удалить» у выбранной недоступна, с причиной; у строки без кодов — доступна', async () => {
+    await openFile(coded())
+    const remove = () => within(screen.getByRole('group', { name: 'Выбранные строки' })).getByRole('button', { name: 'Удалить' }) as HTMLButtonElement
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
+    expect([remove().disabled, remove().getAttribute('data-tip')]).toEqual([true, 'Коды уже выданы: строку не удалить. Сначала снимите статус «Получена»'])
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Выбрать строку 1' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Выбрать строку 2' }))
+    expect([remove().disabled, remove().getAttribute('data-tip')]).toEqual([false, null])
   })
 })
 
@@ -10870,7 +10925,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
     })
 
     it('коды строки у логистики — статус (кроме «Получена»), удаление, смена листа и возврат недоступны', async () => {
-      const data = staged(led({ clientOrder: true, clientId: 9, sheets: ['Лист1', 'Лист2'], shippedRows: [3] }), { 3: { stage: 'received', marks: 2 } })
+      const data = staged(led({ clientOrder: true, clientId: 9, sheets: ['Лист1', 'Лист2'], shippedRows: [3] }), { 3: { stage: 'received', marks: 2, locked: true } })
       const { user } = await openFile(data)
       expect((screen.getByRole('combobox', { name: 'Лист' }) as HTMLSelectElement).disabled).toBe(true)
       expect(queryMoreItem('Вернуть')).toBeNull()
@@ -12653,7 +12708,11 @@ describe('MarkingPage: статусы строк и коды маркировк�
         // Таблица сверху вниз: у полосы — название, у строки — её «№».
         const lines = () => within(grid()).getAllByRole('row').slice(1)
           .map((tr) => tr.querySelector('td.mk-band') ? bandName(tr) : (tr as HTMLTableRowElement).cells[0].textContent)
-        const orderSwitch = () => screen.queryByRole('radiogroup', { name: 'Порядок строк' })
+        // Переключатель порядка — в окошке «Вид» нижней строки: открываем его (если закрыто) и ищем; нет накладных — null.
+        const orderSwitch = () => {
+          if (!screen.queryByRole('dialog', { name: 'Вид' })) fireEvent.click(screen.getByRole('button', { name: 'Вид' }))
+          return screen.queryByRole('radiogroup', { name: 'Порядок строк' })
+        }
         const pickOrder = (user: Ev, name: string) => user.click(within(orderSwitch() as HTMLElement).getByRole('radio', { name }))
         async function openBilled(actor = client, data = billed()) {
           shipments.mockResolvedValue([bill7, bill6, bill4])
@@ -12756,6 +12815,8 @@ describe('MarkingPage: статусы строк и коды маркировк�
 
         it('«Как в файле Excel» — полос нет, порядок файла, даже если накладная была свёрнута; «По накладным логистики» — снова полосы', async () => {
           const { user } = await openBilled()
+          // Переключатель — только в окошке «Вид», в самой нижней строке его нет.
+          expect(within(statusBar()).queryByRole('radiogroup')).toBeNull()
           expect(within(orderSwitch() as HTMLElement).getAllByRole('radio').map((radio) => [radio.textContent, radio.getAttribute('aria-checked')])).toEqual([['По накладным логистики', 'true'], ['Как в файле Excel', 'false']])
           await user.click(band('Накладная № 7'))
           await pickOrder(user, 'Как в файле Excel')
@@ -13084,7 +13145,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
     }
     const received = { stage: 'received', marks: 2 } as const
     const RESET = 'Таблица соберётся из файла заново: правки в ней, проверка и история отмен сбросятся.'
-    const CODES = 'Выданные коды и статусы строк тоже удалятся.'
+    const STAGES = 'Статусы строк тоже удалятся.'
     const MODERATION = 'Заказ снимется с модерации.'
     const CLOSED = 'Выданные коды закроются до новой отправки.'
     const HIDDEN = 'Маркировки закроются для клиента, пока заказ не отправят снова.'
@@ -13093,8 +13154,8 @@ describe('MarkingPage: статусы строк и коды маркировк�
 
     it.each<[string, Partial<MarkingFile>, Record<number, Partial<MarkingRow>>, string]>([
       ['черновик без кодов', { sent: false, createdBy: 7 }, {}, RESET],
-      ['черновик с кодами', { sent: false, createdBy: 7 }, { 3: received }, `${RESET} ${CODES}`],
-      ['на модерации, статус без кодов', {}, { 3: { stage: 'processing' } }, `${RESET} ${CODES} ${MODERATION}`],
+      ['черновик, статус без кодов', { sent: false, createdBy: 7 }, { 3: { stage: 'processing' } }, `${RESET} ${STAGES}`],
+      ['на модерации, статус без кодов', {}, { 3: { stage: 'processing' } }, `${RESET} ${STAGES} ${MODERATION}`],
       ['на модерации', {}, {}, `${RESET} ${MODERATION}`],
     ])('смена листа, %s — окно говорит, что пропадёт; «Отмена» — лист прежний', async (_, extra, stages, text) => {
       const user = await openWithConfirm(staged(led({ sheets: ['Лист1', 'Лист2'], ...extra }), stages), admin)
@@ -13175,24 +13236,26 @@ describe('MarkingPage: удаление строк со статусом и ко
     expect([stageText(2), stageText(3)]).toEqual(['У импортёра', 'Введено в оборот 1/2'])
   })
 
-  it('строка с кодами: подтверждение предупреждает, что Ctrl+Z вернёт её без статуса и кодов; после отмены статус и коды — из ответа сервера', async () => {
-    const { user } = await openWithConfirm(led())
-    expect([stageText(3), marksText(3)]).toEqual(['Получена', '2 кода'])
+  it('строка со статусом: подтверждение предупреждает, что Ctrl+Z вернёт её без статуса; после отмены статус — из ответа сервера', async () => {
+    const data = led()
+    data.rows[1] = { ...data.rows[1], stage: 'processing', marks: undefined }
+    const { user } = await openWithConfirm(data)
+    expect(stageText(3)).toBe('На обработке')
 
     fireEvent.click(rowBox(2))
     await user.click(deleteButton())
     const ask = screen.getByRole('dialog', { name: 'Удалить строк: 1?' })
-    expect(within(ask).getByText(/^Строки уйдут/).textContent).toBe('Строки уйдут из этого заказа вместе со статусами и кодами маркировки. «Отменить правку» (Ctrl+Z) вернёт сами строки, но без статуса и кодов. В исходном Excel и на m-ark.asia ничего не изменится.')
+    expect(within(ask).getByText(/^Строки уйдут/).textContent).toBe('Строки уйдут из этого заказа вместе со статусами. «Отменить правку» (Ctrl+Z) вернёт сами строки, но без статуса. В исходном Excel и на m-ark.asia ничего не изменится.')
     await user.click(within(ask).getByRole('button', { name: 'Удалить' }))
     await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1), { timeout: 2000 })
     expect(saveFile.mock.calls[0][2].map((row) => row.sourceRow)).toEqual([2, 4, 5])
 
-    // Сервер удалил коды строки 3: вернувшаяся отменой строка для него новая — ответ без статуса и кодов.
-    const saved = led().rows.map((row) => row.sourceRow === 3 ? { sourceRow: row.sourceRow, cells: row.cells } : row)
+    // Вернувшаяся отменой строка 3 для сервера новая — ответ без статуса.
+    const saved = data.rows.map((row) => row.sourceRow === 3 ? { sourceRow: row.sourceRow, cells: row.cells } : row)
     saveFile.mockResolvedValueOnce({ rows: saved })
     fireEvent.keyDown(document.body, { key: 'z', code: 'KeyZ', ctrlKey: true })
     // До ответа — снимок до удаления.
-    expect(stageText(3)).toBe('Получена')
+    expect(stageText(3)).toBe('На обработке')
     await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2), { timeout: 2000 })
 
     await waitFor(() => expect(stageText(3)).toBe('На модерации'))
@@ -13378,6 +13441,8 @@ describe('MarkingPage: логистика (cargo)', () => {
       await waitFor(() => expect(cards()).toHaveLength(2))
       expect(visibleRows().map(([, n]) => n)).toEqual(['1', '2', '3', '4'])
       expect(document.querySelector('.mk-band')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Вид' }))
+      expect(screen.getByRole('dialog', { name: 'Вид' })).toBeTruthy()
       expect(screen.queryByRole('radiogroup', { name: 'Порядок строк' })).toBeNull()
       expect(fileShipments).not.toHaveBeenCalled()
     })

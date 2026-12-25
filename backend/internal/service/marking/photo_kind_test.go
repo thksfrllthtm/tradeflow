@@ -405,6 +405,11 @@ func TestApplyPhotoKindsReplaces(t *testing.T) {
 			}
 		})
 	}
+	// Строка с кодами закрыта: ответ в неё не ставится.
+	rows := []Row{{SourceRow: 2, Marks: 3, Cells: map[string]Cell{"kind": {Status: StatusOK}}}}
+	if applyPhotoKinds(rows, []photoGroup{{sourceRows: []int{2}}}, []map[string]*answer{{"kind": {value: "Сапоги", sure: true}}}, by) || rows[0].Cells["kind"].Value != "" {
+		t.Errorf("строка с кодами изменена: %+v", rows[0].Cells["kind"])
+	}
 }
 
 // 7 разных фото — два запроса: 6 и 1; ответ — во все строки.

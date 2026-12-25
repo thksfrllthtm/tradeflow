@@ -92,7 +92,8 @@ export function progressState(rows: BillProgress[]): { status: ShipmentStatus; t
 
 // Кому уйдут коды и что будет дальше: приёмка клиентом (clientAccepts) или сразу «У клиента». clientAccepts мог устареть (вход
 // клиента отключили после загрузки списка) — оговорка об этом и там, где приёмка ждётся; про «сразу» — один раз, в конце.
-export function handOverText(rows: BillProgress[]) {
+// sure — все покупатели выбраны вместо клиентов заказов: отключённому такому сервер откажет, «сразу у клиента» не будет — без оговорки.
+export function handOverText(rows: BillProgress[], sure = false) {
   const names = (accepts: boolean) => [...new Set(rows.flatMap((row) => row.clientName && row.clientAccepts === accepts ? [`«${row.clientName}»`] : []))]
   const accepting = names(true), silent = names(false), nobody = rows.some((row) => !row.clientName)
   const clients = [...new Set([...accepting, ...silent])]
@@ -104,7 +105,9 @@ export function handOverText(rows: BillProgress[]) {
   return [
     clients.length === 1 ? `Клиент — ${clients[0]}.` : clients.length > 1 && `Клиенты — ${clients.join(', ')}: каждому своя накладная.`,
     accepting.length > 0 && 'Если ошиблись, клиент может отклонить накладную — коды вернутся к вам.',
-    accepting.length === 0 ? `${without}: ${atOnce}` : `${without && `${without}. `}Если ${without && 'приёмки нет или '}вход клиента отключён, ${atOnce}`,
+    accepting.length === 0 ? `${without}: ${atOnce}`
+      : without ? `${without}. Если приёмки нет${sure ? '' : ' или вход клиента отключён'}, ${atOnce}`
+        : !sure && `Если вход клиента отключён, ${atOnce}`,
   ].filter(Boolean).join(' ')
 }
 

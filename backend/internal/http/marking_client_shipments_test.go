@@ -28,13 +28,47 @@ func (r *markingRepository) waitsClient(code string) bool {
 	return id != 0 && r.clientShipments[id-1].Status == repository.MarkingShipmentSent
 }
 
-// shipToClients — накладные операции operation: по одной на клиента заказов items, который входит сам (noLogin — нет), с кодами picked.
-func (r *markingRepository) shipToClients(operation repository.MarkingImporterOperation, items []repository.MarkingShipmentItem, picked []string) error {
-	byClient := map[int64][]repository.MarkingShipmentItem{}
+// otherRecipient — имя получателя накладной клиенту с кодом c, если это не клиент заказа; иначе "".
+func (r *markingRepository) otherRecipient(c repository.MarkingCode) string {
+	k := r.clientShipped[c.Code]
+	if k == 0 {
+		return ""
+	}
+	to, client := r.clientShipments[k-1].ClientID, r.files[c.FileID].ClientID
+	if client != nil && *client == to {
+		return ""
+	}
+	return r.userName(&to)
+}
+
+// addName — name в списке имён через «, » без повторов, по алфавиту; "" — без изменений.
+func addName(names, name string) string {
+	if name == "" {
+		return names
+	}
+	list := []string{name}
+	if names != "" {
+		list = append(list, strings.Split(names, ", ")...)
+	}
+	slices.Sort(list)
+	return strings.Join(slices.Compact(list), ", ")
+}
+
+// shipToClients — накладные операции operation: по одной на получателя заказов items (клиент заказа или покупатель вместо
+// него по redirect), который входит сам, с кодами picked; у позиций заказа другого клиента названия заказа нет.
+func (r *markingRepository) shipToClients(operation repository.MarkingImporterOperation, items []repository.MarkingShipmentItem, picked []string, redirect map[int64]int64) error {
+	byClient, recipients := map[int64][]repository.MarkingShipmentItem{}, map[int64]int64{}
 	for _, item := range items {
 		if id := r.files[item.FileID].ClientID; id != nil {
-			if r.role(id) == repository.RoleClient && !r.noLogin(r.files[item.FileID]) {
-				byClient[*id] = append(byClient[*id], item)
+			to, other := redirect[*id]
+			if other {
+				item.FileName = ""
+			} else {
+				to = *id
+			}
+			if r.role(&to) == repository.RoleClient && !r.userNoLogin(to) {
+				byClient[to] = append(byClient[to], item)
+				recipients[item.FileID] = to
 			}
 		}
 	}
@@ -54,7 +88,7 @@ func (r *markingRepository) shipToClients(operation repository.MarkingImporterOp
 			r.clientShipped = map[string]int64{}
 		}
 		for _, code := range r.codes {
-			if id := r.files[code.FileID].ClientID; slices.Contains(picked, code.Code) && id != nil && *id == client {
+			if slices.Contains(picked, code.Code) && recipients[code.FileID] == client {
 				r.clientShipped[code.Code] = shipment.ID
 			}
 		}

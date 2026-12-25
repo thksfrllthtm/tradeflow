@@ -29,7 +29,8 @@ func (s *Server) markingImporterStock(c *gin.Context) {
 // "goods":[{"fileId":1,"sourceRow":5,"sizes":"36–37","tnved":"6403911100","declarationItem":1,"originCountry":"CN"}]}}:
 // details обязательны; выше — ввода в оборот (marking.CirculationDetails), у передачи клиенту — акт (marking.HandoverDetails):
 // {"sellerBin":"123456789012","operationType":"Реализация","paperNumber":"","paperDate":"","buyers":[{"clientId":5,"bin":"987654321098"}]},
-// buyers — все клиенты заказов из items, в ответе у каждого ещё name;
+// buyers — все клиенты заказов из items, в ответе у каждого ещё name; передать строки клиента заказа другому —
+// {"clientId":7,"orderClientId":5,"bin":"…"}: clientId — кому (действующий клиент со входом, иначе 400), orderClientId — чьи строки;
 // shipmentId — взять коды только этой накладной от логиста (необязателен: нет или 0 — всех принятых, меньше 0 — 400);
 // ответ 201 — операция; повтор с тем же requestKey и тем же составом — 200 и уже созданная. Ошибка проверки или
 // неверный requestKey — 400, ключ уже у другой операции или кодов для шага меньше (накладная чужая — их нет) — 409 (при нехватке — ещё и short).

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlertCircleIcon, EditIcon, PlusIcon, SaveIcon, TrashIcon } from '@/shared/components/icons'
+import { AlertCircleIcon, CheckIcon, EditIcon, PlusIcon, SaveIcon, TrashIcon } from '@/shared/components/icons'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
@@ -93,7 +93,7 @@ function ProfileBlock({ title, values, onChange }: { title: string; values: Rule
   return <section className="mkr-section" aria-label={title}>
     <div className="mkr-head">
       <h3>{title}</h3>
-      <Button variant="secondary" className="with-icon" icon={<PlusIcon />} onClick={() => { onChange([...values, emptyProfile]); setOpen(values.length) }}>Добавить документ</Button>
+      <Button variant="secondary" icon={<PlusIcon />} onClick={() => { onChange([...values, emptyProfile]); setOpen(values.length) }}>Добавить документ</Button>
     </div>
     <div className="dir-table-wrap">
       <table className="dir-table mkr-table mkr-documents">
@@ -104,8 +104,8 @@ function ProfileBlock({ title, values, onChange }: { title: string; values: Rule
             <h4>Документ {index + 1}</h4>
             <ProfileFields value={value} onChange={(next) => onChange(values.map((old, i) => i === index ? next : old))} />
             <div className="mkr-edit-acts">
-              <Button variant="secondary" onClick={() => setOpen(null)}>Готово</Button>
-              {many && <Button variant="danger" onClick={() => remove(index)}>Удалить</Button>}
+              <Button variant="secondary" icon={<CheckIcon />} onClick={() => setOpen(null)}>Готово</Button>
+              {many && <Button variant="danger" icon={<TrashIcon />} onClick={() => remove(index)}>Удалить</Button>}
             </div>
           </div></td></tr>
           : <tr key={index}>
@@ -186,7 +186,7 @@ export function MarkingRulesPage({ user, onLogout }: { user: User; onLogout: () 
     <AppHeader user={user} section="marking" onLogout={onLogout} />
     <section className="directory-page">
       <PageHead title="Правила маркировок" back={<BackLink href={listPath()}>Маркировки</BackLink>}
-        actions={<Button className="with-icon" icon={<SaveIcon />} onClick={() => void save()} loading={saving} loadingText="Сохраняем…" disabled={!dirty}>Сохранить</Button>} />
+        actions={<Button icon={<SaveIcon />} onClick={() => void save()} loading={saving} loadingText="Сохраняем…" disabled={!dirty}>Сохранить</Button>} />
       {error && <Alert onClose={() => setError('')}>{error}</Alert>}
       {notice && <Toast tone="ok" onClose={() => setNotice('')}>{notice}</Toast>}
       {/* Во время сохранения форма недоступна: ответ сервера заменит её целиком и затёр бы введённое за это время. */}
@@ -194,7 +194,7 @@ export function MarkingRulesPage({ user, onLogout }: { user: User; onLogout: () 
         {(loading || form) && <section className="mkr-section" aria-label="Коды по материалу и виду обуви">
           <div className="mkr-head">
             <div><h2>Коды по материалу и виду обуви</h2><p>Сочетания, которого нет в таблице, программа не угадывает: код вписывает человек. Материалы и виды — через «;»</p></div>
-            {form && <Button variant="secondary" className="with-icon" icon={<PlusIcon />} onClick={() => { setAdded(form.groups.length); change({ ...form, groups: [...form.groups, emptyRow] }) }}>Добавить строку</Button>}
+            {form && <Button variant="secondary" icon={<PlusIcon />} onClick={() => { setAdded(form.groups.length); change({ ...form, groups: [...form.groups, emptyRow] }) }}>Добавить строку</Button>}
           </div>
           <div className="dir-table-wrap">
             <table className="dir-table mkr-table mkr-codes">

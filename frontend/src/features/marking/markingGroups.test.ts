@@ -331,6 +331,19 @@ describe('rowStage', () => {
     // Остаток отправили снова (отказа нет) — обычный шаг без подсказки.
     expect(rowStage(received, true, undefined, { ...path(0), shipped: 6 })).toEqual({ label: 'Принято логистикой 4/6', tone: 'info' })
   })
+
+  it('коды переданы не клиенту заказа (recipient) — «Передано: имя» вместо «У клиента» и «Передано клиенту»; ждут приёмки — в подсказке', () => {
+    const received = { ...filled, stage: 'received' as const, marks: 6 }
+    const path = (handed: number, clientWaiting = 0, recipient: string | undefined = 'Другой Клиент') => ({ shipped: 6, accepted: 6, importer: 6, circulated: 6, handed, clientWaiting, recipient })
+    const tip = 'Передано: Другой Клиент, ждёт приёмки'
+    expect(rowStage(received, true, undefined, path(6))).toEqual({ label: 'Передано: Другой Клиент', tone: 'ok' })
+    expect(rowStage(received, true, undefined, path(4))).toEqual({ label: 'Передано: Другой Клиент 4/6', tone: 'info' })
+    expect(rowStage(received, true, undefined, path(0, 6))).toEqual({ label: 'Передано: Другой Клиент', tone: 'ok', tip })
+    expect(rowStage(received, true, undefined, path(0, 2))).toEqual({ label: 'Передано: Другой Клиент 2/6', tone: 'info', tip })
+    // Имени нет — прежние слова.
+    expect(rowStage(received, true, undefined, path(6, 0, ''))).toEqual({ label: 'У клиента', tone: 'ok' })
+    expect(rowStage(received, true, undefined, path(0, 6, ''))).toEqual({ label: 'Передано клиенту', tone: 'ok', tip: 'Передано клиенту, ждёт приёмки' })
+  })
 })
 
 describe('clientStageNote', () => {
@@ -653,13 +666,16 @@ describe('lockedChange', () => {
     ({ sourceRow, locked, cells: { article: cell('', article, 'ok'), totalPairs: cell('', total, 'ok'), brand: cell('', 'Nike', 'ok') } })
   const rows = [row(2, 'A-1', '10'), row(3, 'A-2', '20', true)]
 
-  it('индекс строки с кодами, у которой сменилось значение артикула, размеров или количеств; иначе -1', () => {
+  it('индекс строки с кодами, у которой сменилось значение любой ячейки или которую удалили; иначе -1', () => {
     expect(lockedChange(rows, [rows[0], row(3, 'A-2', '21', true)])).toBe(1)
     expect(lockedChange(rows, [row(3, 'B', '20')])).toBe(1)
     expect(lockedChange(rows, [row(2, 'B', '11'), rows[1]])).toBe(-1)
-    // Другое поле, статус ячейки без смены значения и удаление строки.
-    expect(lockedChange(rows, [rows[0], { ...rows[1], cells: { ...rows[1].cells, brand: cell('', 'Adidas', 'fixed'), article: cell('', 'A-2', 'fixed') } }])).toBe(-1)
-    expect(lockedChange(rows, [rows[0]])).toBe(-1)
+    // Любое поле (и то, которого у строки не было) и удаление строки — изменение; статус ячейки без смены значения — нет.
+    expect(lockedChange(rows, [rows[0], { ...rows[1], cells: { ...rows[1].cells, brand: cell('', 'Adidas', 'fixed') } }])).toBe(1)
+    expect(lockedChange(rows, [rows[0], { ...rows[1], cells: { ...rows[1].cells, color: cell('', 'Белый', 'fixed') } }])).toBe(1)
+    expect(lockedChange(rows, [rows[0]])).toBe(1)
+    expect(lockedChange(rows, [rows[0], { ...rows[1], cells: { ...rows[1].cells, article: cell('', 'A-2', 'fixed') } }])).toBe(-1)
+    expect(lockedChange(rows, [row(3, 'A-2', '20', true)])).toBe(-1)
   })
 })
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -186,22 +187,31 @@ func TestSaveChangesMerge(t *testing.T) {
 	}
 }
 
-// Таблица целиком (SaveFile), а во время записи со строки сняли «Получена» и поставили наименование: повтор пишет снятый
-// статус, а не прочитанный раньше; клиент сохраняет и новое наименование. Заказ меняют три раза подряд — ConflictError.
+// Таблица целиком (SaveFile) с правкой строки 2, а во время записи со строки 1 сняли «Получена» и поставили наименование:
+// повтор пишет снятый статус, а не прочитанный раньше; клиент сохраняет и новое наименование. Заказ меняют три раза
+// подряд — ConflictError. Правка самой строки с кодами — ConflictError, ничего не записано: строка закрыта.
 func TestSaveFileStageRace(t *testing.T) {
 	received := shoeRow(1, nil)
 	received.Stage, received.Marks, received.BoxNo, received.Applied = StageReceived, 10, 7, true
+	white := map[string]Cell{"color": okCell("Белый", "Белый")}
 	for _, client := range []bool{false, true} {
 		for _, races := range []int{0, 1, 3} {
-			_, kinds := kindService(t, []Row{received}, nil, sonnet(nil), &fakeModel{name: "second"})
+			_, kinds := kindService(t, []Row{received, shoeRow(2, nil)}, nil, sonnet(nil), &fakeModel{name: "second"})
 			kinds.file.UpdatedAt = time.Now()
 			files := &raceFiles{kindFiles: kinds, races: races, other: func() {
 				row := shoeRow(1, map[string]Cell{nameField: okCell("Ботинки", "Ботинки")})
 				row.Stage, row.BoxNo = StageProcessing, 7
-				kinds.file.TableRows, _ = json.Marshal([]Row{row})
+				kinds.file.TableRows, _ = json.Marshal([]Row{row, shoeRow(2, nil)})
 			}}
 			svc := NewService(&memoryRepository{}, files, nil, slotSource(sonnet(nil), &fakeModel{name: "second"}, nil))
-			got, _, err := svc.SaveFile(t.Context(), 1, "Sheet1", []Row{shoeRow(1, map[string]Cell{"color": okCell("Белый", "Белый")})}, nil, client)
+			if races == 0 {
+				var conflict *ConflictError
+				_, _, err := svc.SaveFile(t.Context(), 1, "Sheet1", []Row{shoeRow(1, white), shoeRow(2, nil)}, nil, client)
+				if !errors.As(err, &conflict) || !strings.Contains(conflict.Message, "Строка 1 файла: коды уже выданы") || kinds.saves != 0 {
+					t.Errorf("клиент %v, правка строки с кодами: %v, записей %d", client, err, kinds.saves)
+				}
+			}
+			got, _, err := svc.SaveFile(t.Context(), 1, "Sheet1", []Row{shoeRow(1, nil), shoeRow(2, white)}, nil, client)
 			if races == 3 {
 				var conflict *ConflictError
 				if !errors.As(err, &conflict) || kinds.saves != 0 {
@@ -223,11 +233,11 @@ func TestSaveFileStageRace(t *testing.T) {
 					name = "Ботинки"
 				}
 			}
-			for _, row := range []Row{got[0], stored[0]} {
-				if row.Stage != stage || row.Marks != marks || row.Applied != (races == 0) || row.BoxNo != 7 ||
-					row.Cells["color"].Value != "Белый" || row.Cells[nameField].Value != name {
-					t.Errorf("клиент %v, гонок %d: статус %q, кодов %d, нанесены %v, коробка %d, цвет %q, наименование %q", client, races, row.Stage, row.Marks,
-						row.Applied, row.BoxNo, row.Cells["color"].Value, row.Cells[nameField].Value)
+			for _, rows := range [][]Row{got, stored} {
+				if row := rows[0]; row.Stage != stage || row.Marks != marks || row.Applied != (races == 0) || row.BoxNo != 7 ||
+					rows[1].Cells["color"].Value != "Белый" || row.Cells[nameField].Value != name {
+					t.Errorf("клиент %v, гонок %d: статус %q, кодов %d, нанесены %v, коробка %d, цвет строки 2 %q, наименование %q", client, races, row.Stage, row.Marks,
+						row.Applied, row.BoxNo, rows[1].Cells["color"].Value, row.Cells[nameField].Value)
 				}
 			}
 		}
@@ -274,7 +284,7 @@ func TestSaveChangesCases(t *testing.T) {
 		{"оба удалили одну", []Row{row(1, "ч"), row(3, "ч")}, []Row{row(1, "ч"), row(3, "ч")}, TableEdit{Removed: []int{2}}, "1:ч 3:ч"},
 		{"changed и removed вместе — удалена", start(), start(), TableEdit{Changed: []int{2}, Removed: []int{2}}, "1:ч 3:ч"},
 		{"строки changed нет в rows — остаётся", start(), []Row{row(1, "ч")}, TableEdit{Changed: []int{2}}, "1:ч 2:ч 3:ч"},
-		{"коды выданы и нанесены после открытия", []Row{marked, row(2, "ч"), row(3, "ч")}, []Row{row(1, "б"), row(2, "ч"), row(3, "ч")}, TableEdit{Changed: []int{1}}, "1:б+* 2:ч 3:ч"},
+		{"коды выданы и нанесены после открытия, правят другую строку", []Row{marked, row(2, "ч"), row(3, "ч")}, []Row{row(1, "ч"), row(2, "б"), row(3, "ч")}, TableEdit{Changed: []int{2}}, "1:ч+* 2:б 3:ч"},
 		{"статус сняли после открытия, присланный не действует", start(), []Row{row(1, "ч"), forged, row(3, "ч")}, TableEdit{Changed: []int{2}}, "1:ч 2:б 3:ч"},
 	} {
 		for races := range 2 { // 0 — другой сохранил раньше, 1 — во время записи
@@ -298,5 +308,40 @@ func TestSaveChangesCases(t *testing.T) {
 				t.Errorf("%s, гонок %d: ответ %s, сохранено %s (записей %d), ждали %s", tc.name, races, table(got), table(stored), kinds.saves, tc.want)
 			}
 		}
+	}
+}
+
+// Строка с кодами закрыта: другое значение любого поля — правка; другой статус того же значения, пустая ячейка, которой
+// не было, и расчёт правила (не ручная правка) — нет; клиенту скрытые от него поля не считаются.
+func TestCodesRowEdited(t *testing.T) {
+	human := func(value string) Cell { return Cell{Value: value, Status: StatusFixed, By: ByHuman} }
+	old := Row{Cells: map[string]Cell{"name": {Value: "Сапоги"}, "color": {Value: "Белый"}, "document": {Value: "ДС 1", By: "правило"}}}
+	for _, tc := range []struct {
+		name   string
+		key    string
+		cell   Cell
+		client bool
+		want   bool
+	}{
+		{"то же значение, другой статус", "color", human("Белый"), false, false},
+		{"другое значение", "color", Cell{Value: "Чёрный"}, false, true},
+		{"значение стёрто", "color", Cell{}, false, true},
+		{"новое поле пустое", "brand", Cell{}, false, false},
+		{"новое поле со значением", "brand", Cell{Value: "X"}, false, true},
+		{"расчёт правила другой", "document", Cell{Value: "ДС 2", By: "правило"}, false, false},
+		{"ручная правка поля правила", "document", human("ДС 2"), false, true},
+		{"сотрудник: наименование", "name", Cell{Value: "Туфли"}, false, true},
+		{"клиент: скрытое от него наименование", "name", Cell{Value: "Туфли"}, true, false},
+		{"клиент: своё поле", "color", Cell{Value: "Чёрный"}, true, true},
+	} {
+		next := Row{Cells: maps.Clone(old.Cells)}
+		next.Cells[tc.key] = tc.cell
+		if got := codesRowEdited(old, next, tc.client); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+	// Ручное значение поля правила не стереть: расчёт на его месте — другое значение.
+	if !codesRowEdited(Row{Cells: map[string]Cell{"document": human("ДС 1")}}, Row{Cells: map[string]Cell{"document": {Value: "ДС 1", By: "правило"}}}, false) {
+		t.Error("ручное значение поля правила заменено расчётом")
 	}
 }

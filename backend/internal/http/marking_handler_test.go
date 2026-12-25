@@ -54,6 +54,8 @@ type markingRepository struct {
 	beforeReturned func()
 	// beforeStages — вызывается в SaveMarkingStages перед сравнением updated_at (гонка в тестах); nil — нет.
 	beforeStages func()
+	// beforeSheet — вызывается в ReplaceMarkingSheet перед проверкой received_count (гонка в тестах); nil — нет.
+	beforeSheet func()
 	// boxNo — последний выданный номер коробки (marking_box_no_seq); 0 — ещё ни одного, первый — 15271.
 	boxNo int64
 	// codes — коды маркировки (marking_codes) по порядку id.
@@ -146,11 +148,13 @@ func (r *markingRepository) holder(file *repository.MarkingFile) *int64 {
 
 // noLogin — клиент заказа сам войти не может, как markingNoLogin репозитория.
 func (r *markingRepository) noLogin(file *repository.MarkingFile) bool {
-	if r.role(file.ClientID) != repository.RoleClient {
-		return false
-	}
-	user := r.users[*file.ClientID]
-	return user.DisabledAt != nil || strings.HasSuffix(user.Email, "@clients.invalid")
+	return file.ClientID != nil && r.userNoLogin(*file.ClientID)
+}
+
+// userNoLogin — сотрудник id — клиент и сам войти не может.
+func (r *markingRepository) userNoLogin(id int64) bool {
+	user := r.users[id]
+	return user.Role == repository.RoleClient && (user.DisabledAt != nil || strings.HasSuffix(user.Email, "@clients.invalid"))
 }
 
 // orderClient — клиент, которого markingServer заводит в users, а multipartRequest указывает клиентом заказа.
@@ -165,7 +169,7 @@ func (r *markingRepository) MarkingClients(context.Context) ([]repository.Markin
 	clients := []repository.MarkingClient{}
 	for _, id := range slices.Sorted(maps.Keys(r.users)) {
 		if user := r.users[id]; user.Role == repository.RoleClient && user.DisabledAt == nil {
-			clients = append(clients, repository.MarkingClient{ID: id, Name: r.userName(&id)})
+			clients = append(clients, repository.MarkingClient{ID: id, Name: r.userName(&id), NoLogin: r.userNoLogin(id)})
 		}
 	}
 	slices.SortStableFunc(clients, func(a, b repository.MarkingClient) int { return strings.Compare(a.Name, b.Name) })
@@ -469,14 +473,6 @@ func (r *markingRepository) MarkingRowsCodes(_ context.Context, fileID int64, ro
 	return codes, nil
 }
 
-func (r *markingRepository) DeleteMarkingCodes(_ context.Context, fileID int64, rows []int) error {
-	if r.shippedIn(fileID, func(c repository.MarkingCode) bool { return slices.Contains(rows, c.SourceRow) }) {
-		return repository.ErrMarkingCodesShipped
-	}
-	r.codes = slices.DeleteFunc(r.codes, func(c repository.MarkingCode) bool { return c.FileID == fileID && slices.Contains(rows, c.SourceRow) })
-	return nil
-}
-
 // MarkMarkingReturned — как транзакция репозитория: только если заказ на модерации, иначе ErrMarkingNotSent, и ни один его
 // код не в передаче — иначе ErrMarkingCodesShipped.
 // beforeReturned (если задан) выполняется перед проверкой — «пока шёл возврат».
@@ -553,10 +549,17 @@ func (r *markingRepository) SaveMarkingTable(_ context.Context, in *repository.M
 	return nil
 }
 
+// ReplaceMarkingSheet — как условный UPDATE репозитория: только пока у строк нет кодов.
 func (r *markingRepository) ReplaceMarkingSheet(_ context.Context, in *repository.MarkingFile) error {
+	if r.beforeSheet != nil {
+		r.beforeSheet()
+	}
 	file, err := r.file(in.ID)
 	if err != nil {
 		return err
+	}
+	if file.ReceivedCount > 0 {
+		return repository.ErrMarkingReceived
 	}
 	if r.shippedIn(in.ID, func(repository.MarkingCode) bool { return true }) {
 		return repository.ErrMarkingCodesShipped
@@ -1235,9 +1238,13 @@ func (r *markingRepository) MarkingCodePaths(_ context.Context, fileID, cargoID 
 		switch {
 		case r.waitsClient(c.Code):
 			path.ClientWaiting++
+			if r.otherRecipient(c) != "" {
+				path.OtherWaiting++
+			}
 		case r.handed[c.Code] != 0:
 			path.Handed++
 		}
+		path.Recipient = addName(path.Recipient, r.otherRecipient(c))
 		paths[c.SourceRow] = path
 	}
 	return paths, nil
@@ -1274,7 +1281,7 @@ func (r *markingRepository) MarkingRowsProgress(ctx context.Context, fileIDs []i
 			add(path.Importer, &count.Importer, &count.ImporterPart)
 			add(path.Circulated, &count.Circulated, &count.CirculatedPart)
 			add(path.Handed, &count.Handed, &count.HandedPart)
-			if path.ClientWaiting > 0 {
+			if path.ClientWaiting > path.OtherWaiting {
 				count.ClientWaiting++
 			}
 			if direct[row] == total[row] {
@@ -1852,6 +1859,43 @@ func TestMarkingClients(t *testing.T) {
 		server, _ := markingServer(role)
 		if response := markingGet(server, "/api/marking/clients"); response.Code != http.StatusForbidden {
 			t.Errorf("%s: %d %s", role, response.Code, response.Body.String())
+		}
+	}
+}
+
+// noLogin и ИИН/БИН клиентов — только импортёру, и ИИН/БИН — только из его собственных актов; администратору, модератору и
+// поставщику — лишь id и имя.
+func TestMarkingClientsImporterOnly(t *testing.T) {
+	repo, id := importerOrder(t)
+	repo.files[id].ClientID = new(shipClient)
+	repo.users = map[int64]repository.User{shipClient: {ID: shipClient, Name: "Тест Клиент", Role: repository.RoleClient}, shipStranger: {ID: shipStranger, Name: "Другой Клиент", Role: repository.RoleClient},
+		903: {ID: 903, Name: "Без входа", Email: "903@clients.invalid", Role: repository.RoleClient}}
+	importer := as(repo, shipImporter, repository.RoleImporter)
+	items := `[{"fileId":{file},"sourceRow":5,"count":1}]`
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, withDetails(operationBody(id, "", items))), http.StatusCreated)
+	decodeOperation(t, markingSend(importer, http.MethodPost, handOverPath, withAct(repo, operationBody(id, "", items))), http.StatusCreated)
+	repo.importerOperations = append(repo.importerOperations, repository.MarkingImporterOperation{ID: 3, ImporterID: shipImporter2, Kind: repository.MarkingOperationHandover,
+		Details: repository.JSON(`{"sellerBin":"123456789012","buyers":[{"clientId":1,"bin":"111111111111"},{"clientId":9,"bin":"987654321001"}]}`)})
+
+	const plain = `[{"id":903,"name":"Без входа"},{"id":9,"name":"Другой Клиент"},{"id":1,"name":"Тест Клиент"}]`
+	for _, tc := range []struct {
+		name string
+		id   int64
+		role string
+		want string
+	}{
+		{"импортёр", shipImporter, repository.RoleImporter, `[{"id":903,"name":"Без входа","noLogin":true},{"id":9,"name":"Другой Клиент"},{"id":1,"name":"Тест Клиент","bin":"987654321098"}]`},
+		{"другой импортёр", shipImporter2, repository.RoleImporter,
+			`[{"id":903,"name":"Без входа","noLogin":true},{"id":9,"name":"Другой Клиент","bin":"987654321001"},{"id":1,"name":"Тест Клиент","bin":"111111111111"}]`},
+		{"импортёр без актов", 77, repository.RoleImporter, `[{"id":903,"name":"Без входа","noLogin":true},{"id":9,"name":"Другой Клиент"},{"id":1,"name":"Тест Клиент"}]`},
+		{"администратор", 5, repository.RoleAdmin, plain},
+		{"модератор", 4, repository.RoleModerator, plain},
+		{"поставщик", 13, repository.RoleSupplier, plain},
+		// Роль, а не id: акты сотрудника, который был импортёром, администратору ИИН/БИН не открывают.
+		{"администратор, бывший импортёр", shipImporter, repository.RoleAdmin, plain},
+	} {
+		if response := markingGet(as(repo, tc.id, tc.role), "/api/marking/clients"); response.Code != http.StatusOK || response.Body.String() != tc.want {
+			t.Errorf("%s: %d %s, ждали %s", tc.name, response.Code, response.Body.String(), tc.want)
 		}
 	}
 }
@@ -2839,7 +2883,7 @@ func TestMarkingCheckedRows(t *testing.T) {
 	}
 
 	file := repo.files[id]
-	file.SentCount, file.ProcessingCount, file.ReceivedCount = 1, 1, 1
+	file.SentCount, file.ProcessingCount = 1, 1
 	changed := repository.MarkingFile{ID: id, Sheets: repository.JSON(`["Sheet1","Второй"]`), Sheet: "Второй", TableRows: repository.JSON("[]")}
 	if err := repo.ReplaceMarkingSheet(context.Background(), &changed); err != nil {
 		t.Fatal(err)
@@ -4176,6 +4220,23 @@ func valenkiRow(t *testing.T, kind, extra string) string {
 	return fullRows(t, `[{"sourceRow":2,"cells":{"upper":{"value":"Кожа","status":"ok"},"kind":{"value":"`+kind+`","status":"ok"},`+
 		`"child":{"value":"Нет","status":"ok"},"gender":{"value":"Женский","status":"ok"},"usage":{"value":"Зимняя обувь","status":"ok"},`+
 		`"sizes":{"value":"36-1","status":"ok"},"totalPairs":{"value":"1","status":"ok"},`+siteCellsJSON+extra+`}}]`)
+}
+
+// Заказ, где коды выдали, когда наименование для этого ещё не требовалось: строка с кодами закрыта, вписать в неё
+// наименование нельзя — «Заполнить по правилу» она не держит; пустое наименование строки без кодов — держит.
+func TestMarkingApplyRulesCodedRow(t *testing.T) {
+	server, repo := markingServer(repository.RoleAdmin)
+	id := addFile(t, repo, "заказ.xlsx", stagesRowsJSON(t), "")
+	decodeFile(t, stagesPut(server, id, `{"rows":[5],"stage":"received"}`), http.StatusOK)
+	setCells(t, repo, id, "name", map[int]string{5: "", 6: ""})
+	if response := markingSend(server, http.MethodPost, markingPath(id)+"/rules", ""); response.Code != http.StatusBadRequest ||
+		!strings.Contains(response.Body.String(), "Впишите наименование: пустых строк — 1") {
+		t.Errorf("пустое наименование строки без кодов: %d %s", response.Code, response.Body.String())
+	}
+	setCells(t, repo, id, "name", map[int]string{6: "Босоножки"})
+	if view := decodeFile(t, markingSend(server, http.MethodPost, markingPath(id)+"/rules", ""), http.StatusOK); !view.RulesApplied || len(repo.codes) != 6 {
+		t.Errorf("пустое наименование только в строке с кодами: rulesApplied %v, кодов %d", view.RulesApplied, len(repo.codes))
+	}
 }
 
 // «Заполнить по правилу» через HTTP. Новый файл — без отметки: rulesApplied false, столбцы правила пустые без подписи и

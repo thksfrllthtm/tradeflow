@@ -152,8 +152,17 @@ func (r *markingRepository) MarkingImporterStock(_ context.Context, importerID i
 // CreateMarkingImporterOperation — как транзакция репозитория: ключ этого вида занят — ErrMarkingShipmentKeyTaken;
 // каждой позиции — count самых ранних кодов строки у импортёра, доступных для шага (в оборот — не введённые, клиенту
 // — введённые и не переданные), shipmentID > 0 — только из этой накладной; не хватает — *MarkingStockShortError, ничего не записано.
-// Без details из базы читается пустое значение, как у настоящей базы с NULL.
-func (r *markingRepository) CreateMarkingImporterOperation(_ context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []repository.MarkingShipmentItem, details repository.JSON) (int64, error) {
+// Без details из базы читается пустое значение, как у настоящей базы с NULL. redirect — клиент заказа → покупатель: не
+// действующий клиент со входом или такого клиента у заказов нет — ErrMarkingRecipientGone.
+func (r *markingRepository) CreateMarkingImporterOperation(_ context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []repository.MarkingShipmentItem, details repository.JSON, redirect map[int64]int64) (int64, error) {
+	for client, to := range redirect {
+		if r.role(&to) != repository.RoleClient || r.userNoLogin(to) || !slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool {
+			file := r.files[item.FileID]
+			return file != nil && file.ClientID != nil && *file.ClientID == client
+		}) {
+			return 0, repository.ErrMarkingRecipientGone
+		}
+	}
 	if requestKey != "" {
 		if _, err := r.MarkingImporterOperationByKey(context.Background(), importerID, kind, requestKey); err == nil {
 			return 0, repository.ErrMarkingShipmentKeyTaken
@@ -204,7 +213,7 @@ func (r *markingRepository) CreateMarkingImporterOperation(_ context.Context, im
 	}
 	r.importerOperations = append(r.importerOperations, operation)
 	if kind == repository.MarkingOperationHandover {
-		return id, r.shipToClients(operation, items, picked)
+		return id, r.shipToClients(operation, items, picked, redirect)
 	}
 	return id, nil
 }
@@ -233,8 +242,8 @@ func (r *markingRepository) MarkingOrderClients(_ context.Context, fileIDs []int
 	return clients, nil
 }
 
-// handoverBins — как markingHandoverBins: ИИН/БИН из актов передач импортёра importerID, последний побеждает; 0 — продавец.
-func (r *markingRepository) handoverBins(importerID int64) (map[int64]string, error) {
+// MarkingHandoverBins — как SQL репозитория: ИИН/БИН из актов передач импортёра importerID, последний побеждает; 0 — продавец.
+func (r *markingRepository) MarkingHandoverBins(_ context.Context, importerID int64) (map[int64]string, error) {
 	bins := map[int64]string{}
 	for _, operation := range r.importerOperations {
 		if operation.ImporterID != importerID || operation.Kind != repository.MarkingOperationHandover || operation.Details == nil {
@@ -795,6 +804,128 @@ func TestMarkingImporterOperationActHTTP(t *testing.T) {
 	if byKey := decodeOperation(t, markingGet(importer, handOverPath+"/by-key/k1"), http.StatusOK); !reflect.DeepEqual(byKey.Act, want) {
 		t.Errorf("акт по ключу: %+v, ждали %+v", byKey.Act, want)
 	}
+}
+
+// Передача строк клиента заказа другому клиенту: ошибки — 400 с полем и текстом без записи; 201 — накладную видит и решает
+// покупатель (без названия чужого заказа), клиент заказа — нет, заказ остаётся за ним, покупателю закрыт. На странице
+// заказа получателя и число ждущих у него видят клиент заказа, импортёр, модератор и администратор; поставщик и логист —
+// ни одного из двух полей, ни до приёмки, ни после.
+func TestMarkingHandOverRedirectHTTP(t *testing.T) {
+	repo, id := importerOrder(t)
+	repo.files[id].ClientID = new(shipClient)
+	repo.users[903] = repository.User{ID: 903, Name: "Отключённый", Role: repository.RoleClient, DisabledAt: new(time.Now())}
+	repo.users[904] = repository.User{ID: 904, Name: "Без входа", Email: "904@clients.invalid", Role: repository.RoleClient}
+	importer, client, buyer := as(repo, shipImporter, repository.RoleImporter), as(repo, shipClient, repository.RoleClient), as(repo, shipStranger, repository.RoleClient)
+	items := `[{"fileId":{file},"sourceRow":5,"count":2}]`
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, withDetails(operationBody(id, "", items))), http.StatusCreated)
+	body := func(buyers string) string {
+		return strings.TrimSuffix(operationBody(id, "", items), "}") + `,"details":{"sellerBin":"123456789012","operationType":"Реализация","paperNumber":"","paperDate":"","buyers":[` + buyers + `]}}`
+	}
+	before := clientState(repo)
+	for _, tc := range []struct{ name, buyers, field, message string }{
+		{"вместо не клиента заказа", `{"clientId":1,"orderClientId":9,"bin":"987654321001"}`, "details.buyers", "Покупатели в заказах изменились: обновите страницу"},
+		{"без orderClientId", `{"clientId":9,"bin":"987654321001"}`, "details.buyers", "Покупатели в заказах изменились: обновите страницу"},
+		{"и сам, и другой", `{"clientId":1,"bin":"123456789012"},{"clientId":9,"orderClientId":1,"bin":"987654321001"}`, "details.buyers", "Покупатели в заказах изменились: обновите страницу"},
+		{"отключён", `{"clientId":903,"orderClientId":1,"bin":"987654321001"}`, "details.buyers.0.clientId", "Выберите действующего клиента"},
+		{"не клиент", `{"clientId":4,"orderClientId":1,"bin":"987654321001"}`, "details.buyers.0.clientId", "Выберите действующего клиента"},
+		{"ИИН/БИН", `{"clientId":9,"orderClientId":1,"bin":"98765432100"}`, "details.buyers.0.bin", "ИИН/БИН покупателя — 12 цифр"},
+		{"без входа", `{"clientId":904,"orderClientId":1,"bin":"987654321001"}`, "details.buyers", "Клиенту нельзя передать: он отключён или у него нет входа"},
+	} {
+		response := markingSend(importer, http.MethodPost, handOverPath, body(tc.buyers))
+		var out struct {
+			Error struct{ Message, Field string } `json:"error"`
+		}
+		json.Unmarshal(response.Body.Bytes(), &out)
+		if response.Code != http.StatusBadRequest || out.Error.Field != tc.field || out.Error.Message != tc.message {
+			t.Errorf("%s: %d %s, ждали 400, %s «%s»", tc.name, response.Code, response.Body.String(), tc.field, tc.message)
+		}
+	}
+	if clientState(repo) != before {
+		t.Error("отказ изменил операции или накладные")
+	}
+
+	created := decodeOperation(t, markingSend(importer, http.MethodPost, handOverPath, body(`{"clientId":9,"orderClientId":1,"name":"подмена","bin":"987654321001"}`)), http.StatusCreated)
+	if want := []marking.HandoverBuyer{{ClientID: shipStranger, Name: "Другой клиент", Bin: "987654321001", OrderClientID: shipClient}}; !reflect.DeepEqual(created.Act.Buyers, want) {
+		t.Errorf("покупатели в ответе: %+v, ждали %+v", created.Act.Buyers, want)
+	}
+	for name, server := range map[string]*Server{"покупатель": buyer, "импортёр": importer} {
+		if list := clientShipmentList(t, server); len(list) != 1 || list[0].ClientID != shipStranger || list[0].CodeCount != 2 || len(list[0].ItemList) != 1 ||
+			list[0].ItemList[0].Name != "Сапоги" || list[0].ItemList[0].FileName != "" {
+			t.Errorf("%s, накладные: %+v", name, list)
+		}
+	}
+	if list := clientShipmentList(t, client); len(list) != 0 {
+		t.Errorf("клиент заказа видит накладную другому: %+v", list)
+	}
+	for _, action := range []string{"accept", "reject"} {
+		if response := markingSend(client, http.MethodPost, clientShipmentPath(1, action), `{"note":"брак"}`); response.Code != http.StatusNotFound {
+			t.Errorf("клиент заказа, %s: %d %s", action, response.Code, response.Body.String())
+		}
+	}
+	if response := markingGet(buyer, markingPath(id)); response.Code != http.StatusNotFound {
+		t.Errorf("покупатель открыл чужой заказ: %d", response.Code)
+	}
+	if got := repo.files[id].ClientID; got == nil || *got != shipClient {
+		t.Errorf("клиент заказа: %v", got)
+	}
+	for name, server := range map[string]*Server{"клиент заказа": client, "импортёр": importer} {
+		list := markingList(t, server)
+		i := slices.IndexFunc(list, func(file repository.MarkingFileSummary) bool { return file.ID == id })
+		if i < 0 || list[i].ClientWaiting != 0 || list[i].CirculatedPart != 1 {
+			t.Errorf("%s, список заказов: %+v", name, list)
+		}
+	}
+	for _, row := range importerShipmentList(t, importer)[0].Progress {
+		if want := map[int]string{5: "Другой клиент", 6: ""}[row.SourceRow]; row.Recipient != want || row.ClientID != shipClient {
+			t.Errorf("progress строки %d: получатель %q, клиент %d", row.SourceRow, row.Recipient, row.ClientID)
+		}
+	}
+
+	// page — страница заказа каждой роли: waiting — сколько кодов ждут у покупателя, handed — сколько он принял.
+	page := func(name string, waiting, handed int) {
+		t.Helper()
+		for _, tc := range []struct {
+			role   string
+			id     int64
+			author string // роль создателя заказа (сотрудник 1), "" — заказ создал сам id
+			sees   bool
+		}{
+			{repository.RoleClient, shipClient, repository.RoleClient, true},
+			{repository.RoleImporter, shipImporter, repository.RoleClient, true},
+			{repository.RoleAdmin, 5, repository.RoleClient, true},
+			{repository.RoleModerator, 4, "", true},
+			{repository.RoleCargo, shipCargo, repository.RoleClient, false},
+			{repository.RoleSupplier, shipClient, repository.RoleSupplier, false},
+		} {
+			owner := repo.users[shipClient]
+			repo.files[id].CreatedBy = new(tc.id)
+			if tc.author != "" {
+				repo.files[id].CreatedBy = new(shipClient)
+				repo.users[shipClient] = repository.User{ID: shipClient, Name: owner.Name, Role: tc.author}
+			}
+			response := markingGet(as(repo, tc.id, tc.role), markingPath(id))
+			repo.files[id].CreatedBy, repo.users[shipClient] = new(shipClient), owner
+			if response.Code != http.StatusOK {
+				t.Errorf("%s, %s: %d %s", name, tc.role, response.Code, response.Body.String())
+				continue
+			}
+			want := repository.MarkingRowCodePath{Shipped: 3, Accepted: 3, Importer: 3, Circulated: 2, ClientWaiting: waiting, Handed: handed}
+			if tc.sees {
+				want.Recipient, want.OtherWaiting = "Другой клиент", waiting
+			}
+			if got := codePathOf(t, response)["5"]; got != want {
+				t.Errorf("%s, %s: %+v, ждали %+v", name, tc.role, got, want)
+			}
+			for _, secret := range []string{`"recipient"`, `"otherWaiting"`, "Другой клиент"} {
+				if !tc.sees && strings.Contains(response.Body.String(), secret) {
+					t.Errorf("%s, %s: в ответе есть %s", name, tc.role, secret)
+				}
+			}
+		}
+	}
+	page("ждут покупателя", 2, 0)
+	decodeClientShipment(t, markingSend(buyer, http.MethodPost, clientShipmentPath(1, "accept"), ""))
+	page("покупатель принял", 0, 2)
 }
 
 // ИИН/БИН для следующего акта: до первой передачи в списке накладных импортёра importerBin нет, clientBin пуст; после —

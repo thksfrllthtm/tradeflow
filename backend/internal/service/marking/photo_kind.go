@@ -154,7 +154,8 @@ func (s *Service) PhotoKinds(ctx context.Context, id int64) (*FileView, error) {
 	index := map[[sha256.Size]byte]int{}
 	for _, row := range rows {
 		photo := loaded.photos[row.SourceRow]
-		if photo == nil {
+		// Строка с кодами закрыта: её не оцениваем.
+		if photo == nil || row.Marks > 0 {
 			continue
 		}
 		candidate, ask := false, false
@@ -341,7 +342,7 @@ func applyPhotoKinds(rows []Row, groups []photoGroup, answers []map[string]*answ
 			}
 			for _, sourceRow := range group.sourceRows {
 				i, ok := bySource[sourceRow]
-				if !ok {
+				if !ok || rows[i].Marks > 0 { // коды выдали, пока шла оценка, — строка закрыта
 					continue
 				}
 				cell, ok := rows[i].Cells[field]

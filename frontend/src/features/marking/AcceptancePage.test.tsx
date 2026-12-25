@@ -9,12 +9,14 @@ import { AcceptancePage } from './AcceptancePage'
 import { ClientShipment, clientShipmentsApi } from './clientShipmentsApi'
 import { BillProgress, ImporterShipment, importerShipmentsApi } from './importerShipmentsApi'
 import { CirculationDetails, HandoverDetails, ImporterOperation, importerStockApi } from './importerStockApi'
+import { markingApi } from './markingApi'
 import { createdText } from './MarkingListPage'
 import { BillRows, Shipment, ShipmentItem, shipmentsApi } from './shipmentsApi'
 
 // «Приёмка»: импортёру — накладные от логистики, клиенту — от импортёра; таблица и подробности (?id=); логисту — только подробности. Сеть подменена; шапка с курсами валют не нужна — заглушка.
 vi.mock('./importerShipmentsApi', () => ({ importerShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), reject: vi.fn(), undo: vi.fn() } }))
 vi.mock('./importerStockApi', () => ({ importerStockApi: { circulate: vi.fn(), circulateByKey: vi.fn(), handOver: vi.fn(), handOverByKey: vi.fn() } }))
+vi.mock('./markingApi', () => ({ markingApi: { clients: vi.fn() } }))
 vi.mock('./clientShipmentsApi', () => ({ clientShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), reject: vi.fn() } }))
 vi.mock('./shipmentsApi', async (importOriginal) => ({ ...await importOriginal<typeof import('./shipmentsApi')>(), shipmentsApi: { shipments: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
@@ -58,6 +60,7 @@ beforeEach(() => {
   shipments.mockResolvedValue(list())
   billRows.mockResolvedValue({ fields: [], rows: [] })
   vi.mocked(clientShipmentsApi.rows).mockResolvedValue({ fields: [], rows: [] })
+  vi.mocked(markingApi.clients).mockResolvedValue([])
 })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
@@ -800,6 +803,20 @@ describe('Приёмка импортёра: шаги в таблице', () => 
     expect(pressed()).toEqual(['Все: 8'])
     expect(numbers()).toHaveLength(8)
   })
+
+  it('под статусом переданной — кому коды ушли (recipient), каждое имя один раз; получатель не известен или коды ещё пора передать — клиент заказа', async () => {
+    const own = { clientName: 'Тест Клиент', recipient: 'Другой Клиент' }
+    importerShipments.mockResolvedValue([
+      inWork(28, [part(1, { ...own, handed: 180 })]),
+      inWork(27, [part(1, { ...own, clientWaiting: 100 }), part(2, { ...own, clientWaiting: 40 }), part(3, { ...own, handed: 40, recipient: 'Третий Клиент' })]),
+      inWork(26, [part(1, { ...own, handed: 180, recipient: '' })]),
+      inWork(25, [part(1, { ...own, circulated: 100, handed: 80 })]),
+    ])
+    await openAt('/marking/importer-shipments')
+    expect([28, 27, 26, 25].map((id) => [badge(id), note(id)])).toEqual([
+      ['У клиента', 'Другой Клиент'], ['Ждёт клиента', 'Другой Клиент, Третий Клиент'], ['У клиента', 'Тест Клиент'], ['Передайте клиенту', 'Тест Клиент'],
+    ])
+  })
 })
 
 describe('Приёмка импортёра: занятость — общая у всех накладных', () => {
@@ -903,6 +920,15 @@ describe('Приёмка импортёра: оборот и передача н
     expect(headBadge()).toBeUndefined()
     // Что вернул клиент — у строки, сверху не повторяется.
     expect(notes()).toEqual(['Непринятые коды вернулись логистике.Не приехало: строка 6: 40 кодов; строка 7 целиком. Причина: «Не приехала».'])
+  })
+
+  it('под статусом переданной строки — кому коды ушли (recipient); часть ещё пора передать или получатель не известен — клиент заказа', async () => {
+    const own = { clientName: 'Тест Клиент', recipient: 'Другой Клиент' }
+    await at(inWork(25, [part(1, { ...own, clientWaiting: 10 }), part(2, { ...own, handed: 10 }), part(3, { ...own, circulated: 4, handed: 6 }), part(4, { ...own, handed: 10, recipient: '' }), part(5, { ...own, circulated: 10, recipient: '' })],
+      { items: [1, 2, 3, 4, 5].map((n) => item(5, n, 10)), codeCount: 50 }))
+    expect([1, 2, 3, 4, 5].map((n) => [stage(n)[0], ...rowNote(n)])).toEqual([
+      ['Ждёт клиента', 'Другой Клиент', false], ['У клиента', 'Другой Клиент', false], ['Передайте клиенту', 'Тест Клиент', false], ['У клиента', 'Тест Клиент', false], ['Передайте клиенту', 'Тест Клиент', false],
+    ])
   })
 
   describe('шаг с отмеченными строками', () => {

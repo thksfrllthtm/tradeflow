@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { Button } from '@/shared/components/Button/Button'
+import { CheckIcon, CloseIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Importer, importerShipmentsApi } from './importerShipmentsApi'
@@ -40,8 +41,8 @@ export function ClientDialog({ admin = false, withImporter = false, subtitle, ac
 
   return <Modal title={withImporter ? 'Клиент и импортёр' : 'Клиент заказа'} subtitle={subtitle} onClose={() => { if (!busy) onCancel() }} width={440}
     footer={<>
-      <Button variant="secondary" onClick={onCancel} disabled={busy}>Отмена</Button>
-      <Button type="submit" form="mkl-client-form" disabled={!ready} loading={busy}>{action}</Button>
+      <Button variant="secondary" icon={<CloseIcon />} onClick={onCancel} disabled={busy}>Отмена</Button>
+      <Button type="submit" form="mkl-client-form" icon={<CheckIcon />} disabled={!ready} loading={busy}>{action}</Button>
     </>}>
     {note && <p className="mk-marks-note">{note}</p>}
     <form id="mkl-client-form" onSubmit={submit}>

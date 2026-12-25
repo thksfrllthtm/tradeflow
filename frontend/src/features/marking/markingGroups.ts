@@ -273,15 +273,14 @@ export function remarkCells(remarks: MarkingRemark[]): Map<string, string[]> {
   return cells
 }
 
-// Поля, по которым выданы коды: у строки с кодами (locked) их значения не меняются.
-export const CODE_KEYS = ['article', 'sizes', 'boxes', 'pairsPerBox', 'totalPairs']
-// Индекс первой строки с кодами в rows, у которой в next (по sourceRow) другое значение такого поля; нет — -1. Удалённая
-// строка — не в счёт.
+// Строка с кодами (locked) закрыта целиком: индекс первой такой строки в rows, которой в next (по sourceRow) нет или у
+// которой там другое значение хоть одной ячейки; нет — -1. Статус и пометки ячейки — не изменение.
 export function lockedChange(rows: MarkingRow[], next: MarkingRow[]): number {
   const after = new Map(next.map((row) => [row.sourceRow, row]))
   return rows.findIndex((row) => {
-    const to = row.locked ? after.get(row.sourceRow) : undefined
-    return to !== undefined && to !== row && CODE_KEYS.some((key) => (to.cells[key]?.value ?? '') !== (row.cells[key]?.value ?? ''))
+    if (!row.locked) return false
+    const to = after.get(row.sourceRow)
+    return !to || (to !== row && Object.keys({ ...row.cells, ...to.cells }).some((key) => (to.cells[key]?.value ?? '') !== (row.cells[key]?.value ?? '')))
   })
 }
 
@@ -366,13 +365,17 @@ export type RowReject = { shipmentId: number; note: string; bySystem: boolean; m
 // полученной строки важнее всех этих шагов; приехало не всё (reject.missing) — «Приехало не всё N/всего», пока принятые коды у
 // логистики, дальше — обычный шаг; чего нет — в подсказке. Коды ждут приёмки клиентом — «Передано клиенту», целиком
 // «Передано клиенту, ждёт приёмки» — в подсказке: в плашке это три-четыре строки, а строки таблицы — одной высоты.
+// Переданы не клиенту заказа (path.recipient) — вместо «У клиента» и «Передано клиенту» — «Передано: имя получателя».
+// ponytail: строка, поделённая между клиентом заказа и другим получателем, подписана именем другого; понадобится — делить по числам с сервера
 export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySet<number>, path?: CodePath, reject?: RowReject): RowStage {
   if (row.stage === 'received') {
     if (reject?.bySystem) return { label: 'Отклонено системой', tone: 'error', tip: reject.note || undefined }
     if (reject && !reject.missing) return { label: 'Отклонено логистикой', tone: 'error', tip: reject.note ? `Причина: ${reject.note}` : undefined }
     const marks = row.marks ?? 0
+    const other = path?.recipient && `Передано: ${path.recipient}`
+    const given = other || 'Передано клиенту'
     const steps: [label: string, done: number, note?: string][] = path
-      ? [['У клиента', path.handed], ['Передано клиенту', path.clientWaiting ?? 0, 'Передано клиенту, ждёт приёмки'], ['Введено в оборот', path.circulated], ['У импортёра', path.importer], ['Принято логистикой', path.accepted], ['Отправлено логистике', path.shipped]]
+      ? [[other || 'У клиента', path.handed], [given, path.clientWaiting ?? 0, `${given}, ждёт приёмки`], ['Введено в оборот', path.circulated], ['У импортёра', path.importer], ['Принято логистикой', path.accepted], ['Отправлено логистике', path.shipped]]
       : []
     const step = steps.find(([, done]) => done > 0)
     if (reject?.missing && (!path || path.importer === 0)) return { label: `Приехало не всё ${path?.accepted ?? 0}/${marks}`, tone: 'warn', tip: reject.missing }

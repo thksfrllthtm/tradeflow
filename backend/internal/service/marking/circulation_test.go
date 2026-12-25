@@ -159,7 +159,7 @@ func (r *operationFiles) MarkingStockCells(context.Context, []int64, string) ([]
 	return nil, nil
 }
 
-func (r *operationFiles) CreateMarkingImporterOperation(_ context.Context, importerID int64, kind string, _ int64, requestKey string, items []repository.MarkingShipmentItem, details repository.JSON) (int64, error) {
+func (r *operationFiles) CreateMarkingImporterOperation(_ context.Context, importerID int64, kind string, _ int64, requestKey string, items []repository.MarkingShipmentItem, details repository.JSON, _ map[int64]int64) (int64, error) {
 	encoded, err := json.Marshal(items)
 	if err != nil {
 		return 0, err

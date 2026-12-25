@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button } from '@/shared/components/Button/Button'
+import { CheckIcon, RestoreIcon, TruckIcon } from '@/shared/components/icons'
 import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
@@ -114,7 +115,7 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
     <AppHeader user={user} section="marking" onLogout={onLogout} />
     <section className="directory-page mkl-page">
       <PageHead title="Маркировки" />
-      {loadError && <Alert action={<Button variant="secondary" size="sm" onClick={() => void load()}>Повторить</Button>}>{loadError}</Alert>}
+      {loadError && <Alert action={<Button variant="secondary" size="sm" icon={<RestoreIcon size={14} />} onClick={() => void load()}>Повторить</Button>}>{loadError}</Alert>}
       {!orders ? !loadError && <p className="loading-text">Загружаем…</p>
         : <section className="card mkl-card" aria-label="Заказы">
           <div className="mkl-card-head">
@@ -155,8 +156,8 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
                       <td className="mkl-state-col"><span className={`badge ${state.tone}`}>{state.label}</span></td>
                       {/* Щелчок по кнопке и рядом с ней не открывает заказ. */}
                       <td className="mkl-accept-col" onClick={(event) => event.stopPropagation()}>
-                        {action === 'take' && <Button size="sm" aria-label={`Принять заказ: ${bills.label}`} onClick={() => openAccept(order.fileId)}>Принять</Button>}
-                        {action === 'send' && <Button size="sm" aria-label={`Отправить заказ: ${bills.label}`} onClick={() => openSend(order)}>Отправить</Button>}
+                        {action === 'take' && <Button size="sm" icon={<CheckIcon size={14} />} aria-label={`Принять заказ: ${bills.label}`} onClick={() => openAccept(order.fileId)}>Принять</Button>}
+                        {action === 'send' && <Button size="sm" icon={<TruckIcon size={14} />} aria-label={`Отправить заказ: ${bills.label}`} onClick={() => openSend(order)}>Отправить</Button>}
                       </td>
                     </tr>
                   })}

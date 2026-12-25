@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { Button } from '@/shared/components/Button/Button'
+import { BanIcon, CheckIcon, CloseIcon, RestoreIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
@@ -87,12 +88,12 @@ export function MissingBoxesDialog({ title, shipmentId, rows, load, whole, head,
 
   return <Modal title={title} width={whole ? 560 : 440} onClose={close}
     footer={<>
-      <Button variant="secondary" disabled={busy} onClick={close}>Отмена</Button>
-      <Button variant={reject ? 'danger-solid' : 'primary'} disabled={!ready} loading={busy} onClick={accept}>{!loaded ? 'Принять' : reject ? 'Отклонить накладную'
+      <Button variant="secondary" icon={<CloseIcon />} disabled={busy} onClick={close}>Отмена</Button>
+      <Button variant={reject ? 'danger-solid' : 'primary'} icon={loaded && reject ? <BanIcon /> : <CheckIcon />} disabled={!ready} loading={busy} onClick={accept}>{!loaded ? 'Принять' : reject ? 'Отклонить накладную'
         : whole && !groups.every((group) => group.known) && gone.size === 0 ? 'Принять' : whole && gone.size === 0 ? `Принять ${formatRuNumber(total)} ${plural(total, 'коробку', 'коробки', 'коробок')}` : `Принять ${arrived} из ${total}`}</Button>
     </>}>
     {head && <div className="mk-missing-head">{head}</div>}
-    {loadError ? <Alert action={<Button variant="secondary" size="sm" onClick={() => setAttempt(attempt + 1)}>Повторить</Button>}>{loadError}</Alert>
+    {loadError ? <Alert action={<Button variant="secondary" size="sm" icon={<RestoreIcon size={14} />} onClick={() => setAttempt(attempt + 1)}>Повторить</Button>}>{loadError}</Alert>
       : !loaded ? <p className="mk-marks-note" role="status">Загружаем…</p>
       : <div className="mk-send">
         <p className="mk-marks-note">Снимите отметку с коробок, которые не приехали</p>

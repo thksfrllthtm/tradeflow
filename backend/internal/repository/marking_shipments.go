@@ -1027,7 +1027,9 @@ func (r *Repository) MarkingRowsShipped(ctx context.Context, fileID int64, rows 
 // передачи принята, cargo_accepted, или принята целиком передача — запас на код до 000096, как в MarkingStock;
 // ушедшие импортёру — тоже), Importer — у импортёра (в принятых им передачах от карго), Circulated — введено в
 // оборот. Каждое следующее — часть предыдущего. Из введённых в оборот: ClientWaiting — переданы клиенту и ждут его
-// приёмки, Handed — у клиента (принял накладную или передано без неё, markingHanded).
+// приёмки, Handed — у клиента (принял накладную или передано без неё, markingHanded). Recipient — имена получателей, которым
+// импортёр передал коды строки вместо клиента заказа (через «, »; логисту и поставщику сервис не отдаёт), OtherWaiting — сколько
+// из ClientWaiting ждут приёмки ими.
 type MarkingRowCodePath struct {
 	Shipped       int `json:"shipped"`
 	Accepted      int `json:"accepted"`
@@ -1035,34 +1037,51 @@ type MarkingRowCodePath struct {
 	Circulated    int `json:"circulated"`
 	ClientWaiting int `json:"clientWaiting"`
 	Handed        int `json:"handed"`
+
+	Recipient    string `json:"recipient,omitempty"`
+	OtherWaiting int    `json:"otherWaiting,omitempty"`
 }
 
 // markingHanded — условие «код у клиента» (c — marking_codes, k — его накладная клиенту, LEFT JOIN; параметр —
 // MarkingShipmentAccepted): передан и накладную принял клиент либо накладной нет (передан до 000098, принимать некому).
 const markingHanded = "c.handover_id IS NOT NULL AND (c.client_shipment_id IS NULL OR k.status = ?)"
 
+// markingRecipientName — имя получателя накладной клиенту k (kc — он в users), как в markingClientShipments.
+const markingRecipientName = "COALESCE(k.client_deleted_name, NULLIF(kc.name, ''), kc.email)"
+
+// markingOtherRecipient — условие «накладная k адресована не клиенту заказа f» (LEFT JOIN: накладной нет — ложно). Клиента
+// заказа удалили (f.client_id NULL, его накладные — с client_deleted_name у наследника) — его же накладные чужими не считаются.
+// ponytail: заказу удалённого клиента назначили нового — тот увидит прежнего как получателя; точный признак — колонка у накладной.
+const markingOtherRecipient = "k.id IS NOT NULL AND k.client_id IS DISTINCT FROM f.client_id AND NOT (f.client_id IS NULL AND k.client_deleted_name IS NOT NULL)"
+
 // MarkingCodePaths — по номеру строки заказа fileID путь её кодов (MarkingRowCodePath); строк без кодов в передачах
 // карго в карте нет. Отклонённые передачи (карго и импортёру) коды обнуляют — такие коды уже не в счёте. cargoID > 0 —
-// только коды логиста cargoID (cargoCodes), 0 — все.
+// только коды логиста cargoID (cargoCodes), 0 — все. Коды сначала считаются по строке, передачам и шагам, имена получателей
+// присоединяются к группам (как fillMarkingImporterProgress): string_agg(DISTINCT) по каждому коду — сортировка всех кодов заказа.
 func (r *Repository) MarkingCodePaths(ctx context.Context, fileID, cargoID int64) (map[int]MarkingRowCodePath, error) {
 	var rows []struct {
 		SourceRow int
 		MarkingRowCodePath
 	}
-	where, args := "", []any{MarkingShipmentAccepted, MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted, fileID}
+	where, args := "", []any{MarkingShipmentAccepted, MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted, MarkingShipmentSent, fileID}
 	if cargoID > 0 {
 		where, args = " AND c."+cargoCodes, append(args, cargoID)
 	}
-	err := r.db.WithContext(ctx).Raw(`SELECT c.source_row, count(*) AS shipped,
-			count(*) FILTER (WHERE c.cargo_accepted OR s.status = ?) AS accepted,
-			count(*) FILTER (WHERE i.status = ?) AS importer,
-			count(*) FILTER (WHERE c.circulation_id IS NOT NULL) AS circulated,
-			count(*) FILTER (WHERE k.status = ?) AS client_waiting,
-			count(*) FILTER (WHERE `+markingHanded+`) AS handed
-		FROM marking_codes c LEFT JOIN marking_shipments s ON s.id = c.shipment_id
+	err := r.db.WithContext(ctx).Raw(`SELECT c.source_row, sum(c.n)::bigint AS shipped,
+			COALESCE(sum(c.n) FILTER (WHERE c.cargo_accepted OR s.status = ?), 0)::bigint AS accepted,
+			COALESCE(sum(c.n) FILTER (WHERE i.status = ?), 0)::bigint AS importer,
+			COALESCE(sum(c.n) FILTER (WHERE c.circulation_id IS NOT NULL), 0)::bigint AS circulated,
+			COALESCE(sum(c.n) FILTER (WHERE k.status = ?), 0)::bigint AS client_waiting,
+			COALESCE(sum(c.n) FILTER (WHERE `+markingHanded+`), 0)::bigint AS handed,
+			COALESCE(string_agg(DISTINCT `+markingRecipientName+`, ', ') FILTER (WHERE `+markingOtherRecipient+`), '') AS recipient,
+			COALESCE(sum(c.n) FILTER (WHERE k.status = ? AND `+markingOtherRecipient+`), 0)::bigint AS other_waiting
+		FROM (SELECT c.file_id, c.source_row, c.shipment_id, c.cargo_accepted, c.importer_shipment_id, c.circulation_id, c.handover_id, c.client_shipment_id, count(*) AS n
+			FROM marking_codes c WHERE c.file_id = ? AND c.shipment_id IS NOT NULL`+where+`
+			GROUP BY c.file_id, c.source_row, c.shipment_id, c.cargo_accepted, c.importer_shipment_id, c.circulation_id, c.handover_id, c.client_shipment_id) c
+		JOIN marking_files f ON f.id = c.file_id LEFT JOIN marking_shipments s ON s.id = c.shipment_id
 		LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
 		LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
-		WHERE c.file_id = ? AND c.shipment_id IS NOT NULL`+where+`
+		LEFT JOIN users kc ON kc.id = k.client_id
 		GROUP BY c.source_row`, args...).Scan(&rows).Error
 	paths := make(map[int]MarkingRowCodePath, len(rows))
 	for _, row := range rows {
@@ -1075,7 +1094,7 @@ func (r *Repository) MarkingCodePaths(ctx context.Context, fileID, cargoID int64
 // Circulated, Handed) и часть кодов (…Part) — в передачах карго, приняты логистикой (cargo_accepted или принята целиком
 // передача — запас на код до 000096, как в MarkingStock; ушедшие импортёру — тоже), у импортёра (в принятых им
 // передачах от карго), введены в оборот, у клиента (markingHanded: ждущие его приёмки — ещё нет). ClientWaiting — строк, у
-// которых хоть один код ждёт приёмки клиентом. Direct — строк, все коды которых ушли импортёру без логистики
+// которых хоть один код ждёт приёмки клиентом заказа (переданные другому получателю — нет). Direct — строк, все коды которых ушли импортёру без логистики
 // (CreateMarkingDirectShipment); по кодам логиста — всегда 0.
 type MarkingRowsProgress struct {
 	Shipped, ShippedPart       int
@@ -1125,9 +1144,9 @@ func (r *Repository) MarkingRowsProgress(ctx context.Context, fileIDs []int64, c
 				count(*) FILTER (WHERE c.cargo_accepted OR cs.status = ?) AS accepted,
 				count(*) FILTER (WHERE i.status = ?) AS importer,
 				count(*) FILTER (WHERE c.circulation_id IS NOT NULL) AS circulated,
-				count(*) FILTER (WHERE k.status = ?) AS client_waiting,
+				count(*) FILTER (WHERE k.status = ? AND k.client_id = f.client_id) AS client_waiting,
 				count(*) FILTER (WHERE `+markingHanded+`) AS handed
-			FROM marking_codes c LEFT JOIN marking_shipments cs ON cs.id = c.shipment_id
+			FROM marking_codes c JOIN marking_files f ON f.id = c.file_id LEFT JOIN marking_shipments cs ON cs.id = c.shipment_id
 			LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
 			LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
 			WHERE c.shipment_id IS NOT NULL AND c.file_id IN ?`+where+` GROUP BY c.file_id, c.source_row) s

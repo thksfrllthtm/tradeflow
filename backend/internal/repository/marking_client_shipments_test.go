@@ -164,7 +164,7 @@ func TestMarkingClientShipment(t *testing.T) {
 		t.Fatalf("накладные после ввода в оборот: %d, %v", total, err)
 	}
 	items := []MarkingShipmentItem{item(c.ID, 5, 1), item(a.ID, 6, 2), item(none.ID, 5, 1), item(b.ID, 5, 1), item(off.ID, 5, 1), item(a.ID, 5, 2), item(other.ID, 5, 1), item(seeded.ID, 5, 1)}
-	op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "k1", items, nil)
+	op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "k1", items, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,14 +233,14 @@ func TestMarkingClientShipment(t *testing.T) {
 	}
 
 	if err := f.guarded(func() error {
-		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 1)}, nil)
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 1)}, nil, nil)
 		return err
 	}); !errors.Is(err, ErrMarkingShipmentKeyTaken) {
 		t.Errorf("тот же ключ: %v", err)
 	}
 	// Ждущие коды второй раз не передаются; нехватка — ни операции, ни накладной.
 	if err := f.guarded(func() error {
-		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "", []MarkingShipmentItem{item(a.ID, 5, 2)}, nil)
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "", []MarkingShipmentItem{item(a.ID, 5, 2)}, nil, nil)
 		return err
 	}); !errors.Is(err, ErrMarkingStockShort) {
 		t.Errorf("ждущие ещё раз: %v", err)
@@ -327,6 +327,165 @@ func TestMarkingClientShipment(t *testing.T) {
 		return repo.db.Exec(`UPDATE marking_codes SET handover_id = NULL WHERE client_shipment_id = ?`, again).Error
 	}); err == nil {
 		t.Error("CHECK пропустил накладную у непереданного кода")
+	}
+}
+
+// Переадресация: строки заказа уходят покупателю вместо клиента заказа — одной накладной с его собственными; название чужого
+// заказа в ней пусто, в операции импортёра — есть; клиент заказа прежний, накладной не видит и решить её не может. Путь
+// кодов: Recipient и OtherWaiting — только у переадресованных; ClientWaiting списка — только ждущие клиента заказа.
+func TestMarkingClientShipmentRedirect(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	client, buyer := f.user("client", "Тест Клиент", RoleClient), f.user("buyer", "Другой Клиент", RoleClient)
+	supplier, cargo, importer := f.user("supplier", "", RoleSupplier), f.user("cargo", "", RoleCargo), f.user("importer", "", RoleImporter)
+	a := f.clientOrder(supplier.ID, client.ID, cargo.ID, importer.ID, map[int]int{5: 3, 6: 1})
+	b := f.clientOrder(supplier.ID, buyer.ID, cargo.ID, importer.ID, map[int]int{5: 2})
+
+	details := JSON(fmt.Sprintf(`{"sellerBin":"123456789012","buyers":[{"clientId":%d,"name":"","bin":"987654321001","orderClientId":%d},{"clientId":%d,"name":"","bin":"987654321001"}]}`,
+		buyer.ID, client.ID, buyer.ID))
+	op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "",
+		[]MarkingShipmentItem{item(a.ID, 5, 2), item(b.ID, 5, 1)}, details, map[int64]int64{client.ID: buyer.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shipments := f.clientShipments(op)
+	if len(shipments) != 1 || shipments[0].ClientID != buyer.ID || shipments[0].ClientName != "Другой Клиент" || shipments[0].CodeCount != 3 || shipments[0].Status != MarkingShipmentSent {
+		t.Fatalf("накладные: %+v", shipments)
+	}
+	first := shipments[0].ID
+	names := func(items JSON) map[int64]string {
+		t.Helper()
+		var stored []MarkingShipmentItem
+		if err := json.Unmarshal(items, &stored); err != nil || len(stored) != 2 {
+			t.Fatalf("позиции %s: %v", items, err)
+		}
+		return map[int64]string{stored[0].FileID: stored[0].FileName, stored[1].FileID: stored[1].FileName}
+	}
+	if got := names(shipments[0].Items); !maps.Equal(got, map[int64]string{a.ID: "", b.ID: "заказ.xlsx"}) {
+		t.Errorf("названия заказов в накладной: %v", got)
+	}
+	operation, err := repo.MarkingImporterOperation(ctx, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := names(operation.Items); !maps.Equal(got, map[int64]string{a.ID: "заказ.xlsx", b.ID: "заказ.xlsx"}) {
+		t.Errorf("названия заказов в операции: %v", got)
+	}
+	if got := f.toClient(a.ID, 5); !slices.Equal(got, []int64{first, first, 0}) {
+		t.Errorf("коды строки 5: %v", got)
+	}
+	if file := f.read(a.ID); file.ClientID == nil || *file.ClientID != client.ID {
+		t.Errorf("клиент заказа: %v, ждали %d", file.ClientID, client.ID)
+	}
+	for user, want := range map[int64]int{client.ID: 0, buyer.ID: 1} {
+		if list, err := repo.MarkingClientShipments(ctx, user, false); err != nil || len(list) != want {
+			t.Errorf("список клиента %d: %+v, %v", user, list, err)
+		}
+	}
+	if err := f.guarded(func() error { return repo.AcceptMarkingClientShipment(ctx, first, client.ID, 0, nil, "") }); !errors.Is(err, ErrNotFound) {
+		t.Errorf("принимает клиент заказа: %v", err)
+	}
+	// ИИН/БИН — покупателя, а не клиента заказа.
+	if bins, err := repo.MarkingHandoverBins(ctx, importer.ID); err != nil || !maps.Equal(bins, map[int64]string{0: "123456789012", buyer.ID: "987654321001"}) {
+		t.Errorf("ИИН/БИН из акта: %v, %v", bins, err)
+	}
+
+	// check — путь строк 5 заказов a и b и сколько строк каждого ждут приёмки клиентом заказа.
+	check := func(name string, inA, inB MarkingRowCodePath, waitA, waitB int) {
+		t.Helper()
+		for id, want := range map[int64]MarkingRowCodePath{a.ID: inA, b.ID: inB} {
+			if got := f.codePaths(id)[5]; got != want {
+				t.Errorf("%s, путь: %+v, ждали %+v", name, got, want)
+			}
+		}
+		got, err := repo.MarkingRowsProgress(ctx, []int64{a.ID, b.ID}, 0)
+		if err != nil || got[a.ID].ClientWaiting != waitA || got[b.ID].ClientWaiting != waitB {
+			t.Errorf("%s, ждут клиента заказа: %d и %d, %v; ждали %d и %d", name, got[a.ID].ClientWaiting, got[b.ID].ClientWaiting, err, waitA, waitB)
+		}
+	}
+	check("переадресованы", MarkingRowCodePath{Shipped: 3, Accepted: 3, Importer: 3, Circulated: 3, ClientWaiting: 2, Recipient: "Другой Клиент", OtherWaiting: 2},
+		MarkingRowCodePath{Shipped: 2, Accepted: 2, Importer: 2, Circulated: 2, ClientWaiting: 1}, 0, 1)
+	f.handOver(importer.ID, item(a.ID, 5, 1), item(a.ID, 6, 1))
+	check("остаток — клиенту заказа", MarkingRowCodePath{Shipped: 3, Accepted: 3, Importer: 3, Circulated: 3, ClientWaiting: 3, Recipient: "Другой Клиент", OtherWaiting: 2},
+		MarkingRowCodePath{Shipped: 2, Accepted: 2, Importer: 2, Circulated: 2, ClientWaiting: 1}, 2, 1)
+	if got := f.codePaths(a.ID)[6]; got != (MarkingRowCodePath{Shipped: 1, Accepted: 1, Importer: 1, Circulated: 1, ClientWaiting: 1}) {
+		t.Errorf("путь строки 6, вся — клиенту заказа: %+v", got)
+	}
+	if err := repo.AcceptMarkingClientShipment(ctx, first, buyer.ID, 3, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	check("покупатель принял", MarkingRowCodePath{Shipped: 3, Accepted: 3, Importer: 3, Circulated: 3, ClientWaiting: 1, Handed: 2, Recipient: "Другой Клиент"},
+		MarkingRowCodePath{Shipped: 2, Accepted: 2, Importer: 2, Circulated: 2, Handed: 1}, 2, 0)
+}
+
+// Покупатель переадресации принять не может (без входа, отключён, не клиент, удалён) или заменяемого клиента у заказов нет —
+// ErrMarkingRecipientGone, не записано ничего: ни операции, ни накладных (и тому, кому можно), коды — в обороте.
+func TestMarkingClientShipmentRedirectRefused(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	client, second, buyer := f.user("client", "Тест Клиент", RoleClient), f.user("second", "", RoleClient), f.user("buyer", "Другой Клиент", RoleClient)
+	noEmail, disabled, moved := f.user("noemail", "", RoleClient), f.user("disabled", "", RoleClient), f.user("moved", "", RoleInvoicer)
+	heir, gone := f.user("heir", "", RoleAdmin), f.user("gone", "", RoleClient)
+	supplier, cargo, importer := f.user("supplier", "", RoleSupplier), f.user("cargo", "", RoleCargo), f.user("importer", "", RoleImporter)
+	if err := repo.db.Exec(`UPDATE users SET email = 'redirect-' || id || '@clients.invalid' WHERE id = ?`, noEmail.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.UpdateUser(ctx, disabled.ID, map[string]any{"disabled_at": time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.DeleteUser(ctx, gone.ID, heir.ID); err != nil {
+		t.Fatal(err)
+	}
+	a := f.clientOrder(supplier.ID, client.ID, cargo.ID, importer.ID, map[int]int{5: 2})
+	b := f.clientOrder(supplier.ID, second.ID, cargo.ID, importer.ID, map[int]int{5: 1})
+	none := f.clientOrder(supplier.ID, 0, cargo.ID, importer.ID, map[int]int{5: 1})
+	state := func() string {
+		t.Helper()
+		var counts [2]int64
+		for i, model := range []any{&MarkingImporterOperation{}, &MarkingClientShipment{}} {
+			if err := repo.db.Model(model).Where("importer_id = ?", importer.ID).Count(&counts[i]).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		out := fmt.Sprint(counts)
+		for _, id := range []int64{a.ID, b.ID, none.ID} {
+			circulated, handed := f.marks(id, 5)
+			out += fmt.Sprint(circulated, handed, f.toClient(id, 5))
+		}
+		return out
+	}
+	both := []MarkingShipmentItem{item(b.ID, 5, 1), item(a.ID, 5, 2)}
+	for _, tc := range []struct {
+		name     string
+		items    []MarkingShipmentItem
+		redirect map[int64]int64
+	}{
+		{"без входа", both, map[int64]int64{client.ID: noEmail.ID}},
+		{"отключён", both, map[int64]int64{client.ID: disabled.ID}},
+		{"не клиент", both, map[int64]int64{client.ID: moved.ID}},
+		{"удалён", both, map[int64]int64{client.ID: gone.ID}},
+		{"одному можно, другому нет", both, map[int64]int64{client.ID: buyer.ID, second.ID: noEmail.ID}},
+		{"вместо не клиента этих заказов", both, map[int64]int64{buyer.ID: client.ID}},
+		{"вместо клиента заказа не из передачи", []MarkingShipmentItem{item(a.ID, 5, 2)}, map[int64]int64{second.ID: buyer.ID}},
+		{"у заказа клиента нет", []MarkingShipmentItem{item(none.ID, 5, 1)}, map[int64]int64{client.ID: buyer.ID}},
+	} {
+		// Без guarded: он сам откатил бы записанное.
+		before := state()
+		id, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "", tc.items, nil, tc.redirect)
+		if !errors.Is(err, ErrMarkingRecipientGone) || id != 0 {
+			t.Errorf("%s: операция %d, %v, ждали ErrMarkingRecipientGone", tc.name, id, err)
+		}
+		if after := state(); after != before {
+			t.Errorf("%s: записано\nбыло  %s\nстало %s", tc.name, before, after)
+		}
+	}
+	// После отказов те же коды передаются.
+	op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "", both, nil, map[int64]int64{client.ID: buyer.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.clientShipments(op); len(got) != 2 || got[0].ClientID != second.ID || got[1].ClientID != buyer.ID {
+		t.Errorf("накладные после отказов: %+v", got)
 	}
 }
 
@@ -572,7 +731,7 @@ func TestMarkingReturnedByImporterShipment(t *testing.T) {
 		t.Helper()
 		id := f.shipImporter(cargo.ID, importer.ID, item(o.ID, 5, 2), item(o.ID, 6, 2))
 		must(repo.AcceptMarkingImporterShipment(ctx, id, importer.ID, 0, nil, ""))
-		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, id, "", []MarkingShipmentItem{item(o.ID, 5, 2), item(o.ID, 6, 2)}, nil)
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, id, "", []MarkingShipmentItem{item(o.ID, 5, 2), item(o.ID, 6, 2)}, nil, nil)
 		must(err)
 		return id
 	}
@@ -581,7 +740,7 @@ func TestMarkingReturnedByImporterShipment(t *testing.T) {
 	handOver := func(shipment int64, row, count int) int64 {
 		t.Helper()
 		time.Sleep(20 * time.Millisecond) // часы Windows идут шагами: передача — позже прошлого решения
-		op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, shipment, "", []MarkingShipmentItem{item(o.ID, row, count)}, nil)
+		op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, shipment, "", []MarkingShipmentItem{item(o.ID, row, count)}, nil, nil)
 		must(err)
 		stored, err := repo.MarkingImporterOperation(ctx, op)
 		must(err)
@@ -686,6 +845,10 @@ func TestDeleteUserMarkingClientShipments(t *testing.T) {
 	if got := f.handedStock(importer.ID, a.ID); got[5] != [3]int{2, 0, 1} {
 		t.Errorf("склад после удаления клиента: %v", got)
 	}
+	// Принятое удалённым клиентом заказа — по-прежнему «у клиента», а не «передано другому»: получателя в пути кодов нет.
+	if paths, err := repo.MarkingCodePaths(ctx, a.ID, 0); err != nil || paths[5].Recipient != "" || paths[5].OtherWaiting != 0 || paths[5].Handed != 1 {
+		t.Errorf("путь кодов после удаления клиента: %+v, %v", paths[5], err)
+	}
 	// Клиента в заказе больше нет (ON DELETE SET NULL) — передача без накладной.
 	if got := f.clientShipments(f.operate(importer.ID, MarkingOperationHandover, item(a.ID, 5, 1))); len(got) != 0 {
 		t.Errorf("накладная удалённому клиенту: %+v", got)
@@ -773,7 +936,7 @@ func TestCreateMarkingClientShipmentConcurrentClientLeft(t *testing.T) {
 		var ops [2]int64
 		send := func(n int, importer int64, items ...MarkingShipmentItem) func() error {
 			return func() (err error) {
-				ops[n], err = f.repo.CreateMarkingImporterOperation(f.ctx, importer, MarkingOperationHandover, 0, "", items, nil)
+				ops[n], err = f.repo.CreateMarkingImporterOperation(f.ctx, importer, MarkingOperationHandover, 0, "", items, nil, nil)
 				return err
 			}
 		}

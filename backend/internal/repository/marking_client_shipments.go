@@ -1,7 +1,8 @@
 package repository
 
 // Маркировки, приёмка клиентом: накладные кодов, переданных импортёром клиенту (миграция 000098). Создаёт их операция
-// handover (CreateMarkingImporterOperation) — каждому действующему клиенту заказов своя; принимать некому — накладной
+// handover (CreateMarkingImporterOperation) — каждому действующему клиенту заказов своя (или покупателю, которого
+// импортёр выбрал вместо клиента заказа; сам заказ остаётся за прежним клиентом); принимать некому — накладной
 // нет, коды сразу у клиента. Код в накладной sent — ждёт приёмки, в accepted — у клиента; отказ, недостача и отзыв
 // накладной импортёром возвращают коды импортёру в «введено в оборот» (clientCodesBack). Ошибки — общие с передачами
 // (marking_shipments.go): ErrMarkingShipmentDecided, ErrMarkingShipmentRowChanged, ErrMarkingShipmentRowMissing.
@@ -47,41 +48,58 @@ type MarkingClientShipment struct {
 
 func (MarkingClientShipment) TableName() string { return "marking_client_shipments" }
 
-// lockMarkingOrderClients — в транзакции tx по id заказов из items их действующие клиенты (marking_files.client_id, а не
-// создатель); клиента у заказа нет, он уже не клиент (удалён, сменил роль) или без входа (markingNoLogin: принять
-// накладную некому) — заказа в карте нет.
+// ErrMarkingRecipientGone — покупатель, выбранный вместо клиента заказа, принять накладную не может (удалён, отключён,
+// сменил роль, без входа), или клиента, чьи строки ему передают, у заказов уже нет: передача не создана.
+var ErrMarkingRecipientGone = errors.New("marking recipient is not an active client")
+
+// lockMarkingOrderClients — в транзакции tx по id заказов из items получатели их кодов: клиент заказа
+// (marking_files.client_id, а не создатель) или покупатель, которому его строки переадресованы (redirect: клиент заказа →
+// покупатель); foreign — заказы, чей получатель — не их клиент. Клиента у заказа нет, он уже не клиент (удалён, сменил
+// роль) или без входа (markingNoLogin: принять накладную некому) — заказа в карте нет; с покупателем переадресации то же —
+// ErrMarkingRecipientGone: коды не должны молча уйти мимо выбранного.
 //
-// Клиенты — KEY SHARE до конца транзакции, по id: одновременное отключение, смена роли или удаление (UpdateUser,
+// Получатели — KEY SHARE до конца транзакции, по id: одновременное отключение, смена роли или удаление (UpdateUser,
 // DeleteUser — FOR UPDATE на сотрудника) либо закончилось раньше — клиент здесь не найден, либо ждёт этой передачи и
 // отклоняет её накладную вместе с остальными ждущими приёмки.
-func lockMarkingOrderClients(tx *gorm.DB, items []MarkingShipmentItem) (map[int64]int64, error) {
+func lockMarkingOrderClients(tx *gorm.DB, items []MarkingShipmentItem, redirect map[int64]int64) (clients map[int64]int64, foreign map[int64]bool, err error) {
 	files := make([]int64, 0, len(items))
 	for _, item := range items {
 		files = append(files, item.FileID)
 	}
 	var orders []struct{ ID, ClientID int64 }
 	if err := tx.Raw(`SELECT id, client_id FROM marking_files WHERE id IN ? AND client_id IS NOT NULL`, files).Scan(&orders).Error; err != nil {
-		return nil, fmt.Errorf("read marking file clients: %w", err)
+		return nil, nil, fmt.Errorf("read marking file clients: %w", err)
+	}
+	for client := range redirect {
+		if !slices.ContainsFunc(orders, func(order struct{ ID, ClientID int64 }) bool { return order.ClientID == client }) {
+			return nil, nil, ErrMarkingRecipientGone
+		}
 	}
 	if len(orders) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ids := make([]int64, 0, len(orders))
-	for _, order := range orders {
-		ids = append(ids, order.ClientID)
+	foreign = map[int64]bool{}
+	for i, order := range orders {
+		if to, ok := redirect[order.ClientID]; ok {
+			orders[i].ClientID, foreign[order.ID] = to, true
+		}
+		ids = append(ids, orders[i].ClientID)
 	}
 	var active []int64
 	if err := tx.Raw(`SELECT u.id FROM users u WHERE u.id IN ? AND u.role = ? AND NOT `+markingNoLogin("u")+` ORDER BY u.id FOR KEY SHARE`, ids, RoleClient).
 		Scan(&active).Error; err != nil {
-		return nil, fmt.Errorf("lock marking clients: %w", err)
+		return nil, nil, fmt.Errorf("lock marking clients: %w", err)
 	}
-	clients := make(map[int64]int64, len(orders))
+	clients = make(map[int64]int64, len(orders))
 	for _, order := range orders {
 		if slices.Contains(active, order.ClientID) {
 			clients[order.ID] = order.ClientID
+		} else if foreign[order.ID] {
+			return nil, nil, ErrMarkingRecipientGone
 		}
 	}
-	return clients, nil
+	return clients, foreign, nil
 }
 
 // MarkingOrderClient — клиент заказа (marking_files.client_id): Name — имя или email.
@@ -102,9 +120,10 @@ func (r *Repository) MarkingOrderClients(ctx context.Context, fileIDs []int64) (
 }
 
 // createMarkingClientShipments — в транзакции tx накладные (sent) операции handover operation: каждому клиенту из
-// clients (заказ → клиент, lockMarkingOrderClients) — своя, с позициями его заказов из items. Возвращает по id заказа
-// id накладной; заказов без клиента в карте нет.
-func createMarkingClientShipments(tx *gorm.DB, operation MarkingImporterOperation, items []MarkingShipmentItem, clients map[int64]int64) (map[int64]int64, error) {
+// clients (заказ → получатель, lockMarkingOrderClients) — своя, с позициями его заказов из items; у позиций заказов
+// foreign (получатель — не клиент заказа) названия заказа нет: чужой заказ ему не показывается. Возвращает по id заказа
+// id накладной; заказов без получателя в карте нет.
+func createMarkingClientShipments(tx *gorm.DB, operation MarkingImporterOperation, items []MarkingShipmentItem, clients map[int64]int64, foreign map[int64]bool) (map[int64]int64, error) {
 	shipments := make(map[int64]int64, len(clients))
 	for _, client := range slices.Compact(slices.Sorted(maps.Values(clients))) {
 		shipment := MarkingClientShipment{OperationID: operation.ID, ImporterID: operation.ImporterID, ClientID: client, Status: MarkingShipmentSent,
@@ -112,6 +131,9 @@ func createMarkingClientShipments(tx *gorm.DB, operation MarkingImporterOperatio
 		var own []MarkingShipmentItem
 		for _, item := range items {
 			if clients[item.FileID] == client {
+				if foreign[item.FileID] {
+					item.FileName = ""
+				}
 				own = append(own, item)
 				shipment.CodeCount += item.Count
 			}

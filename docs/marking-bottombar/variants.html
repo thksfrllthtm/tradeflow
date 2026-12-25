@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Маркировки: нижняя строка заказа, варианты</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..600&family=JetBrains+Mono:wght@400..600&display=swap">
+<style>
+/* Макет, не код для вставки: цвета, размеры и шрифт взяты из frontend/src/shared/styles/base.css. */
+@font-face { font-family: "TF Digits"; font-weight: 400 600; src: url(https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbv2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKwBNntkaToggR7BYRbKPxDcwg.woff2) format("woff2"); unicode-range: U+0030-0039; size-adjust: 95%; }
+:root {
+  --tf-font: "Golos Text", system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+  --tf-num: "TF Digits", var(--tf-font);
+  --tf-bg: #f4f3ef; --tf-card: #fbfaf7; --tf-border: #e4e2da; --tf-border-inner: #e9e7e0; --tf-border-strong: #8a918c;
+  --tf-text: #1f2622; --tf-text-2: #4f5752; --tf-muted: #5b635e; --tf-chip: #efede6;
+  --tf-green: #1e5b3c; --tf-green-soft: #e6f0ea; --tf-green-border: #b8d3c1;
+  --tf-ok: #1c6b43; --tf-ok-bg: #eef7f1; --tf-ok-border: #bfdccb;
+  --tf-warn-text: #7a4e00; --tf-warn-bg: #fff3d6; --tf-warn-border: #f0d58a;
+  --tf-error: #a32626; --tf-info: #2c4f86; --tf-info-bg: #eef2fa;
+  --tf-shadow-1: 0 1px 2px rgba(23, 32, 27, .08); --tf-shadow-pop: 0 12px 32px rgba(23, 32, 27, .14);
+  --doc-bg: #ffffff; --doc-line: #dedcd3;
+}
+* { box-sizing: border-box; }
+html { background: var(--doc-bg); }
+body { margin: 0; font-family: var(--tf-font); font-size: 15px; line-height: 1.5; color: var(--tf-text); font-synthesis: none; -webkit-font-smoothing: antialiased; }
+::selection { background: var(--tf-green-soft); }
+svg.icon { flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ── Лист с вариантами ── */
+.doc { width: 1564px; margin: 0 auto; padding: 40px 32px 80px; }
+.doc h1 { margin: 0 0 8px; font-size: 26px; font-weight: 600; line-height: 1.25; text-wrap: balance; }
+.doc section { margin-top: 64px; }
+.doc section[hidden] { display: none; }
+.doc.solo { padding-top: 24px; padding-bottom: 32px; } .doc.solo > h1, .doc.solo > .lead { display: none; } .doc.solo section { margin-top: 0; }
+.doc h2 { margin: 0 0 6px; font-size: 20px; font-weight: 600; line-height: 1.25; }
+.doc .lead { max-width: 74ch; margin: 0 0 20px; color: var(--tf-text-2); }
+.doc .cap { display: flex; align-items: baseline; gap: 12px; margin: 20px 0 8px; color: var(--tf-text-2); font-size: 13px; }
+.doc .cap b { color: var(--tf-text); font-weight: 600; }
+.verdict { margin-left: auto; font-size: 13px; font-weight: 500; }
+.verdict.ok { color: var(--tf-ok); } .verdict.bad { color: var(--tf-error); }
+.notes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 48px; max-width: 1100px; margin: 20px 0 0; }
+.notes h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--tf-text-2); }
+.notes ul { margin: 0; padding-left: 18px; } .notes li { margin: 2px 0; }
+.problems { max-width: 74ch; margin: 16px 0 0; padding: 0; list-style: none; counter-reset: p; }
+.problems li { position: relative; margin: 6px 0; padding-left: 30px; counter-increment: p; }
+.problems li::before, .pin::after { content: counter(p); display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--tf-error); color: #fff; font: 600 12px/1 var(--tf-num); }
+.problems li::before { position: absolute; left: 0; top: 1px; }
+.pin { position: relative; display: inline-flex; align-items: center; }
+.pin::after { content: attr(data-n); position: absolute; left: -10px; top: -21px; z-index: 2; }
+.compare { width: 100%; max-width: 1100px; margin: 16px 0 0; border-collapse: collapse; font-size: 14px; }
+.compare th, .compare td { padding: 8px 12px; border-bottom: 1px solid var(--doc-line); text-align: left; vertical-align: top; }
+.compare th { color: var(--tf-text-2); font-size: 13px; font-weight: 600; }
+.compare td:first-child { font-weight: 600; white-space: nowrap; }
+.pick { max-width: 74ch; margin: 20px 0 0; }
+
+/* ── Кадр: страница заказа на ширине 1500 px (экран 1920 при масштабе 125 %) ── */
+.frame { display: flex; flex-direction: column; gap: 12px; width: 1500px; padding: 14px 16px 12px; border: 1px solid var(--doc-line); border-radius: 8px; background: var(--tf-bg); font-size: 13px; line-height: 18px; }
+.work { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; }
+.tcard, .side { border: 1px solid var(--tf-border); border-radius: 12px; background: var(--tf-card); overflow: hidden; }
+table.sheet { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.sheet th, .sheet td { height: 36px; padding: 0 10px; border-right: 1px solid var(--tf-border-inner); border-bottom: 1px solid var(--tf-border-inner); text-align: center; white-space: nowrap; }
+.sheet th { border-bottom-color: var(--tf-border); background: var(--tf-bg); font-size: 12px; font-weight: 600; }
+.sheet th:last-child, .sheet td:last-child { border-right: 0; }
+.sheet tbody tr:last-child td { border-bottom: 0; }
+.sheet .no { width: 48px; padding-left: 12px; color: var(--tf-muted); text-align: left; font-family: var(--tf-num); }
+.sheet .num { font-family: var(--tf-num); }
+.sheet td.rule { background: var(--tf-chip); } .sheet td.ai { background: var(--tf-info-bg); } .sheet td.fixed { background: var(--tf-ok-bg); }
+.sheet th .f { margin-left: 4px; color: var(--tf-muted); vertical-align: -2px; }
+.sheet td.band { height: 60px; padding: 0 0 0 13px; background: var(--tf-bg); text-align: left; }
+.band-in { display: flex; align-items: center; gap: 12px; color: var(--tf-text); }
+.band-icon { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--tf-ok-border); border-radius: 10px; background: var(--tf-ok-bg); color: var(--tf-ok); }
+.band-text { display: grid; gap: 1px; } .band-text b { font-size: 16px; font-weight: 600; } .band-text span { color: var(--tf-text-2); }
+.band-side { display: grid; grid-template-columns: auto auto; gap: 6px 8px; justify-content: center; width: 260px; margin-left: auto; color: var(--tf-text-2); }
+.band-side b { color: var(--tf-warn-text); font-weight: 600; }
+.band-side i { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--tf-border); }
+.side { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
+.side .seg { margin: 0 8px; } .side .seg button { flex: 1 1 auto; height: 30px; padding: 0 4px; font-size: 12px; }
+.side-body { flex: 1 1 auto; padding: 4px 12px; color: var(--tf-muted); }
+.side-foot { padding: 8px 12px; border-top: 1px solid var(--tf-border-inner); color: var(--tf-text-2); font-size: 12px; }
+
+/* ── Общие элементы интерфейса (как в приложении) ── */
+button { font: inherit; color: inherit; cursor: pointer; }
+.seg { display: flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--tf-border); border-radius: 8px; background: var(--tf-chip); }
+.seg button { display: inline-flex; align-items: center; justify-content: center; height: 22px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--tf-text-2); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.seg button.on { background: var(--tf-card); color: var(--tf-text); font-weight: 600; box-shadow: var(--tf-shadow-1); }
+.rows-btn { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid var(--tf-border); border-radius: 999px; background: var(--tf-card); color: var(--tf-text); font-size: 13px; font-weight: 500; line-height: 18px; white-space: nowrap; }
+.rows-btn.on { border-color: var(--tf-green); background: var(--tf-green-soft); }
+.rows-btn .n { color: var(--tf-muted); font-weight: 400; font-family: var(--tf-num); }
+.rows-btn svg { color: var(--tf-text-2); }
+.sw { display: inline-grid; flex: none; place-items: center; width: 12px; height: 12px; border: 1px solid var(--tf-border-inner); border-radius: 4px; background: var(--tf-card); }
+.sw.ask { background: var(--tf-warn-bg); border-color: var(--tf-warn-border); } .sw.fixed { background: var(--tf-ok-bg); border-color: var(--tf-ok-border); } .sw.ai { background: var(--tf-info-bg); border-color: #c5d3ea; } .sw.rule { background: var(--tf-chip); border-color: var(--tf-border); }
+.ibtn { display: inline-grid; flex: none; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 8px; background: transparent; color: var(--tf-text-2); }
+.link { padding: 0; border: 0; background: none; color: var(--tf-green); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.quiet { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px; border: 0; border-radius: 8px; background: transparent; color: var(--tf-text-2); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.trio { display: inline-flex; } .trio .sw + .sw { margin-left: -4px; }
+.chip { display: inline-flex; align-items: center; gap: 2px; min-width: 72px; padding: 0 2px 0 12px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: 13px; font-weight: 500; line-height: 24px; white-space: nowrap; }
+.chip > span { overflow: hidden; text-overflow: ellipsis; }
+.badge { display: inline-flex; align-items: center; min-height: 24px; padding: 2px 8px; border-radius: 999px; background: var(--tf-chip); color: var(--tf-text-2); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.saved { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; } .saved svg { color: var(--tf-ok); }
+.sep { flex: none; width: 1px; height: 16px; background: var(--tf-border); }
+.lbl { white-space: nowrap; }
+
+/* ── Нижняя строка ── */
+.bar { display: flex; flex: none; align-items: center; gap: 12px; min-height: 26px; color: var(--tf-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.bar > * { flex: none; }
+.bar .grp { display: inline-flex; align-items: center; gap: 8px; }
+.bar .end { display: flex; flex: 1 1 auto; align-items: center; justify-content: safe flex-end; gap: 12px; min-width: 0; overflow: clip; }
+.bar .end > * { flex: none; white-space: nowrap; }
+.bar .end > .chip { flex: 0 100 auto; }
+.bar .end > .auto { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bar.now .end { gap: 16px; } .bar.free .end { overflow: visible; }
+
+/* Вариант Б: панель в верхней части карточки таблицы */
+.tbar { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--tf-border); color: var(--tf-muted); }
+.tbar > * { flex: none; } .tbar .grow { flex: 1 1 auto; }
+.tbar .grp { display: inline-flex; align-items: center; gap: 8px; }
+
+/* Вариант В: меню «Вид» */
+.menu-fig { display: flex; align-items: flex-start; gap: 24px; }
+.menu { width: 268px; padding: 6px; border: 1px solid var(--tf-border); border-radius: 12px; background: var(--tf-card); box-shadow: var(--tf-shadow-pop); font-size: 14px; line-height: 20px; }
+.menu .mh { margin: 0; padding: 6px 10px 2px; color: var(--tf-muted); font-size: 12px; font-weight: 600; }
+.menu .item { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; }
+.menu .item.sel { background: var(--tf-chip); font-weight: 500; }
+.menu .item svg { color: var(--tf-green); } .menu .item .gap { width: 14px; }
+.menu hr { margin: 6px 0; border: 0; border-top: 1px solid var(--tf-border-inner); }
+.menu .leg { display: flex; align-items: center; gap: 8px; padding: 3px 10px; color: var(--tf-text-2); font-size: 13px; }
+.menu .leg .sw { width: 24px; height: 16px; } .menu .leg .sw.rem { color: var(--tf-warn-text); }
+.menu-fig p { max-width: 46ch; margin: 0; color: var(--tf-text-2); font-size: 13px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <path id="i-chev" d="M4 6l4 4 4-4"/><path id="i-chev-r" d="M6 3.5L10.5 8 6 12.5"/><path id="i-info" d="M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 7.5v3.5M8 5v.01"/>
+  <path id="i-close" d="M4 4l8 8M12 4l-8 8"/><path id="i-check" d="M3.5 8.5l3 3 6-7"/><path id="i-filter" d="M2.5 3.5h11L9.5 8.5v4l-3 1.5V8.5z"/>
+  <path id="i-truck" d="M3 11.5H1.5v-8h8v8M6 11.5h4M13 11.5h1.5V9l-2-2.5h-3M4.5 10a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3zM11.5 10a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3z"/>
+</defs></svg>
+
+<main class="doc">
+  <h1>Нижняя строка заказа в «Маркировках»: три варианта</h1>
+  <p class="lead">Во всех вариантах те же функции, что есть сейчас, новых нет: меняется только, где что стоит и как выглядит. Каждый вариант показан дважды: в спокойном состоянии и в самом загруженном. Ширина кадра 1500 px: это экран 1920 при масштабе 125 %, тот самый случай, из-за которого 8 декабря убрали фильтры-фишки.</p>
+
+  <section id="now">
+  <h2>Сейчас</h2>
+  <div class="cap"><b>Спокойное состояние</b> фильтров нет</div>
+  <div class="frame">
+    <div class="work" data-table="calm" data-side></div>
+    <div class="bar now free">
+      <span class="pin" data-n="1"><button class="rows-btn on"><span class="sw"></span>Строки: Все <span class="n">3</span><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-chev"/></svg></button></span>
+      <span class="pin" data-n="2"><button class="ibtn"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" stroke-width="1.5"><use href="#i-info"/></svg></button></span>
+      <span class="pin" data-n="3"><span class="grp"><span class="lbl">Порядок строк:</span><span class="seg"><button class="on">По накладным логистики</button><button>Как в файле Excel</button></span></span></span>
+      <span class="end">
+        <span class="pin" data-n="4"><span class="auto">Исправлено автоматически: 3</span></span>
+        <span class="badge">Черновик</span><span>Сохранено в 14:32</span>
+      </span>
+    </div>
+  </div>
+  <div class="cap"><b>Самое загруженное</b> фильтр строк, фильтр столбца, переключатель столбцов <span class="verdict bad">Не помещается: «Исправлено автоматически» пропадает, край справа обрезан</span></div>
+  <div class="frame">
+    <div class="work" data-table="busy" data-side></div>
+    <div class="bar now">
+      <button class="rows-btn on"><span class="sw fixed"></span>Строки: Правки человека <span class="n">1</span><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-chev"/></svg></button>
+      <button class="ibtn"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" stroke-width="1.5"><use href="#i-info"/></svg></button>
+      <span class="grp"><span class="lbl">Порядок строк:</span><span class="seg"><button class="on">По накладным логистики</button><button>Как в файле Excel</button></span></span>
+      <span class="end">
+        <button class="link">Столбцы: 4 с вопросами из 14</button>
+        <span class="chip"><span>Цвет: Чёрный</span><button class="ibtn"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-close"/></svg></button></span>
+        <span class="grp">Показано 1 из 3 строк <button class="link">Снять фильтр</button></span>
+        <span class="auto">Исправлено автоматически: 3</span>
+        <span class="badge">Черновик</span><span>Сохранено в 14:32</span>
+      </span>
+    </div>
+  </div>
+  <ol class="problems">
+    <li>Кнопка «Строки: Все» обведена зелёным, хотя фильтра нет. Зелёный читается как «что-то включено».</li>
+    <li>Значок без подписи: не видно, что за ним объяснение цветов ячеек.</li>
+    <li>Переключатель порядка с длинными подписями занимает 430 px, почти треть строки.</li>
+    <li>Управление видом слева и сведения о заказе справа набраны одинаково: серым, одним размером, без границ между группами. Взгляду не за что зацепиться.</li>
+  </ol>
+
+  </section>
+  <section id="a">
+  <h2>Вариант А. Та же строка, три группы</h2>
+  <p class="lead">Всё остаётся на месте. Строка делится чертой на «вид таблицы» и «сведения о заказе», подписи становятся короче, зелёный появляется только при включённом фильтре.</p>
+  <div class="cap"><b>Спокойное состояние</b></div>
+  <div class="frame">
+    <div class="work" data-table="calm" data-side></div>
+    <div class="bar">
+      <button class="rows-btn">Строки: все <span class="n">3</span><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-chev"/></svg></button>
+      <span class="grp"><span class="lbl">Порядок:</span><span class="seg"><button class="on">По накладным</button><button>Как в файле</button></span></span>
+      <span class="sep"></span>
+      <button class="quiet"><span class="trio"><span class="sw ask"></span><span class="sw fixed"></span><span class="sw ai"></span></span>Цвета ячеек</button>
+      <span class="end">
+        <span class="auto">Исправлено автоматически: 3</span>
+        <span class="sep"></span>
+        <span class="badge">Черновик</span><span class="saved"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-check"/></svg>Сохранено в 14:32</span>
+      </span>
+    </div>
+  </div>
+  <div class="cap"><b>Самое загруженное</b> <span class="verdict bad">Тесно: фишка фильтра и «Исправлено автоматически» сжаты до многоточия</span></div>
+  <div class="frame">
+    <div class="work" data-table="busy" data-side></div>
+    <div class="bar">
+      <button class="rows-btn on"><span class="sw fixed"></span>Строки: правки человека <span class="n">1</span><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-chev"/></svg></button>
+      <span class="grp"><span class="lbl">Порядок:</span><span class="seg"><button class="on">По накладным</button><button>Как в файле</button></span></span>
+      <span class="sep"></span>
+      <button class="quiet"><span class="trio"><span class="sw ask"></span><span class="sw fixed"></span><span class="sw ai"></span></span>Цвета ячеек</button>
+      <span class="end">
+        <button class="link">Столбцы: 4 с вопросами из 14</button>
+        <span class="chip"><span>Цвет: Чёрный</span><button class="ibtn"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-close"/></svg></button></span>
+        <span class="grp">1 из 3 строк <button class="link">Снять фильтр</button></span>
+        <span class="sep"></span>
+        <span class="auto">Исправлено автоматически: 3</span>
+        <span class="sep"></span>
+        <span class="badge">Черновик</span><span class="saved"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-check"/></svg>Сохранено в 14:32</span>
+      </span>
+    </div>
+  </div>
+  <div class="notes">
+    <div><h3>Что даёт</h3><ul><li>Привычки не меняются: всё там же.</li><li>Зелёный снова значит «фильтр включён».</li><li>Самая маленькая правка: подписи и стили.</li></ul></div>
+    <div><h3>Чем платим</h3><ul><li>Строка по-прежнему одна на всё, при 125 % в загруженном состоянии тесно.</li><li>Меняются подписи: «По накладным» вместо «По накладным логистики», «Как в файле» вместо «Как в файле Excel».</li></ul></div>
+  </div>
+
+  </section>
+  <section id="b">
+  <h2>Вариант Б. Управление над таблицей, сведения под ней</h2>
+  <p class="lead">Так делают в большинстве современных таблиц: то, чем управляют, стоит сверху, откуда начинается взгляд; то, что просто читают, лежит внизу тихой строкой. Две короткие строки вместо одной перегруженной.</p>
+  <div class="cap"><b>Спокойное состояние</b></div>
+  <div class="frame">
+    <div class="work" data-table="calm" data-side data-tbar="calm"></div>
+    <div class="bar">
+      <span>3 строки</span><span class="sep"></span><span>Исправлено автоматически: 3</span><span class="sep"></span><button class="quiet"><span class="trio"><span class="sw ask"></span><span class="sw fixed"></span><span class="sw ai"></span></span>Цвета ячеек</button>
+      <span class="end"><span class="badge">Черновик</span><span class="saved"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-check"/></svg>Сохранено в 14:32</span></span>
+    </div>
+  </div>
+  <div class="cap"><b>Самое загруженное</b> <span class="verdict ok">Помещается</span></div>
+  <div class="frame">
+    <div class="work" data-table="busy" data-side data-tbar="busy"></div>
+    <div class="bar">
+      <span>Показано 1 из 3 строк</span><span class="sep"></span><span>Исправлено автоматически: 3</span><span class="sep"></span><button class="quiet"><span class="trio"><span class="sw ask"></span><span class="sw fixed"></span><span class="sw ai"></span></span>Цвета ячеек</button>
+      <span class="end"><span class="badge">Черновик</span><span class="saved"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-check"/></svg>Сохранено в 14:32</span></span>
+    </div>
+  </div>
+  <div class="notes">
+    <div><h3>Что даёт</h3><ul><li>Помещается при 125 %: ничего не сжато и не обрезано.</li><li>Фильтры и их фишки стоят вместе, рядом с заголовками столбцов, к которым относятся.</li><li>Если появятся новые настройки вида, место для них уже есть.</li></ul></div>
+    <div><h3>Чем платим</h3><ul><li>Таблица теряет 40 px высоты: на одну строку меньше на экране.</li><li>Самая большая правка: меняется расположение, переписываются проверки нижней строки.</li><li>Люди привыкли искать фильтр внизу.</li></ul></div>
+  </div>
+
+  </section>
+  <section id="c">
+  <h2>Вариант В. В строке только главное</h2>
+  <p class="lead">Порядок строк и объяснение цветов нужны реже, чем фильтр, поэтому уходят под одну кнопку «Вид». В строке остаются фильтр и сведения о заказе.</p>
+  <div class="cap"><b>Спокойное состояние</b></div>
+  <div class="frame">
+    <div class="work" data-table="calm" data-side></div>
+    <div class="bar">
+      <button class="rows-btn">Строки: все <span class="n">3</span><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-chev"/></svg></button>
+      <button class="rows-btn">Вид<svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-chev"/></svg></button>
+      <span class="end">
+        <span class="auto">Исправлено автоматически: 3</span>
+        <span class="sep"></span>
+        <span class="badge">Черновик</span><span class="saved"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-check"/></svg>Сохранено в 14:32</span>
+      </span>
+    </div>
+  </div>
+  <div class="cap"><b>Самое загруженное</b> <span class="verdict ok">Помещается с запасом</span></div>
+  <div class="frame">
+    <div class="work" data-table="busy" data-side></div>
+    <div class="bar">
+      <button class="rows-btn on"><span class="sw fixed"></span>Строки: правки человека <span class="n">1</span><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-chev"/></svg></button>
+      <button class="rows-btn">Вид<svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-chev"/></svg></button>
+      <span class="chip"><span>Цвет: Чёрный</span><button class="ibtn"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-close"/></svg></button></span>
+      <span class="grp">1 из 3 строк <button class="link">Снять фильтр</button></span>
+      <span class="end">
+        <button class="link">Столбцы: 4 с вопросами из 14</button>
+        <span class="sep"></span>
+        <span class="auto">Исправлено автоматически: 3</span>
+        <span class="sep"></span>
+        <span class="badge">Черновик</span><span class="saved"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-check"/></svg>Сохранено в 14:32</span>
+      </span>
+    </div>
+  </div>
+  <div class="cap"><b>Кнопка «Вид» нажата</b> меню открывается над строкой, поверх таблицы</div>
+  <div class="menu-fig">
+    <div class="menu">
+      <div class="mh">Порядок строк</div>
+      <div class="item sel"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" stroke-width="1.71"><use href="#i-check"/></svg>По накладным логистики</div>
+      <div class="item"><span class="gap"></span>Как в файле Excel</div>
+      <hr>
+      <div class="mh">Цвета ячеек</div>
+      <div class="leg"><span class="sw ask"></span>Вопрос: нужен ответ</div>
+      <div class="leg"><span class="sw fixed"></span>Человек или расчёт</div>
+      <div class="leg"><span class="sw ai"></span>ИИ</div>
+      <div class="leg"><span class="sw rule"></span>По правилу</div>
+      <div class="leg"><span class="sw"></span>Из файла или словарь</div>
+      <div class="leg"><span class="sw rem"><svg class="icon" width="12" height="12" viewBox="0 0 16 16" stroke-width="2"><use href="#i-info"/></svg></span>Замечание проверки</div>
+    </div>
+    <p>Внутри то, что сейчас стоит в строке: переключатель порядка и объяснение цветов. Подписи порядка остаются полными, как сейчас: в меню для них хватает места, менять слова не нужно.</p>
+  </div>
+  <div class="notes">
+    <div><h3>Что даёт</h3><ul><li>На экране меньше всего: две кнопки слева, сведения справа.</li><li>Помещается при 125 % с запасом, высота таблицы та же.</li><li>Фишки фильтров стоят рядом с кнопкой фильтра, а не на другом краю.</li></ul></div>
+    <div><h3>Чем платим</h3><ul><li>Сменить порядок строк: два щелчка вместо одного.</li><li>Какой порядок включён, в строке не написано. Это видно по самой таблице: есть полосы накладных или нет.</li></ul></div>
+  </div>
+
+  </section>
+  <section id="cmp">
+  <h2>Сравнение</h2>
+  <table class="compare">
+    <thead><tr><th></th><th>При масштабе 125 %</th><th>Высота таблицы</th><th>Сменить порядок строк</th><th>Объём правки</th></tr></thead>
+    <tbody>
+      <tr><td>А. Три группы</td><td>Тесно: подписи сжимаются</td><td>Как сейчас</td><td>1 щелчок</td><td>Малый</td></tr>
+      <tr><td>Б. Сверху и снизу</td><td>Помещается</td><td>Минус 40 px</td><td>1 щелчок</td><td>Большой</td></tr>
+      <tr><td>В. Только главное</td><td>Помещается с запасом</td><td>Как сейчас</td><td>2 щелчка</td><td>Средний</td></tr>
+    </tbody>
+  </table>
+  <p class="pick"><b>Что выбрал бы я: вариант В.</b> Он единственный и помещается при 125 %, и не отнимает высоту у таблицы. Цена: порядок строк меняется в два щелчка. Я исхожу из того, что его переключают редко; какой он сейчас, видно по самой таблице: есть полосы накладных или нет. Если порядок переключают часто, тогда вариант А.</p>
+  </section>
+</main>
+
+<script>
+// Таблица и боковая панель одинаковы во всех кадрах: собираются один раз, чтобы варианты отличались только строкой.
+const use = (id, size = 14) => `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 16 16" stroke-width="${24 / size}"><use href="#${id}"/></svg>`
+const head = ['Артикул', 'Вид обуви', 'Материал верха', 'Материал подошвы', 'Цвет', 'Размеры', 'Пар']
+const rows = [
+  ['KD-2291', 'Кроссовки', ['Текстиль', 'rule'], 'ЭВА', ['Чёрный', 'fixed'], '40–45', '120'],
+  ['KD-2305', 'Ботинки', ['Натуральная кожа', 'rule'], 'ТЭП', 'Коричневый', ['39–44', 'ai'], '60'],
+  ['KD-2318', 'Сандалии', ['Искусственная кожа', 'rule'], 'Резина', 'Бежевый', '36–41', '96'],
+]
+const cell = (value, at) => { const [text, tone] = Array.isArray(value) ? value : [value, '']; return `<td class="${tone}${at > 4 ? ' num' : ''}">${text}</td>` }
+const table = (state) => {
+  const shown = state === 'busy' ? rows.slice(0, 1) : rows
+  return `<table class="sheet"><thead><tr><th class="no">№</th>${head.map((title) => `<th>${title}<span class="f">${use('i-filter', 12)}</span></th>`).join('')}<th style="width:144px">Статус</th><th style="width:116px">Операции</th></tr></thead><tbody>
+    <tr><td class="band" colspan="${head.length + 3}"><div class="band-in">${use('i-chev')}<span class="band-icon">${use('i-truck', 20)}</span>
+      <span class="band-text"><b>Логистика «Алатау Карго»</b><span>Накладная № 48 от 22.12.2026 · 3 строки, 276 кодов</span></span>
+      <span class="band-side"><b>Ждёт приёмки</b><span>0 из 3</span><i></i></span></div></td></tr>
+    ${shown.map((row, at) => `<tr><td class="no">${at + 1}</td>${row.map(cell).join('')}<td><span class="badge">У логистики</span></td><td></td></tr>`).join('')}</tbody></table>`
+}
+const tbar = (state) => state === 'calm'
+  ? `<div class="tbar"><button class="rows-btn">Строки: все <span class="n">3</span>${use('i-chev')}</button>
+      <span class="grp"><span class="lbl">Порядок:</span><span class="seg"><button class="on">По накладным</button><button>Как в файле</button></span></span>
+      </div>`
+  : `<div class="tbar"><button class="rows-btn on"><span class="sw fixed"></span>Строки: правки человека <span class="n">1</span>${use('i-chev')}</button>
+      <span class="chip"><span>Цвет: Чёрный</span><button class="ibtn">${use('i-close')}</button></span><button class="link">Снять фильтр</button>
+      <span class="sep"></span><span class="grp"><span class="lbl">Порядок:</span><span class="seg"><button class="on">По накладным</button><button>Как в файле</button></span></span>
+      <span class="grow"></span><button class="link">Столбцы: 4 с вопросами из 14</button></div>`
+const side = `<aside class="side"><div class="seg"><button>Вопросы</button><button class="on">Строка</button><button>Замечания</button><button>Передачи</button></div>
+  <div class="side-body">Выберите ячейку в таблице</div><div class="side-foot">Скрыть панель</div></aside>`
+// ?only=a — на странице один раздел (для снимка в screens/).
+const only = new URLSearchParams(location.search).get("only")
+if (only) { document.querySelector(".doc").classList.add("solo"); for (const part of document.querySelectorAll(".doc section")) part.hidden = part.id !== only }
+for (const work of document.querySelectorAll('.work')) {
+  work.innerHTML = `<div class="tcard">${work.dataset.tbar ? tbar(work.dataset.tbar) : ''}${table(work.dataset.table)}</div>${side}`
+}
+</script>
+</body>
+</html>

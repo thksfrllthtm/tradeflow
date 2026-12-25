@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { Button } from '@/shared/components/Button/Button'
-import { BoxIcon, TruckIcon } from '@/shared/components/icons'
+import { BoxIcon, CloseIcon, TruckIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
@@ -113,8 +113,8 @@ export function SendDialog({ fileId, items: initial, unapplied = [], shipped = [
   const places = cargos && (direct ? [...cargos, { id: DIRECT, name: 'Себе, без логистики' }] : cargos)
   return <Modal title={toImporter ? 'Отправить импортёру' : direct ? 'Отправить коды' : 'Отправить логистике'} width={440} onClose={close}
     footer={<>
-      <Button variant="secondary" disabled={sending} onClick={close}>Отмена</Button>
-      <Button loading={sending} disabled={cargoId === null || items.length === 0} onClick={() => void send()}>Отправить</Button>
+      <Button variant="secondary" icon={<CloseIcon />} disabled={sending} onClick={close}>Отмена</Button>
+      <Button icon={<TruckIcon />} loading={sending} disabled={cargoId === null || items.length === 0} onClick={() => void send()}>Отправить</Button>
     </>}>
     {loadError ? <p className="mk-marks-note">{loadError}</p> : !places ? <p className="mk-marks-note" role="status">Загружаем…</p>
       : places.length === 0 ? <p className="mk-marks-note">{toImporter ? 'Нет импортёров' : 'Нет логистики'}</p>

@@ -224,9 +224,9 @@ func (r *markingRepository) MarkingImporterShipmentByKey(_ context.Context, carg
 }
 
 // MarkingImporterShipments — как в репозитории: Progress — только здесь, у принятой — по строке на позицию с id и ИИН/БИН
-// клиента (числа — в тесте репозитория), у остальных — пустой; ИИН/БИН — из актов (handoverBins).
-func (r *markingRepository) MarkingImporterShipments(_ context.Context, importerID int64) ([]repository.MarkingImporterShipment, error) {
-	bins, err := r.handoverBins(importerID)
+// клиента (числа — в тесте репозитория), у остальных — пустой; ИИН/БИН — из актов (MarkingHandoverBins).
+func (r *markingRepository) MarkingImporterShipments(ctx context.Context, importerID int64) ([]repository.MarkingImporterShipment, error) {
+	bins, err := r.MarkingHandoverBins(ctx, importerID)
 	if err != nil {
 		return nil, err
 	}
@@ -245,6 +245,11 @@ func (r *markingRepository) MarkingImporterShipments(_ context.Context, importer
 					row := repository.MarkingImporterProgress{FileID: item.FileID, SourceRow: item.SourceRow}
 					if file := r.files[item.FileID]; file != nil && file.ClientID != nil {
 						row.ClientID, row.ClientBin = *file.ClientID, bins[*file.ClientID]
+					}
+					for _, code := range r.codes {
+						if k := r.clientShipped[code.Code]; k != 0 && r.importerShipped[code.Code] == shipment.ID && code.FileID == item.FileID && code.SourceRow == item.SourceRow {
+							row.Recipient = addName(row.Recipient, r.userName(&r.clientShipments[k-1].ClientID))
+						}
 					}
 					shipment.Progress = append(shipment.Progress, row)
 				}
@@ -397,7 +402,7 @@ func (r *markingRepository) MarkingImporterShipmentCodes(_ context.Context, id i
 
 // importerShipmentKeys, importerProgressKeys, cargoStockKeys — ключи ответов по контракту; progress — только в списке импортёра.
 var (
-	importerProgressKeys = []string{"accepted", "circulated", "clientAccepts", "clientBin", "clientId", "clientName", "clientWaiting", "fileId", "handed", "returned", "sourceRow"}
+	importerProgressKeys = []string{"accepted", "circulated", "clientAccepts", "clientBin", "clientId", "clientName", "clientWaiting", "fileId", "handed", "recipient", "returned", "sourceRow"}
 	importerShipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "codeCount", "createdAt", "decidedAt", "direct", "id", "importerDeleted", "importerId",
 		"importerName", "items", "note", "rejectedBySystem", "status", "undoable"}
 	cargoStockKeys = []string{"accepted", "acceptedBy", "article", "atCargo", "clientName", "fileCreatedAt", "fileId", "fileName", "name", "sent", "sentTo", "sizes", "sourceRow"}

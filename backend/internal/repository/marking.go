@@ -113,7 +113,7 @@ type MarkingFileSummary struct {
 	CirculatedPart int `json:"circulatedPart" gorm:"-"`
 	Handed         int `json:"handed" gorm:"-"`
 	HandedPart     int `json:"handedPart" gorm:"-"`
-	// ClientWaiting — строк, у которых коды (все или часть) ждут приёмки клиентом; колонки нет, заполняет сервис
+	// ClientWaiting — строк, у которых коды (все или часть) ждут приёмки клиентом заказа; колонки нет, заполняет сервис
 	// (MarkingRowsProgress), клиенту, пока маркировки не открыты, — 0.
 	ClientWaiting int `json:"clientWaiting" gorm:"-"`
 	// Direct — строк, у которых все коды ушли импортёру без логистики (CreateMarkingDirectShipment); колонки нет, заполняет
@@ -307,16 +307,20 @@ func (r *Repository) MarkingRowsApplied(ctx context.Context, fileIDs []int64) (m
 	return counts, err
 }
 
-// MarkingClient — клиент в выборе клиента заказа: имя (или email).
+// MarkingClient — клиент в выборе клиента заказа и получателя передачи: имя (или email). NoLogin — сам войти не может
+// (markingNoLogin): передать ему коды нельзя. Bin — его ИИН/БИН из последнего акта импортёра, который спрашивает
+// (MarkingHandoverBins); колонки нет, заполняет сервис, остальным — пусто.
 type MarkingClient struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	NoLogin bool   `json:"noLogin,omitempty"`
+	Bin     string `json:"bin,omitempty" gorm:"-"`
 }
 
 // MarkingClients — действующие (не заблокированные) аккаунты с ролью client по имени, как MarkingCargos.
 func (r *Repository) MarkingClients(ctx context.Context) ([]MarkingClient, error) {
 	clients := []MarkingClient{}
-	err := r.db.WithContext(ctx).Table("users").Select("id, COALESCE(NULLIF(name, ''), email) AS name").
+	err := r.db.WithContext(ctx).Table("users").Select("id, COALESCE(NULLIF(name, ''), email) AS name, "+markingNoLogin("users")+" AS no_login").
 		Where("role = ? AND disabled_at IS NULL", RoleClient).Order("name, id").Scan(&clients).Error
 	return clients, err
 }
@@ -438,6 +442,8 @@ var (
 	ErrMarkingChanged = errors.New("marking file changed")
 	// ErrMarkingSent — заказ отправлен на модерацию, а сохраняет клиент: ничего не записано.
 	ErrMarkingSent = errors.New("marking file sent for moderation")
+	// ErrMarkingReceived — лист меняют, а у строк заказа есть коды (received_count > 0): ничего не записано.
+	ErrMarkingReceived = errors.New("marking file has received rows")
 )
 
 // updateMarkingFileOnSheet — изменить колонки файла, только если его лист всё ещё sheet (условие в самом UPDATE) и
@@ -538,24 +544,40 @@ func (r *Repository) saveMarkingTable(ctx context.Context, file *MarkingFile, wi
 // ReplaceMarkingSheet — таблица, разобранная заново по другому листу: проверка, счётчики этапов, отметка правила и
 // доступ клиента к маркировкам сбрасываются; закреплённый заказ снимается с модерации как возвращённый на доработку
 // (returned_at — сейчас): иначе импортёр, который его ведёт, потерял бы его из виду (MarkingFiles), а незакреплённому
-// отметка не нужна — заказ сотрудника с ней не открыл бы маркировки без новой отправки (markingMarksReady); коды строк прежнего листа удаляются той же транзакцией (статусы, поставленные между записью и удалением,
-// иначе остались бы без кодов). Коды в передаче карго — ErrMarkingCodesShipped, ничего не записано.
+// отметка не нужна — заказ сотрудника с ней не открыл бы маркировки без новой отправки (markingMarksReady). Только пока
+// ни у одной строки нет кодов (received_count = 0, условие в самом UPDATE: разбор листа долгий, коды могли выдать за это
+// время) — иначе ErrMarkingReceived, ничего не записано.
 func (r *Repository) ReplaceMarkingSheet(ctx context.Context, file *MarkingFile) error {
 	return markingCodesShipped(r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return (&Repository{db: tx}).replaceMarkingSheet(ctx, file) }))
 }
 
-// replaceMarkingSheet — записи ReplaceMarkingSheet в r.db (внутри транзакции); файла нет — ErrNotFound, коды не трогаются.
+// replaceMarkingSheet — записи ReplaceMarkingSheet в r.db (внутри транзакции); не записано: файла нет — ErrNotFound,
+// иначе — ErrMarkingReceived. Кодов у заказа без строк «Получена» нет, удаление — на случай расхождения счётчика с
+// кодами: коды прежнего листа не должны достаться строкам нового.
 func (r *Repository) replaceMarkingSheet(ctx context.Context, file *MarkingFile) error {
-	if err := r.updateMarkingFile(ctx, file.ID, map[string]any{
+	now := time.Now()
+	result := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ? AND received_count = 0", file.ID).Updates(map[string]any{
 		"sheets": file.Sheets, "sheet": file.Sheet, "table_rows": file.TableRows,
 		"row_count": file.RowCount, "ready_count": file.ReadyCount, "ask_count": file.AskCount,
 		"remarks": JSON("[]"), "remark_count": 0, "check_count": 0, "check_ai": JSON("{}"),
 		"checked_at": nil, "checked_count": 0, "checked_rows": nil,
 		"sent_count": 0, "processing_count": 0, "received_count": 0, "rejected_count": 0, "rules_applied_at": nil,
 		"marks_opened_at": nil,
-		"returned_at":     gorm.Expr("CASE WHEN sent_count > 0 AND assignee_id IS NOT NULL THEN ? ELSE returned_at END", time.Now()),
-	}); err != nil {
-		return err
+		"returned_at":     gorm.Expr("CASE WHEN sent_count > 0 AND assignee_id IS NOT NULL THEN ? ELSE returned_at END", now),
+		"updated_at":      now,
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		var found []int64
+		if err := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ?", file.ID).Pluck("id", &found).Error; err != nil {
+			return err
+		}
+		if len(found) == 0 {
+			return ErrNotFound
+		}
+		return ErrMarkingReceived
 	}
 	if err := r.db.WithContext(ctx).Where("file_id = ?", file.ID).Delete(&MarkingCode{}).Error; err != nil {
 		return fmt.Errorf("delete marking codes of previous sheet: %w", err)

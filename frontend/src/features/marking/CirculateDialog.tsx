@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { Button } from '@/shared/components/Button/Button'
+import { CloseIcon, CycleIcon, EditIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { CirculationLine, GoodsRow, circulationDetails, countryName, declarationParts, goodsRows, missingFields, rowsDocument } from './circulation'
@@ -75,9 +76,9 @@ export function CirculateDialog({ open, id, lines, busy, error, onClose, onSubmi
       {error && <Alert className="mk-circ-error">{error}</Alert>}
       <p className={conflict || missing.length > 0 ? 'mk-circ-left warn' : 'mk-circ-left'} role="status">{conflict ? 'Строки с разными документами вместе ввести нельзя.'
         : missing.length > 0 ? `Осталось заполнить: ${missing.join(', ')}` : 'Отменить ввод в оборот нельзя, приёмку после него — тоже.'}</p>
-      {!conflict && missing.length > 0 && <Button variant="secondary" disabled={busy} onClick={fillSample}>Заполнить для пробы</Button>}
-      <Button variant="secondary" disabled={busy} onClick={close}>Отмена</Button>
-      <Button loading={busy} disabled={conflict || missing.length > 0} onClick={() => onSubmit(details)}>Ввести в оборот <span className="mk-bill-count">· {codesText(codes)}</span></Button>
+      {!conflict && missing.length > 0 && <Button variant="secondary" icon={<EditIcon />} disabled={busy} onClick={fillSample}>Заполнить для пробы</Button>}
+      <Button variant="secondary" icon={<CloseIcon />} disabled={busy} onClick={close}>Отмена</Button>
+      <Button icon={<CycleIcon />} loading={busy} disabled={conflict || missing.length > 0} onClick={() => onSubmit(details)}>Ввести в оборот <span className="mk-bill-count">· {codesText(codes)}</span></Button>
     </>}>
     <fieldset className="mk-circ" disabled={busy}>
       <div className="mk-circ-main">

@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/shared/components/Button/Button'
-import { CheckIcon } from '@/shared/components/icons'
+import { CheckIcon, SaveIcon } from '@/shared/components/icons'
 import { MarkingRow } from './markingApi'
 import { RuleChoice, SizeLine, badSize, filledLines, lineError, missingLines } from './ruleFill'
 
@@ -82,7 +82,7 @@ export function SizeLinesEditor({ rows, initial, targets, query, onSave, onClear
     {bad >= 0 && <span id={`${id}-error`} role="alert" className="field-error">{lineError(lines[bad])}</span>}
     <div className="mk-pop-line-acts">
       <button type="button" className="button-link" onClick={add}>+ Добавить размер</button>
-      <Button onClick={save}>Сохранить</Button>
+      <Button icon={<SaveIcon />} onClick={save}>Сохранить</Button>
     </div>
   </div>
 }

@@ -20,8 +20,9 @@ export type CirculationDetails = {
 }
 
 // С чем коды передают клиенту — акт приёма-передачи: ИИН/БИН продавца (импортёра) и покупателей — по одной записи на каждого
-// клиента заказов; номер и дата (ГГГГ-ММ-ДД) бумажного документа могут быть пустыми.
-export type HandoverDetails = { sellerBin: string; operationType: string; paperNumber: string; paperDate: string; buyers: { clientId: number; bin: string }[] }
+// клиента заказов: clientId — кому передать, orderClientId — клиент заказа, чьи строки ему уходят (передают ему самому — поля
+// нет); номер и дата (ГГГГ-ММ-ДД) бумажного документа могут быть пустыми.
+export type HandoverDetails = { sellerBin: string; operationType: string; paperNumber: string; paperDate: string; buyers: { clientId: number; orderClientId?: number; bin: string }[] }
 
 // Операция из ответа сервера: нет состава (null) — пустой состав.
 const operationOf = (item: ImporterOperation): ImporterOperation => ({ ...item, items: item.items ?? [] })

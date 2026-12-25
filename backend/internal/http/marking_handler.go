@@ -105,9 +105,15 @@ func (s *Server) listMarkingFiles(c *gin.Context) {
 	c.JSON(http.StatusOK, items)
 }
 
-// markingClients — [{"id","name"}]: из кого выбирают клиента заказа.
+// markingClients — [{"id","name","noLogin","bin"}]: из кого выбирают клиента заказа и получателя передачи; noLogin и bin —
+// только импортёру: noLogin — только true (у клиента нет входа, передать ему нельзя), bin — ИИН/БИН клиента из его же
+// последнего акта (нет — поля нет).
 func (s *Server) markingClients(c *gin.Context) {
-	clients, err := s.marking.Clients(c.Request.Context())
+	var importerID int64
+	if user := currentUser(c); user.Role == repository.RoleImporter {
+		importerID = user.ID
+	}
+	clients, err := s.marking.Clients(c.Request.Context(), importerID)
 	if err != nil {
 		markingError(c, err)
 		return

@@ -22,7 +22,8 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 }
 
 export function Button({ variant = 'primary', size = 'md', icon, loading, loadingText, className, disabled, children, type = 'button', ...rest }: ButtonProps) {
-  const classes = cx(variantClass(variant), size !== 'md' && size, className) || undefined
+  // Значок рядом с подписью — в строку с промежутком (.with-icon), класс на месте вызова не нужен.
+  const classes = cx(variantClass(variant), size !== 'md' && size, Boolean(icon) && 'with-icon', className) || undefined
   const idle = <>{icon}{children}</>
   return <button {...rest} type={type} className={classes} disabled={disabled || loading} aria-busy={loading || undefined}>
     {loading === undefined ? idle : <span className="btn-swap">

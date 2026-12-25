@@ -40,9 +40,10 @@ func setValue(row *marking.Row, key, value string) {
 	row.Cells[key] = cell
 }
 
-// Строка с выданными кодами: артикул, размеры и количества не меняются — 409, ничего не записано; та же таблица, статус
-// ячейки, другие поля и эти же поля строки без кодов — сохраняются. locked — в ответах у строк с кодами (клиенту — и при
-// закрытых маркировках), в базе его нет, присланный не действует.
+// Строка с выданными кодами закрыта целиком: значение любой ячейки не меняется — 409, ничего не записано (в поле правила
+// — правка человека; расчёт по правилу правкой не считается); та же таблица, статус ячейки и правки строки без кодов —
+// сохраняются. locked — в ответах у строк с кодами (клиенту — и при закрытых маркировках), в базе его нет, присланный не
+// действует.
 func TestMarkingLockedRow(t *testing.T) {
 	repo, id := markedOrder(t)
 	importer, client := as(repo, 2, repository.RoleImporter), as(repo, 1, repository.RoleClient)
@@ -55,11 +56,20 @@ func TestMarkingLockedRow(t *testing.T) {
 	refused := func(name string, server *Server, message, key string) {
 		t.Helper()
 		before, codes := *repo.files[id], len(repo.codes)
-		body := tableBody(t, server, id, func(rows map[int]*marking.Row) { setValue(rows[5], key, "77") })
-		response := markingSend(server, http.MethodPut, markingPath(id), body)
-		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Строка 5 файла: коды уже выданы") ||
-			!strings.Contains(response.Body.String(), message) || !reflectEqualFile(before, *repo.files[id]) || len(repo.codes) != codes {
-			t.Errorf("%s, %s: %d %s", name, key, response.Code, response.Body.String())
+		body := tableBody(t, server, id, func(rows map[int]*marking.Row) {
+			setValue(rows[5], key, "77")
+			if key == "document" { // поле правила: правка — только с пометкой человека
+				cell := rows[5].Cells[key]
+				cell.Status, cell.By = marking.StatusFixed, marking.ByHuman
+				rows[5].Cells[key] = cell
+			}
+		})
+		for _, body := range []string{body, body[:len(body)-1] + `,"changed":[5]}`} { // таблица целиком и только изменённая строка (так шлёт сайт)
+			response := markingSend(server, http.MethodPut, markingPath(id), body)
+			if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Строка 5 файла: коды уже выданы") ||
+				!strings.Contains(response.Body.String(), message) || !reflectEqualFile(before, *repo.files[id]) || len(repo.codes) != codes {
+				t.Errorf("%s, %s: %d %s", name, key, response.Code, response.Body.String())
+			}
 		}
 	}
 	saved := func(name string, server *Server, change func(rows map[int]*marking.Row)) {
@@ -76,7 +86,7 @@ func TestMarkingLockedRow(t *testing.T) {
 	}
 
 	locked("импортер", decodeMarks(t, markingGet(importer, markingPath(id))))
-	for _, key := range []string{"article", "sizes", "boxes", "pairsPerBox", "totalPairs"} {
+	for _, key := range []string{"article", "sizes", "boxes", "pairsPerBox", "totalPairs", "name", "color", "brand", "document"} {
 		refused("импортер", importer, "Сначала снимите статус «Получена»", key)
 	}
 	saved("та же таблица", importer, nil)
@@ -84,13 +94,13 @@ func TestMarkingLockedRow(t *testing.T) {
 		cell := rows[5].Cells["totalPairs"]
 		cell.Status, cell.By = marking.StatusFixed, marking.ByHuman
 		rows[5].Cells["totalPairs"] = cell
-		setValue(rows[5], "name", "Сапоги")
-		setValue(rows[5], "color", "Чёрный")
+		setValue(rows[5], "document", "посчитано по прежнему правилу") // без пометки человека — расчёт, сервер посчитает заново
 		setValue(rows[7], "totalPairs", "3")
+		setValue(rows[7], "color", "Чёрный")
 		rows[5].Locked, rows[7].Locked = false, true
 	})
-	if rows := storedRows(t, repo, id); rows[5].Cells["name"].Value != "Сапоги" || rows[5].Cells["color"].Value != "Чёрный" ||
-		rows[7].Cells["totalPairs"].Value != "3" || rows[5].Marks != 6 {
+	if rows := storedRows(t, repo, id); rows[5].Cells["totalPairs"].Status != marking.StatusFixed || rows[5].Cells["document"].Value != "" ||
+		rows[7].Cells["totalPairs"].Value != "3" || rows[7].Cells["color"].Value != "Чёрный" || rows[5].Marks != 6 {
 		t.Errorf("разрешённые правки не записаны: %+v %+v", rows[5], rows[7])
 	}
 	// Старый файл: ячейки в базе нет, сайт присылает пустую — не изменение.
@@ -232,10 +242,11 @@ func TestMarkingStaffActsForClient(t *testing.T) {
 }
 
 // PUT с changed и removed: чужая правка строки 6 остаётся, строка 5 меняется, строка 7 удаляется; без changed таблица
-// по-прежнему заменяется целиком.
+// по-прежнему заменяется целиком. Строки без кодов: с кодами закрыты (TestMarkingLockedRow).
 func TestMarkingSaveChanged(t *testing.T) {
 	repo, id := markedOrder(t)
 	importer := as(repo, 2, repository.RoleImporter)
+	decodeFile(t, stagesPut(importer, id, `{"rows":[5,6],"stage":""}`), http.StatusOK)
 	page := tableBody(t, importer, id, func(rows map[int]*marking.Row) { setValue(rows[5], "color", "Белый") })
 	setCells(t, repo, id, "color", map[int]string{6: "Красный"})
 	put := func(body string) map[int]marking.Row {
@@ -522,13 +533,14 @@ func TestMarkingActMatrix(t *testing.T) {
 	}
 }
 
-// PUT с changed: два человека с одной открытой таблицей не затирают друг друга; строку, чьи коды уже у логистики, не
-// удалить (409), удалённая с кодами на складе теряет коды; отметка «нанесены» и статус, поставленные после открытия
-// страницы, остаются; лист сменили — 409; changed пуст — не меняется ничего.
+// PUT с changed: два человека с одной открытой таблицей не затирают друг друга (правят строки без кодов — 6 и 7); строку
+// с кодами не удалить (409), без кодов — удаляется; отметка «нанесены», снятая после открытия страницы, и статус
+// остаются; лист сменили — 409; changed пуст — не меняется ничего.
 func TestMarkingSaveChangedTwoPeople(t *testing.T) {
 	repo, id := shipmentOrder(t)
 	setCells(t, repo, id, "color", map[int]string{5: "Чёрный", 6: "Чёрный", 7: "Чёрный"})
 	importer, admin := as(repo, shipImporter, repository.RoleImporter), as(repo, 5, repository.RoleAdmin)
+	decodeFile(t, stagesPut(admin, id, `{"rows":[6],"stage":"rejected","note":"нет пар"}`), http.StatusOK) // без кодов, маркировки открыты
 	color := func(row int, value string) string {
 		return tableBody(t, importer, id, func(rows map[int]*marking.Row) { setValue(rows[row], "color", value) })
 	}
@@ -555,28 +567,28 @@ func TestMarkingSaveChangedTwoPeople(t *testing.T) {
 		}
 	}
 
-	first, second, stale := color(5, "Белый"), color(6, "Красный"), color(7, "Синий") // все открыли страницу одновременно
-	decodeMarks(t, setApplied(as(repo, shipClient, repository.RoleClient), id, 6, false))
-	put(importer, with(first, `"changed":[5]`), http.StatusOK)
-	if body := put(admin, with(second, `"changed":[6]`), http.StatusOK); !strings.Contains(body, "Белый") {
+	first, second, stale := color(6, "Белый"), color(7, "Красный"), color(7, "Синий") // все открыли страницу одновременно
+	decodeMarks(t, setApplied(as(repo, shipClient, repository.RoleClient), id, 5, false))
+	put(importer, with(first, `"changed":[6]`), http.StatusOK)
+	if body := put(admin, with(second, `"changed":[7]`), http.StatusOK); !strings.Contains(body, "Белый") {
 		t.Errorf("в ответе нет чужой правки: %s", body)
 	}
-	state(map[int]string{5: "Белый received нанесены", 6: "Красный received", 7: "Чёрный rejected"})
+	state(map[int]string{5: "Чёрный received", 6: "Белый rejected", 7: "Красный rejected"})
 	put(importer, with(stale, `"changed":[]`), http.StatusOK)
-	state(map[int]string{5: "Белый received нанесены", 6: "Красный received", 7: "Чёрный rejected"})
+	state(map[int]string{5: "Чёрный received", 6: "Белый rejected", 7: "Красный rejected"})
 	if body := put(importer, with(strings.Replace(stale, `"Sheet1"`, `"Другой"`, 1), `"changed":[7]`), http.StatusConflict); !strings.Contains(body, "другому листу") {
 		t.Errorf("другой лист: %s", body)
 	}
 
-	ship(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
-	if body := put(importer, with(stale, `"changed":[7],"removed":[5]`), http.StatusConflict); !strings.Contains(body, marking.ShippedRowsMessage) {
-		t.Errorf("удалить отправленную: %s", body)
+	codes := len(repo.codes)
+	if body := put(importer, with(stale, `"changed":[7],"removed":[5]`), http.StatusConflict); !strings.Contains(body, "Строка 5 файла: коды уже выданы") {
+		t.Errorf("удалить строку с кодами: %s", body)
 	}
-	state(map[int]string{5: "Белый received нанесены", 6: "Красный received", 7: "Чёрный rejected"})
+	state(map[int]string{5: "Чёрный received", 6: "Белый rejected", 7: "Красный rejected"})
 	put(importer, with(stale, `"changed":[7],"removed":[6]`), http.StatusOK)
-	state(map[int]string{5: "Белый received нанесены", 7: "Синий rejected"})
-	if slices.ContainsFunc(repo.codes, func(code repository.MarkingCode) bool { return code.FileID == id && code.SourceRow == 6 }) {
-		t.Error("коды удалённой строки остались")
+	state(map[int]string{5: "Чёрный received", 7: "Синий rejected"})
+	if len(repo.codes) != codes {
+		t.Errorf("кодов было %d, стало %d", codes, len(repo.codes))
 	}
 }
 

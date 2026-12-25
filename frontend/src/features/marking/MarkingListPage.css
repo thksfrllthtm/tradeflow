@@ -126,7 +126,7 @@
   :where(.mkl-cargo).mkl-bills-pin td.mkl-accept-col { z-index: 1; background: var(--tf-card); }
 }
 @media (max-width: 760px) {
-  .mkl-bills .mkl-accept-col { width: 94px; padding-inline: 4px; }
+  .mkl-bills .mkl-accept-col { width: 108px; padding-inline: 4px; }
   .mkl-accept-col button { padding-inline: 4px; }
 }
 

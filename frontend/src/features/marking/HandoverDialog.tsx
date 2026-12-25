@@ -1,13 +1,15 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { Button } from '@/shared/components/Button/Button'
+import { CloseIcon, EditIcon, PersonIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { type CirculationLine, goodsRows } from './circulation'
-import { binDigits, buyerLabel, handoverBuyers, handoverDetails, missingHandover } from './handover'
+import { binDigits, buyerLabel, buyerOptions, handoverBuyers, handoverDetails, missingHandover, pickLabel, pickedBuyers, pickedRows } from './handover'
 import { handOverText } from './importerBill'
 import type { BillProgress } from './importerShipmentsApi'
 import type { HandoverDetails } from './importerStockApi'
+import { type MarkingClient, markingApi } from './markingApi'
 import { codesText, rowsText, stockKey } from './stock/stockModel'
 
 type Props = {
@@ -29,22 +31,34 @@ type Props = {
   onSubmit: (details: HandoverDetails) => void
 }
 
-// Окно «Передать клиенту»: слева товары (только сверить), справа — акт приёма-передачи. Запомненные ИИН/БИН подставлены, в
+// Окно «Передать клиенту»: слева товары (только сверить), справа — акт приёма-передачи. Покупатель — клиент
+// заказа или другой из списка: коды уйдут ему, заказ останется за своим клиентом. Запомненные ИИН/БИН подставлены, в
 // состоянии — только правки человека. Пока заполнено не всё, внизу — что осталось, кнопка недоступна; потом — кому уйдут коды и
 // что будет дальше.
 export function HandoverDialog({ open, id, lines, rows, seller, sellerBin, busy, error, onClose, onSubmit }: Props) {
   const ids = useId()
   const [edits, setEdits] = useState<Partial<Omit<HandoverDetails, 'buyers'>>>({})
-  // Правки ИИН/БИН покупателей — по clientId.
+  // Выбранный покупатель — по id клиента заказа.
+  const [picks, setPicks] = useState<Record<number, number>>({})
+  // Из кого выбирать; null — ещё не пришли или не загрузились: в списке только клиент заказа.
+  const [clients, setClients] = useState<MarkingClient[] | null>(null)
+  // Правки ИИН/БИН — по id самого покупателя: сменили покупателя — номер прежнего к новому не переедет.
   const [binEdits, setBinEdits] = useState<Record<number, string>>({})
   // Дата введена не до конца («25.12» без года) — браузер отдаёт пустое значение: без проверки акт ушёл бы без даты молча.
   const date = useRef<HTMLInputElement>(null)
+  // Не загрузились — сообщение в окне (пока списка нет: запоздалый отказ прежней попытки его не вернёт) и попытка при следующем открытии.
+  const [loadError, setLoadError] = useState('')
+  useEffect(() => {
+    if (open && !clients) markingApi.clients().then(setClients, () => setLoadError('Список клиентов не загрузился. Чтобы выбрать другого покупателя, откройте окно заново'))
+  }, [open, clients])
   if (!open) return null
 
-  const buyers = handoverBuyers(rows)
+  // orderBuyers — клиенты заказов, buyers — кому передают вместо каждого из них, в том же порядке.
+  const orderBuyers = handoverBuyers(rows)
+  const buyers = pickedBuyers(orderBuyers, picks, clients ?? [])
   const form: HandoverDetails = {
     sellerBin, operationType: 'Реализация', paperNumber: '', paperDate: '', ...edits,
-    buyers: buyers.map(({ clientId, bin }) => ({ clientId, bin: binEdits[clientId] ?? bin })),
+    buyers: buyers.map(({ clientId, orderClientId, bin }) => ({ clientId, orderClientId, bin: binEdits[clientId] ?? bin })),
   }
   const details = handoverDetails(form)
   const missing = missingHandover(details, buyers)
@@ -57,16 +71,16 @@ export function HandoverDialog({ open, id, lines, rows, seller, sellerBin, busy,
   // Убрать, когда передавать начнут по-настоящему.
   const fillSample = () => {
     edit({ sellerBin: details.sellerBin || '123456789012' })
-    setBinEdits(Object.fromEntries(details.buyers.map(({ clientId, bin }, index) => [clientId, bin || String(987654321001 + index)])))
+    setBinEdits({ ...binEdits, ...Object.fromEntries(details.buyers.map(({ clientId, bin }, index) => [clientId, bin || String(987654321001 + index)])) })
   }
 
   return <Modal title="Передать клиенту" subtitle={`Накладная № ${id} · ${size}`} width={1200} className="mk-circ-modal" onClose={close}
     footer={<>
-      {error && <Alert className="mk-circ-error">{error}</Alert>}
-      <p className={missing.length > 0 ? 'mk-circ-left warn' : 'mk-circ-left'} role="status">{missing.length > 0 ? `Осталось заполнить: ${missing.join(', ')}` : handOverText(rows)}</p>
-      {(!details.sellerBin || details.buyers.some(({ bin }) => !bin)) && <Button variant="secondary" disabled={busy} onClick={fillSample}>Заполнить для пробы</Button>}
-      <Button variant="secondary" disabled={busy} onClick={close}>Отмена</Button>
-      <Button loading={busy} disabled={missing.length > 0} onClick={() => { if (date.current?.reportValidity() !== false) onSubmit(details) }}>Передать клиенту <span className="mk-bill-count">· {codesText(codes)}</span></Button>
+      {(error || (!clients && loadError)) && <Alert className="mk-circ-error">{error || loadError}</Alert>}
+      <p className={missing.length > 0 ? 'mk-circ-left warn' : 'mk-circ-left'} role="status">{missing.length > 0 ? `Осталось заполнить: ${missing.join(', ')}` : handOverText(pickedRows(rows, buyers), buyers.length > 0 && buyers.every((buyer) => buyer.orderClientId !== undefined))}</p>
+      {(!details.sellerBin || details.buyers.some(({ bin }) => !bin)) && <Button variant="secondary" icon={<EditIcon />} disabled={busy} onClick={fillSample}>Заполнить для пробы</Button>}
+      <Button variant="secondary" icon={<CloseIcon />} disabled={busy} onClick={close}>Отмена</Button>
+      <Button icon={<PersonIcon />} loading={busy} disabled={missing.length > 0} onClick={() => { if (date.current?.reportValidity() !== false) onSubmit(details) }}>Передать клиенту <span className="mk-bill-count">· {codesText(codes)}</span></Button>
     </>}>
     <fieldset className="mk-circ" disabled={busy}>
       <div className="mk-circ-main">
@@ -100,11 +114,15 @@ export function HandoverDialog({ open, id, lines, rows, seller, sellerBin, busy,
             <input className="mk-circ-num" inputMode="numeric" aria-describedby={`${ids}-hint`} value={form.sellerBin} onChange={(event) => edit({ sellerBin: binDigits(event.target.value) })} />
           </label>
         </div>
-        {buyers.map((buyer, index) => <div className="mk-circ-row" key={buyer.clientId}>
-          <div className="mk-circ-fact">Покупатель<span>{buyer.name}</span></div>
+        {orderBuyers.map((client, index) => <div className="mk-circ-row" key={client.clientId}>
+          <label className="mk-circ-wide">Покупатель
+            <select aria-label={pickLabel(client, orderBuyers)} value={buyers[index].clientId} onChange={(event) => setPicks({ ...picks, [client.clientId]: Number(event.target.value) })}>
+              {buyerOptions(client, clients ?? []).map(({ id: value, name }) => <option key={value} value={value}>{name}</option>)}
+            </select>
+          </label>
           <label>ИИН/БИН покупателя
-            <input className="mk-circ-num" inputMode="numeric" aria-label={buyerLabel(buyer, buyers)} aria-describedby={`${ids}-hint`} value={form.buyers[index].bin}
-              onChange={(event) => setBinEdits({ ...binEdits, [buyer.clientId]: binDigits(event.target.value) })} />
+            <input className="mk-circ-num" inputMode="numeric" aria-label={buyerLabel(buyers[index], buyers)} aria-describedby={`${ids}-hint`} value={form.buyers[index].bin}
+              onChange={(event) => setBinEdits({ ...binEdits, [buyers[index].clientId]: binDigits(event.target.value) })} />
           </label>
         </div>)}
         <span id={`${ids}-hint`} className="mk-circ-sub">ИИН/БИН вводится один раз — в следующих передачах подставится сам</span>

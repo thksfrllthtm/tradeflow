@@ -391,3 +391,12 @@ func TestPhotoNamesRefuses(t *testing.T) {
 		})
 	}
 }
+
+// Строка с кодами закрыта: наименование по фото в неё не ставится, в соседнюю строку той же группы — ставится.
+func TestPhotoNamesSkipCodes(t *testing.T) {
+	rows := []Row{{SourceRow: 2, Marks: 3, Cells: map[string]Cell{nameField: {Status: StatusAsk}}}, {SourceRow: 3, Cells: map[string]Cell{nameField: {Status: StatusAsk}}}}
+	changed := applyPhotoNames(rows, []photoNameGroup{{sourceRows: []int{2, 3}}}, []*answer{{value: "Сапоги", sure: true}}, "модель · фото")
+	if !changed || rows[0].Cells[nameField].Value != "" || rows[1].Cells[nameField].Value != "Сапоги" {
+		t.Errorf("%+v %+v", rows[0].Cells[nameField], rows[1].Cells[nameField])
+	}
+}

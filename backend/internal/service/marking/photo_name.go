@@ -87,7 +87,8 @@ func (s *Service) PhotoNames(ctx context.Context, id int64) (*FileView, error) {
 	index := map[groupKey]int{}
 	for _, row := range rows {
 		photo := loaded.photos[row.SourceRow]
-		if cell, ok := row.Cells[nameField]; photo == nil || !ok || strings.TrimSpace(cell.Value) != "" {
+		// Строка с кодами закрыта: наименование ей не ставим.
+		if cell, ok := row.Cells[nameField]; photo == nil || row.Marks > 0 || !ok || strings.TrimSpace(cell.Value) != "" {
 			continue
 		}
 		// Значение вопроса не в счёт: его ещё решает человек.
@@ -266,7 +267,7 @@ func applyPhotoNames(rows []Row, groups []photoNameGroup, answers []*answer, by 
 		}
 		for _, sourceRow := range group.sourceRows {
 			i, ok := bySource[sourceRow]
-			if !ok {
+			if !ok || rows[i].Marks > 0 { // коды выдали, пока шли запросы, — строка закрыта
 				continue
 			}
 			cell, ok := rows[i].Cells[nameField]
