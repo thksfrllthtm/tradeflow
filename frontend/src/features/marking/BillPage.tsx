@@ -6,8 +6,12 @@ import { ConfirmOptions, useConfirm } from '@/shared/components/ConfirmDialog/Co
 import { CloseIcon } from '@/shared/components/icons'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Toast } from '@/shared/components/Toast/Toast'
-import { ImporterStep, Move, NEXT_LABELS, NextStep, STAGES, SteppedBill, TURNS, TURN_STAGE, billStages, importerStep, progressState, rowSteps, stageDetails, stepAction, stepCodes } from './importerBill'
+import { CirculateDialog } from './CirculateDialog'
+import type { CirculationLine } from './circulation'
+import { HandoverDialog } from './HandoverDialog'
+import { ImporterStep, Move, NEXT_LABELS, NextStep, STAGES, SteppedBill, TURNS, TURN_STAGE, billStages, importerStep, progressState, rowSteps, stageDetails, stepAction, stepCodes, stepItems, stepRows } from './importerBill'
 import { MissingRow } from './importerShipmentsApi'
+import type { CirculationDetails, HandoverDetails } from './importerStockApi'
 import { Stages, createdText } from './MarkingListPage'
 import { RejectDialog, SHORT_TITLES } from './MarkingPage'
 import { MissingBoxesDialog } from './MissingBoxesDialog'
@@ -35,8 +39,9 @@ export type DecisionSide = {
   // Получатель — импортёр: после приёмки вводит коды накладной в оборот и передаёт их клиенту (importerBill).
   importer?: boolean
 }
-// direct — импортёр передал коды себе сам, без логистики; undoable — приёмку ещё можно отменить, progress — где принятые коды (накладная импортёру).
-export type DecisionBill = SteppedBill & { undoable?: boolean; direct?: boolean }
+// direct — импортёр передал коды себе сам, без логистики; undoable — приёмку ещё можно отменить, progress — где принятые коды,
+// importerName и importerBin — продавец в акте передачи клиенту (накладная импортёру).
+export type DecisionBill = SteppedBill & { undoable?: boolean; direct?: boolean; importerName?: string; importerBin?: string }
 
 // Что делают с накладной: шаг (sent — «Принять»), «Приехало не всё», «Отклонить» или «Отменить приёмку». Acting — что и с какой
 // накладной идёт сейчас: одно на всю «Приёмку» (AcceptancePage), пока идёт — недоступны кнопки страницы любой накладной.
@@ -67,15 +72,16 @@ const Count = ({ codes }: { codes: number }) => <span className="mk-bill-count">
 
 // Решение получателя (импортёра или клиента) по накладной в шапке: «Приехало не всё» (окно коробок), «Отклонить» (с причиной)
 // и «Принять» (после подтверждения); у импортёра ещё «Отменить приёмку», пока можно (undoable), и шаги с принятыми кодами —
-// «Ввести в оборот» и «Передать клиенту»: со всеми строками накладной, где шаг возможен, или только с отмеченными (picked —
-// тогда перед кнопками плашка «Выбрано: …» с крестиком unpick). Пока отметки есть, кнопки — только про отмеченные строки: шаг с
-// ними уже не сделать (его сделали, пока ответ терялся, или в другой вкладке) — кнопки нет, а не «все строки» на её месте.
+// «Ввести в оборот» (в окне с декларацией) и «Передать клиенту» (в окне с актом; stepLines — строки этих окон): со всеми
+// строками накладной, где шаг возможен, или только с отмеченными (picked — тогда перед кнопками плашка «Выбрано: …» с
+// крестиком unpick). Пока отметки есть, кнопки — только про отмеченные строки: шаг с ними уже не сделать (его сделали, пока
+// ответ терялся, или в другой вкладке) — кнопки нет, а не «все строки» на её месте.
 // На кнопке шага — сколько кодов она затронет; зелёная — одна, самый ранний шаг. Запрос, занятость (acting) и ошибка живут
 // в «Приёмке» (act): получатель мог уйти в список, а отправитель — забрать накладную.
 // Окна закрываются только после ответа «готово»: при ошибке введённое остаётся в них.
 // Накладная решилась или продвинулась на глазах — итог (DONE) диктору; нажатой кнопки больше нет — фокус на страницу накладной.
-function BillDecision({ side: { api, importer }, bill, back, step, picked, unpick, acting, act, error, setError }: {
-  side: DecisionSide; bill: DecisionBill; back: string; step: ImporterStep | null; picked: Set<string>; unpick: () => void
+function BillDecision({ side: { api, importer }, bill, back, step, picked, stepLines, unpick, acting, act, error, setError }: {
+  side: DecisionSide; bill: DecisionBill; back: string; step: ImporterStep | null; picked: Set<string>; stepLines: Record<Move, CirculationLine[]>; unpick: () => void
   acting: Acting; act: Act; error: string; setError: (text: string) => void
 }) {
   const ask = useConfirm()
@@ -84,6 +90,8 @@ function BillDecision({ side: { api, importer }, bill, back, step, picked, unpic
   const busy = acting?.id === bill.id ? acting.kind : null
   const [rejecting, setRejecting] = useState(false)
   const [missing, setMissing] = useState(false)
+  // Окно какого шага импортёра открыто.
+  const [opened, setOpened] = useState<Move | null>(null)
   // Чем кончилось последнее изменение накладной на этой странице.
   const stage = step ?? bill.status
   const [done, setDone] = useState('')
@@ -97,6 +105,8 @@ function BillDecision({ side: { api, importer }, bill, back, step, picked, unpic
   const missingOpen = missing && waiting
   // Шаги импортёра, для которых есть коды (у отмеченных строк, если они есть): последний в списке — самый ранний, его кнопка зелёная.
   const moves = importer && bill.status === 'accepted' ? (['handover', 'circulate'] as const).filter((kind) => stepCodes(bill, kind, picked) > 0) : []
+  // Шага больше нет (сделан в другой вкладке) — окно закрыто совсем: иначе открылось бы само, когда снимут отметки.
+  if (opened && !moves.includes(opened)) setOpened(null)
 
   useEffect(() => {
     if (before.current === stage) return
@@ -119,7 +129,7 @@ function BillDecision({ side: { api, importer }, bill, back, step, picked, unpic
     setDone('')
     return act(bill.id, kind, async () => {
       await run()
-      setRejecting(false); setMissing(false)
+      setRejecting(false); setMissing(false); setOpened(null)
     })
   }
 
@@ -148,10 +158,10 @@ function BillDecision({ side: { api, importer }, bill, back, step, picked, unpic
     ;(here?.querySelector<HTMLElement>('thead .mk-pick-box') ?? here)?.focus()
   }
   // Шаг сделан — отметки сняты: следующий шаг с теми же строками — только если отметить их снова.
-  async function next(kind: Move) {
-    const { question, run } = stepAction(bill, kind, picked)
-    if (await ask(question)) await decide(kind, async () => { await run(); made.current = kind; unpick() })
-  }
+  const make = (kind: Move, details: CirculationDetails | HandoverDetails) => decide(kind, async () => { await stepAction(bill, kind, picked).run(details); made.current = kind; unpick() })
+  // Общее у окон обоих шагов; key — накладная и строки окна.
+  const stepDialog = (kind: Move) => ({ open: opened === kind, id: bill.id, lines: stepLines[kind], busy: locked, error, onClose: () => { setOpened(null); setError('') } })
+  const dialogKey = (kind: Move) => `${bill.id} ${stepLines[kind].map(stockKey).join(' ')}`
 
   return <>
     <p className="sr-only" role="status" ref={result}>{done}</p>
@@ -167,12 +177,18 @@ function BillDecision({ side: { api, importer }, bill, back, step, picked, unpic
     </span>}
     {/* key — у каждого шага своя кнопка: второе нажатие подряд не попадёт на следующий шаг. */}
     {moves.map((kind) => <Button key={kind} variant={kind === moves[moves.length - 1] ? 'primary' : 'secondary'} loading={busy === kind} disabled={locked}
-      onClick={() => void next(kind)}>{NEXT_LABELS[kind]} <Count codes={stepCodes(bill, kind, picked)} /></Button>)}
+      onClick={() => { setError(''); setOpened(kind) }}>{NEXT_LABELS[kind]} <Count codes={stepCodes(bill, kind, picked)} /></Button>)}
     {rejecting && waiting && <RejectDialog title="Отклонить передачу" busy={busy === 'reject'} onCancel={() => { if (!locked) setRejecting(false) }}
       onReject={(note) => void decide('reject', () => api.reject(bill.id, note, bill.codeCount))} />}
     {missingOpen && <MissingBoxesDialog title="Приехало не всё" shipmentId={bill.id} rows={bill.items} load={api.boxes} busy={locked} error={error} onClose={() => { setMissing(false); setError('') }}
       onAccept={(rows, note) => void decide('missing', () => api.accept(bill.id, bill.codeCount, rows, note))} />}
-    {error && !missingOpen && <Toast onClose={() => setError('')}>{error}</Toast>}
+    {/* Закрытое окно помнит введённое, пока его строки те же (key): случайный щелчок мимо окна его не стирает. */}
+    {importer && <>
+      <CirculateDialog key={`circulate ${dialogKey('circulate')}`} {...stepDialog('circulate')} onSubmit={(details) => void make('circulate', details)} />
+      <HandoverDialog key={`handover ${dialogKey('handover')}`} {...stepDialog('handover')} rows={stepRows(bill, 'handover', picked)}
+        seller={bill.importerName ?? ''} sellerBin={bill.importerBin ?? ''} onSubmit={(details) => void make('handover', details)} />
+    </>}
+    {error && !missingOpen && !opened && <Toast onClose={() => setError('')}>{error}</Toast>}
   </>
 }
 
@@ -278,6 +294,14 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
   const pickable = steppable.length > 1 || picked.size > 0
   const allPicked = steppable.length > 0 && steppable.every((line) => picked.has(line.key))
   const locked = acting !== null
+  // Строки окна шага — те же, что уйдут в запросе.
+  const linesOf = (kind: Move) => {
+    const counts = new Map(stepItems(bill, kind, picked).map((one) => [stockKey(one), one.count]))
+    return lines.flatMap(({ item: { fileId, sourceRow }, key, row, value }, index): CirculationLine[] => {
+      const count = counts.get(key)
+      return count ? [{ fileId, sourceRow, count, no: index + 1, brand: value('brand'), article: value('article'), name: value('name'), color: value('color'), sizes: value('sizes'), rule: row?.rule }] : []
+    })
+  }
   const pick = (key: string) => setPicks(new Set(picked.has(key) ? [...picked].filter((one) => one !== key) : [...picked, key]))
 
   const now = new Date()
@@ -314,7 +338,7 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
       <div className="mk-head-actions">
         {/* Шага у зрителя нет — чем накладная кончилась или где её коды. */}
         {!(waiting && decision) && moves.length === 0 && <ShipmentBadge status={state?.status ?? status} items={items} label={state?.label} tone={state?.tone} />}
-        {decision && <BillDecision side={decision} bill={bill} back={back} step={step} picked={picked} unpick={() => setPicks(new Set())} acting={acting} act={act} error={error} setError={setError} />}
+        {decision && <BillDecision side={decision} bill={bill} back={back} step={step} picked={picked} stepLines={{ circulate: linesOf('circulate'), handover: linesOf('handover') }} unpick={() => setPicks(new Set())} acting={acting} act={act} error={error} setError={setError} />}
       </div>
     </header>
     {children}

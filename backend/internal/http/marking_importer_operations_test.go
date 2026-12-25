@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/marking"
 )
 
 // Склад импортёра, ввод в оборот и передача клиенту — в памяти, как SQL marking_importer_operations.go.
@@ -150,7 +152,8 @@ func (r *markingRepository) MarkingImporterStock(_ context.Context, importerID i
 // CreateMarkingImporterOperation — как транзакция репозитория: ключ этого вида занят — ErrMarkingShipmentKeyTaken;
 // каждой позиции — count самых ранних кодов строки у импортёра, доступных для шага (в оборот — не введённые, клиенту
 // — введённые и не переданные), shipmentID > 0 — только из этой накладной; не хватает — *MarkingStockShortError, ничего не записано.
-func (r *markingRepository) CreateMarkingImporterOperation(_ context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error) {
+// Без details из базы читается пустое значение, как у настоящей базы с NULL.
+func (r *markingRepository) CreateMarkingImporterOperation(_ context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []repository.MarkingShipmentItem, details repository.JSON) (int64, error) {
 	if requestKey != "" {
 		if _, err := r.MarkingImporterOperationByKey(context.Background(), importerID, kind, requestKey); err == nil {
 			return 0, repository.ErrMarkingShipmentKeyTaken
@@ -195,7 +198,7 @@ func (r *markingRepository) CreateMarkingImporterOperation(_ context.Context, im
 	for _, code := range picked {
 		(*marks)[code] = id
 	}
-	operation := repository.MarkingImporterOperation{ID: id, ImporterID: importerID, Kind: kind, CodeCount: total, CreatedAt: time.Now(), Items: encoded}
+	operation := repository.MarkingImporterOperation{ID: id, ImporterID: importerID, Kind: kind, CodeCount: total, CreatedAt: time.Now(), Items: encoded, Details: details}
 	if requestKey != "" {
 		operation.RequestKey = &requestKey
 	}
@@ -215,6 +218,40 @@ func (r *markingRepository) MarkingImporterOperationByKey(_ context.Context, imp
 	return repository.MarkingImporterOperation{}, repository.ErrNotFound
 }
 
+// MarkingOrderClients — как SQL репозитория: клиенты заказов fileIDs без повторов, по id.
+func (r *markingRepository) MarkingOrderClients(_ context.Context, fileIDs []int64) ([]repository.MarkingOrderClient, error) {
+	names := map[int64]string{}
+	for _, id := range fileIDs {
+		if file := r.files[id]; file != nil && file.ClientID != nil {
+			names[*file.ClientID] = r.userName(file.ClientID)
+		}
+	}
+	var clients []repository.MarkingOrderClient
+	for _, id := range slices.Sorted(maps.Keys(names)) {
+		clients = append(clients, repository.MarkingOrderClient{ID: id, Name: names[id]})
+	}
+	return clients, nil
+}
+
+// handoverBins — как markingHandoverBins: ИИН/БИН из актов передач импортёра importerID, последний побеждает; 0 — продавец.
+func (r *markingRepository) handoverBins(importerID int64) (map[int64]string, error) {
+	bins := map[int64]string{}
+	for _, operation := range r.importerOperations {
+		if operation.ImporterID != importerID || operation.Kind != repository.MarkingOperationHandover || operation.Details == nil {
+			continue
+		}
+		var act marking.HandoverDetails
+		if err := json.Unmarshal(operation.Details, &act); err != nil {
+			return nil, err
+		}
+		bins[0] = act.SellerBin
+		for _, buyer := range act.Buyers {
+			bins[buyer.ClientID] = buyer.Bin
+		}
+	}
+	return bins, nil
+}
+
 func (r *markingRepository) MarkingImporterOperation(_ context.Context, id int64) (repository.MarkingImporterOperation, error) {
 	if id < 1 || id > int64(len(r.importerOperations)) {
 		return repository.MarkingImporterOperation{}, repository.ErrNotFound
@@ -224,7 +261,7 @@ func (r *markingRepository) MarkingImporterOperation(_ context.Context, id int64
 
 // operationKeys, importerStockKeys — ключи ответов по контракту.
 var (
-	operationKeys     = []string{"codeCount", "createdAt", "id", "items", "kind"}
+	operationKeys     = []string{"codeCount", "createdAt", "details", "id", "items", "kind"}
 	importerStockKeys = []string{"accepted", "article", "circulated", "clientName", "clientWaiting", "fileCreatedAt", "fileId", "fileName", "handed", "name",
 		"returned", "sizes", "sourceRow"}
 )
@@ -252,12 +289,58 @@ func operationBody(file int64, key, items string) string {
 	return body + "}"
 }
 
-type operationResponse struct {
-	repository.MarkingImporterOperation
-	ItemList []repository.MarkingShipmentItem `json:"items"`
+// withDetails — тело операции body с правильными данными декларации под его items: каждой позиции — один товар.
+func withDetails(body string) string {
+	var input struct {
+		Items []repository.MarkingShipmentItem `json:"items"`
+	}
+	json.Unmarshal([]byte(body), &input) // нечитаемые items — тело для отказа, товаров нет
+	goods := make([]string, len(input.Items))
+	for i, item := range input.Items {
+		goods[i] = fmt.Sprintf(`{"fileId":%d,"sourceRow":%d,"sizes":"36–37","tnved":"6403911100","declarationItem":%d,"originCountry":"CN"}`, item.FileID, item.SourceRow, i+1)
+	}
+	return strings.TrimSuffix(body, "}") + `,"details":{"declaration":{"number":"55403/241226/0012345","registeredAt":"2026-12-24","customsCode":"55403",` +
+		`"decisionCode":"10","decidedAt":"2026-12-24T16:20","exportCountry":"CN","packageCode":""},` +
+		`"document":{"kind":"Сертификат","number":"ЕАЭС KG 417/043.CN.02.12345","issuedAt":"2025-07-10"},"goods":[` + strings.Join(goods, ",") + `]}}`
 }
 
-// decodeOperation — ответ «операция импортёра» с кодом code: ключи — operationKeys, позиций — shipmentItemKeys и extra.
+// withAct — тело операции body с правильными данными акта под заказы его items: покупатели — их клиенты в repo.
+func withAct(repo *markingRepository, body string) string {
+	var input struct {
+		Items []repository.MarkingShipmentItem `json:"items"`
+	}
+	json.Unmarshal([]byte(body), &input) // нечитаемые items — тело для отказа, покупателей нет
+	var files []int64
+	for _, item := range input.Items {
+		files = append(files, item.FileID)
+	}
+	clients, _ := repo.MarkingOrderClients(context.Background(), files)
+	buyers := make([]string, len(clients))
+	for i, client := range clients {
+		buyers[i] = fmt.Sprintf(`{"clientId":%d,"bin":"987654321098"}`, client.ID)
+	}
+	return strings.TrimSuffix(body, "}") + `,"details":{"sellerBin":"123456789012","operationType":"Реализация","paperNumber":"","paperDate":"",` +
+		`"buyers":[` + strings.Join(buyers, ",") + `]}}`
+}
+
+// withStepDetails — тело операции body с данными для шага path: withDetails или withAct.
+func withStepDetails(repo *markingRepository, path, body string) string {
+	if path == handOverPath {
+		return withAct(repo, body)
+	}
+	return withDetails(body)
+}
+
+type operationResponse struct {
+	repository.MarkingImporterOperation
+	ItemList    []repository.MarkingShipmentItem `json:"items"`
+	RawDetails  json.RawMessage                  `json:"details"`
+	Circulation *marking.CirculationDetails      `json:"-"` // details ввода в оборот
+	Act         *marking.HandoverDetails         `json:"-"` // details передачи клиенту
+}
+
+// decodeOperation — ответ «операция импортёра» с кодом code: ключи — operationKeys, позиций — shipmentItemKeys и extra;
+// details — по виду операции: Circulation или Act.
 func decodeOperation(t *testing.T, response *httptest.ResponseRecorder, code int, extra ...string) operationResponse {
 	t.Helper()
 	if response.Code != code {
@@ -279,6 +362,13 @@ func decodeOperation(t *testing.T, response *httptest.ResponseRecorder, code int
 	var out operationResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("%v: %s", err, raw)
+	}
+	var details any = &out.Circulation
+	if out.Kind == repository.MarkingOperationHandover {
+		details = &out.Act
+	}
+	if err := json.Unmarshal(out.RawDetails, details); err != nil || out.Circulation == nil && out.Act == nil {
+		t.Errorf("details операции %s: %s, %v", out.Kind, out.RawDetails, err)
 	}
 	return out
 }
@@ -333,10 +423,10 @@ func TestMarkingImporterOperationRoutesAccess(t *testing.T) {
 		for role, user := range users {
 			repo, id := importerOrder(t)
 			decodeOperation(t, markingSend(as(repo, shipImporter, repository.RoleImporter), http.MethodPost, circulatePath,
-				operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`)), http.StatusCreated)
+				withDetails(operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`))), http.StatusCreated)
 			body := ""
 			if route.items != "" {
-				body = operationBody(id, "", route.items)
+				body = withStepDetails(repo, route.path, operationBody(id, "", route.items))
 			}
 			before := operationState(repo)
 			response := serveMarking(as(repo, user, role), true, httptest.NewRequest(route.method, route.path, strings.NewReader(body)))
@@ -355,7 +445,7 @@ func TestMarkingImporterOperationRoutesAccess(t *testing.T) {
 		}
 		repo, id := importerOrder(t)
 		before := operationState(repo)
-		request := httptest.NewRequest(route.method, route.path, strings.NewReader(operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`)))
+		request := httptest.NewRequest(route.method, route.path, strings.NewReader(withDetails(operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`))))
 		if response := serveMarking(as(repo, shipImporter, repository.RoleImporter), false, request); response.Code != http.StatusUnauthorized || operationState(repo) != before {
 			t.Errorf("без входа %s %s: %d", route.method, route.path, response.Code)
 		}
@@ -377,7 +467,7 @@ func TestMarkingImporterOperationFlow(t *testing.T) {
 		t.Errorf("владелец заказа: %s", response.Body.String())
 	}
 
-	body := operationBody(id, "k1", `[{"fileId":{file},"sourceRow":5,"count":2,"name":"подмена"}]`)
+	body := withDetails(operationBody(id, "k1", `[{"fileId":{file},"sourceRow":5,"count":2,"name":"подмена"}]`))
 	first := decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, body), http.StatusCreated)
 	if first.Kind != repository.MarkingOperationCirculate || first.CodeCount != 2 || first.CreatedAt.IsZero() || len(first.ItemList) != 1 ||
 		!reflect.DeepEqual(first.ItemList[0], repository.MarkingShipmentItem{FileID: id, FileName: "заказ.xlsx", SourceRow: 5, Name: "Сапоги", Article: "A5", Sizes: "36-2, 37-4", Count: 2}) {
@@ -418,7 +508,7 @@ func TestMarkingImporterOperationFlow(t *testing.T) {
 		"не читается":               {circulatePath, `{"items":"x"}`, "", http.StatusBadRequest},
 		"ключ ввода в оборот занят": {circulatePath, operationBody(id, "k1", `[{"fileId":{file},"sourceRow":6,"count":1}]`), "", http.StatusConflict},
 	} {
-		response := markingSend(importer, http.MethodPost, tc.path, tc.body)
+		response := markingSend(importer, http.MethodPost, tc.path, withStepDetails(repo, tc.path, tc.body))
 		if response.Code != tc.code || operationState(repo) != before {
 			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
 		}
@@ -427,7 +517,7 @@ func TestMarkingImporterOperationFlow(t *testing.T) {
 		}
 	}
 
-	handBody := operationBody(id, "k1", `[{"fileId":{file},"sourceRow":5,"count":2}]`)
+	handBody := withAct(repo, operationBody(id, "k1", `[{"fileId":{file},"sourceRow":5,"count":2}]`))
 	handed := decodeOperation(t, markingSend(importer, http.MethodPost, handOverPath, handBody), http.StatusCreated)
 	if handed.Kind != repository.MarkingOperationHandover || handed.CodeCount != 2 || handed.ID == first.ID || len(handed.ItemList) != 1 || handed.ItemList[0].Name != "Сапоги" {
 		t.Errorf("передача клиенту: %+v", handed)
@@ -442,7 +532,7 @@ func TestMarkingImporterOperationFlow(t *testing.T) {
 		t.Errorf("склад после передачи клиенту: %v", got)
 	}
 	// Переданные клиенту — уже не в обороте у импортёра: второй раз не передаются.
-	response = markingSend(importer, http.MethodPost, handOverPath, operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`))
+	response = markingSend(importer, http.MethodPost, handOverPath, withAct(repo, operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`)))
 	if want := fmt.Sprintf(`"short":[{"fileId":%d,"sourceRow":5,"stock":0}]`, id); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), want) {
 		t.Errorf("повторная передача: %d %s", response.Code, response.Body.String())
 	}
@@ -457,13 +547,13 @@ func TestMarkingImporterOperationFlow(t *testing.T) {
 func TestMarkingImporterOperationsForeign(t *testing.T) {
 	repo, id := importerOrder(t)
 	importer, other := as(repo, shipImporter, repository.RoleImporter), as(repo, shipImporter2, repository.RoleImporter)
-	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, operationBody(id, "k1", `[{"fileId":{file},"sourceRow":5,"count":1}]`)), http.StatusCreated)
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, withDetails(operationBody(id, "k1", `[{"fileId":{file},"sourceRow":5,"count":1}]`))), http.StatusCreated)
 	if got := importerStock(t, repo, shipImporter2); len(got) != 0 {
 		t.Errorf("чужой импортёр видит склад: %v", got)
 	}
 	before := operationState(repo)
 	for _, path := range []string{circulatePath, handOverPath} {
-		response := markingSend(other, http.MethodPost, path, operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`))
+		response := markingSend(other, http.MethodPost, path, withStepDetails(repo, path, operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`)))
 		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"stock":0`) || operationState(repo) != before {
 			t.Errorf("чужой импортёр %s: %d %s", path, response.Code, response.Body.String())
 		}
@@ -478,7 +568,7 @@ func TestMarkingImporterOperationsForeign(t *testing.T) {
 	if got := importerStock(t, repo, shipImporter2); len(got) != 0 {
 		t.Errorf("склад до приёмки: %v", got)
 	}
-	response := markingSend(as(repo, shipImporter2, repository.RoleImporter), http.MethodPost, circulatePath, operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`))
+	response := markingSend(as(repo, shipImporter2, repository.RoleImporter), http.MethodPost, circulatePath, withDetails(operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`)))
 	if response.Code != http.StatusConflict {
 		t.Errorf("в оборот до приёмки: %d %s", response.Code, response.Body.String())
 	}
@@ -498,9 +588,9 @@ func TestMarkingImporterOperationShipmentHTTP(t *testing.T) {
 		return shipment
 	}
 	first, second := arrive(2), arrive(1)
-	// body — строка 5, count кодов; shipment — значение shipmentId ("" — без поля).
-	body := func(shipment string, count int) string {
-		out := operationBody(id, "", fmt.Sprintf(`[{"fileId":{file},"sourceRow":5,"count":%d}]`, count))
+	// body — строка 5, count кодов, данные — для шага path; shipment — значение shipmentId ("" — без поля).
+	body := func(path, shipment string, count int) string {
+		out := withStepDetails(repo, path, operationBody(id, "", fmt.Sprintf(`[{"fileId":{file},"sourceRow":5,"count":%d}]`, count)))
 		if shipment != "" {
 			out = `{"shipmentId":` + shipment + "," + out[1:]
 		}
@@ -534,26 +624,35 @@ func TestMarkingImporterOperationShipmentHTTP(t *testing.T) {
 	}
 	inSecond := strconv.FormatInt(second, 10)
 
-	refused("больше, чем в накладной", importer, circulatePath, body(inSecond, 2), http.StatusConflict, short(1))
-	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, body(inSecond, 1)), http.StatusCreated, "importerShipmentId")
+	refused("больше, чем в накладной", importer, circulatePath, body(circulatePath, inSecond, 2), http.StatusConflict, short(1))
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, body(circulatePath, inSecond, 1)), http.StatusCreated, "importerShipmentId")
 	if got := marked(repo.circulated); got != [2]int{0, 1} {
 		t.Errorf("в обороте по второй: %v", got)
 	}
-	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, body("", 1)), http.StatusCreated)
-	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, body("0", 1)), http.StatusCreated)
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, body(circulatePath, "", 1)), http.StatusCreated)
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, body(circulatePath, "0", 1)), http.StatusCreated)
 	if got := marked(repo.circulated); got != [2]int{2, 1} {
 		t.Errorf("в обороте без накладной: %v", got)
 	}
 	for _, path := range []string{circulatePath, handOverPath} {
-		refused("меньше 0", importer, path, body("-1", 1), http.StatusBadRequest, `"shipmentId"`)
-		refused("не число", importer, path, body(`"x"`, 1), http.StatusBadRequest, "Не удалось прочитать операцию")
-		refused("чужой импортёр", as(repo, shipImporter2, repository.RoleImporter), path, body(inSecond, 1), http.StatusConflict, short(0))
+		refused("меньше 0", importer, path, body(path, "-1", 1), http.StatusBadRequest, `"shipmentId"`)
+		refused("не число", importer, path, body(path, `"x"`, 1), http.StatusBadRequest, "Не удалось прочитать операцию")
 	}
-	decodeOperation(t, markingSend(importer, http.MethodPost, handOverPath, body(inSecond, 1)), http.StatusCreated, "importerShipmentId")
+	// Чужой импортёр: кодов строки у него нет. Покупателей в акте сервер сверяет только с заказами его собственных строк,
+	// поэтому назвал ли он клиента чужого заказа верно, по ответу не узнать — отказ тот же, что с любым другим покупателем.
+	stranger := as(repo, shipImporter2, repository.RoleImporter)
+	noBuyers := regexp.MustCompile(`"buyers":\[[^\]]*\]`).ReplaceAllString(body(handOverPath, inSecond, 1), `"buyers":[]`)
+	guessed := strings.Replace(noBuyers, `"buyers":[]`, `"buyers":[{"clientId":999,"bin":"987654321098"}]`, 1)
+	refused("чужой импортёр", stranger, circulatePath, body(circulatePath, inSecond, 1), http.StatusConflict, short(0))
+	refused("чужой импортёр без покупателей", stranger, handOverPath, noBuyers, http.StatusConflict, short(0))
+	for name, request := range map[string]string{"с клиентом заказа": body(handOverPath, inSecond, 1), "с выдуманным клиентом": guessed} {
+		refused("чужой импортёр "+name, stranger, handOverPath, request, http.StatusBadRequest, `"field":"details.buyers"`)
+	}
+	decodeOperation(t, markingSend(importer, http.MethodPost, handOverPath, body(handOverPath, inSecond, 1)), http.StatusCreated, "importerShipmentId")
 	if got := marked(repo.handed); got != [2]int{0, 1} {
 		t.Errorf("передано по второй: %v", got)
 	}
-	decodeOperation(t, markingSend(importer, http.MethodPost, handOverPath, body("", 1)), http.StatusCreated)
+	decodeOperation(t, markingSend(importer, http.MethodPost, handOverPath, body(handOverPath, "", 1)), http.StatusCreated)
 	if got := marked(repo.handed); got != [2]int{1, 1} {
 		t.Errorf("передано без накладной: %v", got)
 	}
@@ -587,7 +686,7 @@ func TestMarkingImporterOperationKeyOtherShipment(t *testing.T) {
 	first, second := arrive(), arrive()
 	send := func(key string, shipment int64) *httptest.ResponseRecorder {
 		t.Helper()
-		body := operationBody(id, key, `[{"fileId":{file},"sourceRow":5,"count":1}]`)
+		body := withDetails(operationBody(id, key, `[{"fileId":{file},"sourceRow":5,"count":1}]`))
 		return markingSend(importer, http.MethodPost, circulatePath, fmt.Sprintf(`{"shipmentId":%d,%s`, shipment, body[1:]))
 	}
 	created := decodeOperation(t, send("k1", first), http.StatusCreated, "importerShipmentId")
@@ -606,5 +705,142 @@ func TestMarkingImporterOperationKeyOtherShipment(t *testing.T) {
 	old := decodeOperation(t, send("k2", 0), http.StatusCreated)
 	if again := decodeOperation(t, send("k2", second), http.StatusOK); again.ID != old.ID {
 		t.Errorf("повтор старой: %d, ждали %d", again.ID, old.ID)
+	}
+}
+
+// Данные декларации у ввода в оборот: нет или null — 400 details, неверное поле — 400 с путём к нему, ничего не
+// записано; верные — 201, в ответе и по ключу — те же данные без лишних пробелов.
+func TestMarkingImporterOperationDetailsHTTP(t *testing.T) {
+	repo, id := importerOrder(t)
+	importer := as(repo, shipImporter, repository.RoleImporter)
+	plain := operationBody(id, "k1", `[{"fileId":{file},"sourceRow":5,"count":2}]`)
+	body := withDetails(plain)
+	before := operationState(repo)
+	for name, tc := range map[string]struct{ body, field string }{
+		"без details":     {plain, "details"},
+		"details null":    {strings.TrimSuffix(plain, "}") + `,"details":null}`, "details"},
+		"номер ДТ":        {strings.Replace(body, "55403/241226/0012345", "55403-241226-0012345", 1), "details.declaration.number"},
+		"ТН ВЭД товара":   {strings.Replace(body, "6403911100", "6403", 1), "details.goods.0.tnved"},
+		"details — текст": {strings.TrimSuffix(plain, "}") + `,"details":"x"}`, "items"}, // тело не читается
+	} {
+		response := markingSend(importer, http.MethodPost, circulatePath, tc.body)
+		var out struct {
+			Error struct{ Message, Field string } `json:"error"`
+		}
+		json.Unmarshal(response.Body.Bytes(), &out)
+		if response.Code != http.StatusBadRequest || out.Error.Field != tc.field || out.Error.Message == "" {
+			t.Errorf("%s: %d %s, ждали 400 и поле %s", name, response.Code, response.Body.String(), tc.field)
+		}
+	}
+	if operationState(repo) != before {
+		t.Error("отказ изменил операции")
+	}
+
+	want := &marking.CirculationDetails{
+		Declaration: marking.CirculationDeclaration{Number: "55403/241226/0012345", RegisteredAt: "2026-12-24", CustomsCode: "55403", DecisionCode: "10",
+			DecidedAt: "2026-12-24T16:20", ExportCountry: "CN"},
+		Document: marking.CirculationDocument{Kind: "Сертификат", Number: "ЕАЭС KG 417/043.CN.02.12345", IssuedAt: "2025-07-10"},
+		Goods:    []marking.CirculationGood{{FileID: id, SourceRow: 5, Sizes: "36–37", Tnved: "6403911100", DeclarationItem: 1, OriginCountry: "CN"}},
+	}
+	created := decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, strings.Replace(body, `"6403911100"`, `" 6403911100 "`, 1)), http.StatusCreated)
+	if !reflect.DeepEqual(created.Circulation, want) {
+		t.Errorf("details в ответе: %+v, ждали %+v", created.Circulation, want)
+	}
+	if byKey := decodeOperation(t, markingGet(importer, circulatePath+"/by-key/k1"), http.StatusOK); !reflect.DeepEqual(byKey.Circulation, want) {
+		t.Errorf("details по ключу: %+v, ждали %+v", byKey.Circulation, want)
+	}
+}
+
+// Акт у передачи клиенту: нет или null — 400 details, неверное поле — 400 с путём к нему, ничего не записано;
+// верный — 201, в ответе и по ключу — акт с именем покупателя из базы.
+func TestMarkingImporterOperationActHTTP(t *testing.T) {
+	repo, id := importerOrder(t)
+	repo.files[id].ClientID = new(shipClient)
+	importer := as(repo, shipImporter, repository.RoleImporter)
+	items := `[{"fileId":{file},"sourceRow":5,"count":2}]`
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, withDetails(operationBody(id, "", items))), http.StatusCreated)
+	plain := operationBody(id, "k1", items)
+	body := withAct(repo, plain)
+	before := operationState(repo)
+	for name, tc := range map[string]struct{ body, field string }{
+		"без details":        {plain, "details"},
+		"details null":       {strings.TrimSuffix(plain, "}") + `,"details":null}`, "details"},
+		"details — текст":    {strings.TrimSuffix(plain, "}") + `,"details":"x"}`, "items"}, // тело не читается
+		"продавец":           {strings.Replace(body, "123456789012", "1234", 1), "details.sellerBin"},
+		"тип операции":       {strings.Replace(body, "Реализация", "Возврат", 1), "details.operationType"},
+		"номер документа":    {strings.Replace(body, `"paperNumber":""`, `"paperNumber":"`+strings.Repeat("я", 201)+`"`, 1), "details.paperNumber"},
+		"дата документа":     {strings.Replace(body, `"paperDate":""`, `"paperDate":"25.12.2026"`, 1), "details.paperDate"},
+		"покупатель другой":  {strings.Replace(body, `"clientId":1`, `"clientId":9`, 1), "details.buyers"},
+		"ИИН/БИН покупателя": {strings.Replace(body, "987654321098", "9876", 1), "details.buyers.0.bin"},
+	} {
+		response := markingSend(importer, http.MethodPost, handOverPath, tc.body)
+		var out struct {
+			Error struct{ Message, Field string } `json:"error"`
+		}
+		json.Unmarshal(response.Body.Bytes(), &out)
+		if response.Code != http.StatusBadRequest || out.Error.Field != tc.field || out.Error.Message == "" {
+			t.Errorf("%s: %d %s, ждали 400 и поле %s", name, response.Code, response.Body.String(), tc.field)
+		}
+	}
+	if operationState(repo) != before {
+		t.Error("отказ изменил операции")
+	}
+
+	want := &marking.HandoverDetails{SellerBin: "123456789012", OperationType: "Реализация",
+		Buyers: []marking.HandoverBuyer{{ClientID: shipClient, Name: "Клиент", Bin: "987654321098"}}}
+	created := decodeOperation(t, markingSend(importer, http.MethodPost, handOverPath, body), http.StatusCreated)
+	if !reflect.DeepEqual(created.Act, want) {
+		t.Errorf("акт в ответе: %+v, ждали %+v", created.Act, want)
+	}
+	if byKey := decodeOperation(t, markingGet(importer, handOverPath+"/by-key/k1"), http.StatusOK); !reflect.DeepEqual(byKey.Act, want) {
+		t.Errorf("акт по ключу: %+v, ждали %+v", byKey.Act, want)
+	}
+}
+
+// ИИН/БИН для следующего акта: до первой передачи в списке накладных импортёра importerBin нет, clientBin пуст; после —
+// оба из акта.
+func TestMarkingImporterShipmentsBinsHTTP(t *testing.T) {
+	repo, id := importerOrder(t)
+	repo.files[id].ClientID = new(shipClient)
+	importer := as(repo, shipImporter, repository.RoleImporter)
+	items := `[{"fileId":{file},"sourceRow":5,"count":1}]`
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, withDetails(operationBody(id, "", items))), http.StatusCreated)
+	type shipment struct {
+		ImporterBin *string `json:"importerBin"`
+		Progress    []struct {
+			SourceRow int    `json:"sourceRow"`
+			ClientID  int64  `json:"clientId"`
+			ClientBin string `json:"clientBin"`
+		} `json:"progress"`
+	}
+	list := func() shipment {
+		t.Helper()
+		response := markingGet(importer, "/api/marking/importer-shipments")
+		var body struct{ Shipments []shipment }
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != http.StatusOK || len(body.Shipments) != 1 || len(body.Shipments[0].Progress) != 2 {
+			t.Fatalf("список: %d %s", response.Code, response.Body.String())
+		}
+		return body.Shipments[0]
+	}
+
+	got := list()
+	if got.ImporterBin != nil {
+		t.Errorf("importerBin до передачи: %q", *got.ImporterBin)
+	}
+	for _, row := range got.Progress {
+		if row.ClientID != shipClient || row.ClientBin != "" {
+			t.Errorf("progress до передачи: %+v", row)
+		}
+	}
+
+	decodeOperation(t, markingSend(importer, http.MethodPost, handOverPath, withAct(repo, operationBody(id, "", items))), http.StatusCreated)
+	got = list()
+	if got.ImporterBin == nil || *got.ImporterBin != "123456789012" {
+		t.Errorf("importerBin после передачи: %v", got.ImporterBin)
+	}
+	for _, row := range got.Progress { // ИИН/БИН — клиента, поэтому и у строки 6, которую не передавали
+		if row.ClientID != shipClient || row.ClientBin != "987654321098" {
+			t.Errorf("progress после передачи: %+v", row)
+		}
 	}
 }

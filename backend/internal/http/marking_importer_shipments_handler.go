@@ -75,7 +75,9 @@ func (s *Server) markingImporterShipmentByKey(c *gin.Context) {
 }
 
 // listMarkingImporterShipments — {"shipments":[…]}: импортёру — адресованные ему (маршрут только импортёру); новые
-// сверху. У каждой — progress: по строкам принятой, сколько её кодов в обороте и у клиента (не принята — []).
+// сверху. У каждой — progress: по строкам принятой, сколько её кодов в обороте и у клиента, клиент заказа и его
+// ИИН/БИН (не принята — []), и importerBin — ИИН/БИН самого импортёра (нет — поля нет): оба — из его последних актов,
+// подставить в следующий.
 func (s *Server) listMarkingImporterShipments(c *gin.Context) {
 	shipments, err := s.marking.ImporterShipments(c.Request.Context(), currentUser(c).ID)
 	if err != nil {
@@ -120,7 +122,9 @@ func (s *Server) markingImporterShipmentBoxes(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"rows": rows})
 }
 
-// markingImporterShipmentRows — строки передачи :id импортёру (shipmentRows).
+// markingImporterShipmentRows — строки передачи :id импортёру (shipmentRows), у каждой — ещё поля правила "rule":
+// {"tnved":"36–37: 6403911100","document":"Декларация …","parts":{"kind":"Декларация","number":"…","from":"2026-01-15","to":""}};
+// parts нет — документа с таким текстом в правиле нет.
 func (s *Server) markingImporterShipmentRows(c *gin.Context) {
 	shipmentRows(c, s.marking.ImporterShipmentRows)
 }

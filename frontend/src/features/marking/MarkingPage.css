@@ -108,16 +108,17 @@
 .mk-side > .dir-seg button { flex: 1 1 0; padding: 0 8px; font-size: var(--fs-sm); }
 /* Четыре вкладки (с «Передачами») — уже и мельче, чтобы влезли в 300px. */
 .mk-side > .dir-seg.mk-side-tabs4 button { flex: 1 1 auto; gap: 4px; padding: 0 4px; font-size: var(--fs-xs); }
-/* Вкладка «Передачи»: карточки через черту, новые сверху. В карточке: получатель и статус, даты столбиком (подпись — значение),
-   причина отказа красной плашкой, состав, кнопки. */
+/* Вкладка «Передачи»: карточки через черту, новые сверху. В карточке: номер накладной и статус, под ними получатель (в карточке
+   передач импортёру заголовок — сам импортёр), даты столбиком (подпись — значение), причина отказа красной плашкой, состав, кнопки. */
 .mk-transfers { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .mk-transfer { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--tf-border); font-size: var(--fs-sm); line-height: var(--lh-text); }
 .mk-transfer:first-child { padding-top: 0; border-top: 0; }
 .mk-transfer p { margin: 0; overflow-wrap: anywhere; }
 .mk-transfer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mk-transfer-head .badge { flex: none; }
-.mk-transfer-cargo { min-width: 0; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; }
-.mk-transfer-cargo small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 400; }
+.mk-transfer-cargo, .mk-transfer-bill { min-width: 0; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; }
+.mk-transfer-cargo small, .mk-transfer-to small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 400; }
+.mk-transfer .mk-transfer-to { margin: -4px 0 0; color: var(--tf-text-2); }
 .mk-transfer .mk-transfer-time { margin: -4px 0 0; color: var(--tf-muted); font-size: var(--fs-xs); }
 dl.mk-transfer-time { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; }
 .mk-transfer-time dd { margin: 0; color: var(--tf-text-2); font-family: var(--tf-num); }
@@ -132,7 +133,7 @@ dl.mk-transfer-time { display: grid; grid-template-columns: auto minmax(0, 1fr);
 .mk-transfer-items thead th { border-top: 0; }
 .mk-transfer-items thead th:first-child { width: 38%; }
 .mk-transfer-items thead .mk-transfer-n { width: 21%; }
-.mk-transfer-items :is(th, td).mk-transfer-n { font-family: var(--tf-num); font-weight: 600; text-align: right; }
+.mk-transfer-items :is(th, td).mk-transfer-n { font-family: var(--tf-num); font-weight: 600; text-align: center; vertical-align: middle; }
 .mk-transfer-items tbody td { color: var(--tf-text-2); font-size: var(--fs-xs); }
 .mk-transfer-items tbody td.mk-transfer-n { color: var(--tf-text); font-size: inherit; }
 .mk-transfer-items td span { white-space: nowrap; }
@@ -604,6 +605,65 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
   .mk-bill-stages.mkl-table { width: 100%; margin-left: 0; table-layout: fixed; }
   .mk-bill .mk-table :is(.mk-box, .mk-marks, .mk-stage) { right: auto; }
 }
+
+/* Окно «Ввести в оборот» (CirculateDialog): слева товары и документ соответствия, справа на фоне страницы — декларация на
+   товары; не помещаются рядом — друг под другом. Обёртка — fieldset: блокирует поля на время запроса. */
+.mk-circ-modal .modal-body { padding: 0; }
+.mk-circ-modal .modal-foot { flex-wrap: wrap; }
+.mk-circ-error { flex: 1 0 100%; }
+.mk-circ-left { flex: 1 1 200px; margin: 0; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.mk-circ-left.warn { color: var(--tf-warn-text); }
+.mk-circ { display: flex; flex-wrap: wrap; min-width: 0; margin: 0; padding: 0; border: 0; }
+.mk-circ-main { display: flex; flex: 999 1 600px; flex-direction: column; gap: 20px; min-width: 0; padding: 16px 20px; }
+.mk-circ-part { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.mk-circ-side { flex: 1 1 460px; padding: 16px 20px; border-left: 1px solid var(--tf-border-inner); background: var(--tf-bg); }
+.mk-circ-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.mk-circ-title h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; line-height: var(--lh-ui); }
+.mk-circ-title span { color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-ui); }
+.mk-circ-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.mk-circ-row > label { flex: 1 1 150px; min-width: 0; }
+.mk-circ-row > .mk-circ-wide { flex: 2 1 230px; }
+.mk-circ-row > .mk-circ-full { flex-basis: 100%; }
+/* «Декларация о соответствии» — целиком. */
+.mk-circ-row > .mk-circ-kind { flex-basis: 240px; }
+/* Подпись поля с пометкой справа. */
+.mk-circ-label { display: flex; justify-content: space-between; gap: 8px; }
+.mk-circ-label small { color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 400; }
+.mk-circ-num { font-family: var(--tf-num); }
+.mk-circ-sub { display: block; color: var(--tf-muted); font-size: var(--fs-xs); font-weight: 400; line-height: var(--lh-xs); overflow-wrap: anywhere; }
+label + .mk-circ-sub:not(:empty) { margin-top: 4px; }
+/* Код страны и её название. */
+.mk-circ-country { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--tf-muted); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lh-xs); }
+.mk-circ-country input { flex: none; width: 52px; margin: 0; }
+.mk-circ-country input.sm { width: 40px; }
+.mk-circ-scroll { overflow-x: auto; }
+.mk-circ-goods { width: 100%; min-width: 680px; overflow: clip; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); }
+.mk-circ-goods :is(th, td) { padding: 6px 10px; border-right: 1px solid var(--xl-grid); border-bottom: 1px solid var(--xl-grid); font-weight: 400; line-height: var(--lh-ui); text-align: left; vertical-align: middle; }
+.mk-circ-goods thead th { height: var(--row-head); padding-block: 2px; border-bottom-color: var(--xl-head-line); background: var(--xl-head); color: var(--xl-head-ink); font-size: var(--fs-sm); font-weight: 600; line-height: var(--lh-xs); }
+.mk-circ-goods tr > :last-child { border-right: 0; }
+.mk-circ-goods tbody:last-child :is(tr:last-child > *, [rowspan]) { border-bottom: 0; }
+.mk-circ-goods b { font-weight: 600; overflow-wrap: anywhere; }
+.mk-circ-goods :is(input, .mk-circ-country) { margin: 0; }
+.mk-circ-goods .mk-circ-no { color: var(--tf-muted); font-family: var(--tf-num); font-size: var(--fs-sm); }
+.mk-circ-goods thead th:nth-child(1) { width: 5%; }
+.mk-circ-goods thead th:nth-child(2) { width: 25%; }
+.mk-circ-goods thead th:nth-child(3) { width: 11%; }
+.mk-circ-goods thead th:nth-child(4) { width: 8%; }
+.mk-circ-goods thead th:nth-child(5) { width: 19%; }
+.mk-circ-goods thead th:nth-child(6) { width: 14%; }
+.mk-circ-goods thead th:nth-child(7) { width: 18%; }
+/* Окно «Передать клиенту» (HandoverDialog): товары — только сверить, столбцов пять. */
+.mk-circ-check { min-width: 560px; }
+.mk-circ-check thead th:nth-child(1) { width: 6%; }
+.mk-circ-check thead th:nth-child(2) { width: 40%; }
+.mk-circ-check thead th:nth-child(3) { width: 24%; }
+.mk-circ-check thead th:nth-child(4) { width: 10%; }
+.mk-circ-check thead th:nth-child(5) { width: 20%; }
+/* «Продавец» и «Покупатель» — текстом в ряду с полем: подпись — как у поля, значение — на высоте поля. */
+.mk-circ-fact { flex: 2 1 230px; min-width: 0; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 500; }
+.mk-circ-fact span { display: flex; align-items: center; min-height: var(--h-md); margin-top: 6px; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; line-height: var(--lh-ui); overflow-wrap: anywhere; }
+/* Правая часть — под товарами: линия сверху, а не слева. */
+@media (max-width: 1100px) { .mk-circ-side { border-top: 1px solid var(--tf-border-inner); border-left: 0; } }
 
 /* Узкий или низкий экран: страница прокручивается целиком, зона, таблица и панель не сжимаются; панель — под таблицей;
    у таблицы и панели свой потолок — шапка таблицы остаётся закреплённой внутри обёртки. */

@@ -96,9 +96,10 @@ type FileRepository interface {
 	MarkingImporterShipmentCodes(ctx context.Context, id int64) ([]repository.MarkingCode, error)
 	// Склад импортёра: ввод в оборот и передача клиенту (importer_operations.go).
 	MarkingImporterStock(ctx context.Context, importerID int64) ([]repository.MarkingImporterStockRow, error)
-	CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []repository.MarkingShipmentItem) (int64, error)
+	CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []repository.MarkingShipmentItem, details repository.JSON) (int64, error)
 	MarkingImporterOperationByKey(ctx context.Context, importerID int64, kind, key string) (repository.MarkingImporterOperation, error)
 	MarkingImporterOperation(ctx context.Context, id int64) (repository.MarkingImporterOperation, error)
+	MarkingOrderClients(ctx context.Context, fileIDs []int64) ([]repository.MarkingOrderClient, error)
 	// Накладные импортёра клиенту (client_shipments.go).
 	MarkingClientShipments(ctx context.Context, userID int64, importer bool) ([]repository.MarkingClientShipment, error)
 	MarkingClientShipment(ctx context.Context, id int64) (repository.MarkingClientShipment, error)

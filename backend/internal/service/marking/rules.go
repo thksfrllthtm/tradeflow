@@ -106,6 +106,19 @@ func (r Rules) producers() []RuleProducer {
 	return list
 }
 
+// documentByText — документ правила, текст которого в ячейке — text (profileCells); нет такого — nil.
+func (r Rules) documentByText(text string) *RuleDocument {
+	if text == "" {
+		return nil
+	}
+	for _, p := range slices.Concat([]RuleProfile{r.Adult, r.Child}, r.AdultMore, r.ChildMore) {
+		if document, _ := profileCells(p, ""); document.Value == text {
+			return &p.Document
+		}
+	}
+	return nil
+}
+
 // RuleValues — значения правила для выбора в окошке ячейки правила (FileView): коды по сочетаниям и готовые тексты
 // документа и производителя, как их ставит правило ("" — не заданы).
 type RuleValues struct {

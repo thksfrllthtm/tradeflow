@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ImporterStep, SteppedBill, importerStep, nextStep, progressState, rowSteps, stepAction, stepCodes } from './importerBill'
+import { ImporterStep, SteppedBill, handOverText, importerStep, nextStep, progressState, rowSteps, stepAction, stepCodes, stepItems, stepRows } from './importerBill'
 import { BillProgress, ReturnedCodes } from './importerShipmentsApi'
-import { ImporterOperation, importerStockApi } from './importerStockApi'
+import { CirculationDetails, HandoverDetails, ImporterOperation, importerStockApi } from './importerStockApi'
 
 vi.mock('./importerStockApi', () => ({ importerStockApi: { circulate: vi.fn(), circulateByKey: vi.fn(), handOver: vi.fn(), handOverByKey: vi.fn() } }))
 const api = vi.mocked(importerStockApi)
@@ -56,38 +56,39 @@ describe('шаг и статус накладной импортёра', () => {
   })
 })
 
-describe('stepAction: вопрос и запрос', () => {
+describe('stepAction: запрос; кому уйдут коды', () => {
   const rows = [part(1, { accepted: 60, circulated: 5 }), part(2, { circulated: 40 }), part(3, { accepted: 1000 }), part(4, { handed: 7 })]
+  // Данные окна «Ввести в оборот»: шаг передаёт их как есть.
+  const DETAILS: CirculationDetails = {
+    declaration: { number: '55403/241226/0012345', registeredAt: '2026-12-24', customsCode: '55403', decisionCode: '10', decidedAt: '2026-12-24T16:20', exportCountry: 'CN', packageCode: '' },
+    document: { kind: 'Сертификат', number: 'ЕАЭС KG 417/043.CN.02.12345', issuedAt: '2025-07-10' },
+    goods: [{ fileId: 5, sourceRow: 1, sizes: '36–37', tnved: '6403911100', declarationItem: 1, originCountry: 'CN' }],
+  }
+  // Данные окна «Передать клиенту».
+  const ACT: HandoverDetails = { sellerBin: '123456789012', operationType: 'Реализация', paperNumber: '', paperDate: '', buyers: [{ clientId: 5, bin: '987654321098' }] }
 
-  it('ввод в оборот — все не введённые коды накладной; строки без них не входят', async () => {
-    const { question, run } = stepAction(bill(rows), 'circulate')
-    expect(question).toEqual({ title: 'Ввести в оборот накладную № 30?', action: 'Ввести в оборот',
-      text: '2 строки, 1 060 кодов. Отменить ввод в оборот нельзя, приёмку после него — тоже.' })
+  it('ввод в оборот — все не введённые коды накладной и данные окна; строки без кодов не входят', async () => {
+    const { run } = stepAction(bill(rows), 'circulate')
     expect(api.circulate).not.toHaveBeenCalled()
-    await run()
-    expect(api.circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 60 }, { fileId: 5, sourceRow: 3, count: 1000 }], expect.stringMatching(/./)]])
+    await run(DETAILS)
+    expect(api.circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 60 }, { fileId: 5, sourceRow: 3, count: 1000 }], expect.stringMatching(/./), DETAILS]])
     expect(api.handOver).not.toHaveBeenCalled()
   })
 
-  it('передача — все введённые коды; строки без них не входят', async () => {
-    const { question, run } = stepAction(bill(rows), 'handover')
-    expect(question).toMatchObject({ title: 'Передать клиенту накладную № 30?', action: 'Передать' })
-    await run()
-    expect(api.handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 5 }, { fileId: 5, sourceRow: 2, count: 40 }], expect.stringMatching(/./)]])
+  it('передача — все введённые коды и данные окна; строки без них не входят', async () => {
+    await stepAction(bill(rows), 'handover').run(ACT)
+    expect(api.handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 5 }, { fileId: 5, sourceRow: 2, count: 40 }], expect.stringMatching(/./), ACT]])
     expect(api.circulate).not.toHaveBeenCalled()
   })
 
-  it('отмеченные строки — шаг только с ними: накладная названа в тексте вопроса, в запросе — их коды; отмеченная строка без кодов для шага не входит', async () => {
+  it('отмеченные строки — шаг только с ними: в запросе — их коды; отмеченная строка без кодов для шага не входит', async () => {
     const keys = new Set(['5:1', '5:2'])
-    const { question, run } = stepAction(bill(rows), 'circulate', keys)
-    expect(question).toEqual({ title: 'Ввести в оборот отмеченные строки?', action: 'Ввести в оборот',
-      text: 'Накладная № 30: 1 строка, 60 кодов. Отменить ввод в оборот нельзя, приёмку после него — тоже.' })
-    await run()
-    expect(api.circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 60 }], expect.stringMatching(/./)]])
+    expect(stepItems(bill(rows), 'circulate', keys)).toEqual([{ fileId: 5, sourceRow: 1, count: 60 }])
+    await stepAction(bill(rows), 'circulate', keys).run(DETAILS)
+    expect(api.circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 60 }], expect.stringMatching(/./), DETAILS]])
 
-    expect(stepAction(bill(rows), 'handover', keys).question).toMatchObject({ title: 'Передать клиенту отмеченные строки?', action: 'Передать' })
-    await stepAction(bill(rows), 'handover', keys).run()
-    expect(api.handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 5 }, { fileId: 5, sourceRow: 2, count: 40 }], expect.stringMatching(/./)]])
+    await stepAction(bill(rows), 'handover', keys).run(ACT)
+    expect(api.handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 5 }, { fileId: 5, sourceRow: 2, count: 40 }], expect.stringMatching(/./), ACT]])
   })
 
   it('сколько кодов затронет шаг и какие шаги возможны: без отметок (и с пустыми) — все строки', () => {
@@ -103,18 +104,18 @@ describe('stepAction: вопрос и запрос', () => {
   const OFF = `Если вход клиента отключён, ${ONCE}`
   const NONE = `Если приёмки нет или вход клиента отключён, ${ONCE}`
   it.each<[string, BillProgress[], string]>([
-    ['один клиент', [at('ИП Сёмин', true), at('ИП Сёмин', true, 2)], `2 строки, 20 кодов. Клиент — «ИП Сёмин». ${RECALL} ${OFF}`],
-    ['несколько клиентов', [at('ИП Сёмин', true), at('ТОО Алтын', true, 2)], `2 строки, 20 кодов. Клиенты — «ИП Сёмин», «ТОО Алтын»: каждому своя накладная. ${RECALL} ${OFF}`],
-    ['клиенту нечем принять', [at('ИП Сёмин', false)], `1 строка, 10 кодов. Клиент — «ИП Сёмин». Приёмки не будет: ${ONCE}`],
+    ['один клиент', [at('ИП Сёмин', true), at('ИП Сёмин', true, 2)], `Клиент — «ИП Сёмин». ${RECALL} ${OFF}`],
+    ['несколько клиентов', [at('ИП Сёмин', true), at('ТОО Алтын', true, 2)], `Клиенты — «ИП Сёмин», «ТОО Алтын»: каждому своя накладная. ${RECALL} ${OFF}`],
+    ['клиенту нечем принять', [at('ИП Сёмин', false)], `Клиент — «ИП Сёмин». Приёмки не будет: ${ONCE}`],
     ['один из двух принять не может', [at('ИП Сёмин', true), at('ТОО Алтын', false, 2)],
-      `2 строки, 20 кодов. Клиенты — «ИП Сёмин», «ТОО Алтын»: каждому своя накладная. ${RECALL} У «ТОО Алтын» приёмки не будет. ${NONE}`],
+      `Клиенты — «ИП Сёмин», «ТОО Алтын»: каждому своя накладная. ${RECALL} У «ТОО Алтын» приёмки не будет. ${NONE}`],
     ['один принять не может, у части строк клиента нет', [at('ТОО Алтын', false), at('', false, 2)],
-      `2 строки, 20 кодов. Клиент — «ТОО Алтын». У «ТОО Алтын» приёмки не будет. У части строк клиент в заказе не указан, приёмки не будет: ${ONCE}`],
-    ['клиент не указан', [at('', false)], `1 строка, 10 кодов. Клиент в заказе не указан, приёмки не будет: ${ONCE}`],
-    ['не указан у части строк', [at('ИП Сёмин', true), at('', false, 2)], `2 строки, 20 кодов. Клиент — «ИП Сёмин». ${RECALL} У части строк клиент в заказе не указан, приёмки не будет. ${NONE}`],
-    ['клиент строки, которая не уходит, не назван', [at('ИП Сёмин', true), part(2, { accepted: 5, clientName: 'ТОО Алтын' })], `1 строка, 10 кодов. Клиент — «ИП Сёмин». ${RECALL} ${OFF}`],
+      `Клиент — «ТОО Алтын». У «ТОО Алтын» приёмки не будет. У части строк клиент в заказе не указан, приёмки не будет: ${ONCE}`],
+    ['клиент не указан', [at('', false)], `Клиент в заказе не указан, приёмки не будет: ${ONCE}`],
+    ['не указан у части строк', [at('ИП Сёмин', true), at('', false, 2)], `Клиент — «ИП Сёмин». ${RECALL} У части строк клиент в заказе не указан, приёмки не будет. ${NONE}`],
+    ['клиент строки, которая не уходит, не назван', [at('ИП Сёмин', true), part(2, { accepted: 5, clientName: 'ТОО Алтын' })], `Клиент — «ИП Сёмин». ${RECALL} ${OFF}`],
   ])('кому и что дальше: %s', (_, progress, text) => {
-    expect(stepAction(bill(progress), 'handover').question.text).toBe(text)
+    expect(handOverText(stepRows(bill(progress), 'handover'))).toBe(text)
   })
 
   const FOUND: ImporterOperation = { id: 1, kind: 'circulate', codeCount: 60, createdAt: '', items: [] }

@@ -247,6 +247,37 @@ describe('CargoOrders: вкладки', () => {
     expect(chosen()).toEqual(['Все5'])
   })
 
+  it('выбранная вкладка, поиск и страница — в адресе: после обновления страницы те же, а не первая вкладка с делом', async () => {
+    const actor = await open()
+    expect(address()).toBe('/marking')
+    await actor.click(tab('Отправлено'))
+    await actor.type(search(), '82')
+    expect(address()).toBe('/marking?tab=gone&q=82')
+    expect(names()).toEqual(['№ 82'])
+    cleanup()
+
+    await open()
+    expect(chosen()).toEqual(['Отправлено2'])
+    expect((search() as HTMLInputElement).value).toBe('82')
+    expect(names()).toEqual(['№ 82'])
+  })
+
+  it('страница из адреса (?page=2) открывается после обновления; смена вкладки убирает её из адреса', async () => {
+    const ids = Array.from({ length: 27 }, (_, index) => 127 - index)
+    files.mockResolvedValue(ids.map((id) => file(id, 'ИП Сёмин', 1)))
+    shipments.mockResolvedValue(ids.map((id) => bill(id, 'accepted', 'ИП Сёмин', [item(id, 1, 5, 'accepted')], { createdAt: '2026-12-10T08:05:00' })))
+    stock.mockResolvedValue(ids.map((id) => at(id, 1, { atCargo: 5 })))
+    const actor = await openAll()
+    await actor.click(within(screen.getByRole('navigation', { name: 'Страницы' })).getByRole('button', { name: '2' }))
+    expect(address()).toBe('/marking?tab=all&page=2')
+    cleanup()
+
+    const again = await open()
+    expect(names()).toHaveLength(2)
+    await again.click(tab('Отправить импортёру'))
+    expect(address()).toBe('/marking?tab=send')
+  })
+
   it('заметный счётчик — только у «Принять» и «Отправить импортёру», где есть заказы', async () => {
     const tones = () => screen.getAllByRole('radio').map((one) => one.querySelector('.count')?.className)
     await open()
@@ -267,6 +298,8 @@ describe('CargoOrders: вкладки', () => {
     }
     cleanup()
 
+    // Новый заход, а не обновление страницы: выбранной вкладки в адресе нет.
+    window.history.replaceState(null, '', '/marking')
     files.mockResolvedValue([])
     await open()
     expect(chosen()).toEqual(['Все0'])
@@ -360,11 +393,11 @@ describe('CargoOrders: открыть заказ', () => {
     const actor = await openAll()
     for (const name of ['Принять заказ: накладные № 86, № 83', 'Отправить заказ: накладная № 85']) {
       await actor.click(button(name))
-      expect(address()).toBe('/marking')
+      expect(address()).toBe('/marking?tab=all')
       await actor.click(dialog().getByRole('button', { name: 'Отмена' }))
       expect(screen.queryByRole('dialog')).toBeNull()
       await actor.click(button(name).closest('td') as HTMLElement)
-      expect(address()).toBe('/marking')
+      expect(address()).toBe('/marking?tab=all')
     }
     expect(accept).not.toHaveBeenCalled()
     expect(send).not.toHaveBeenCalled()
@@ -432,7 +465,7 @@ describe('CargoOrders: приёмка и отправка', () => {
     expect(chosen()).toEqual(['Принять0'])
     await actor.click(tab('Отправлено'))
     expect(badge('№ 86, № 83')).toEqual(['Отправлено импортёру', 'badge ok'])
-    expect(address()).toBe('/marking')
+    expect(address()).toBe('/marking?tab=gone')
   })
 
   it('не приехало ничего — накладная отклонена с причиной; тост не зовёт отправлять, хотя у логиста есть коды этого заказа', async () => {

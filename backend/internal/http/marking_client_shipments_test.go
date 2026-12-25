@@ -259,14 +259,14 @@ func supplierOrder(t *testing.T) (repo *markingRepository, id int64, box func(ro
 	importer := as(repo, shipImporter, repository.RoleImporter)
 	arrived := shipToImporter(t, repo, id, shipImporter, items)
 	decodeImporterShipment(t, markingSend(importer, http.MethodPost, importerShipmentPath(arrived, "accept"), ""), http.StatusOK)
-	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, operationBody(id, "", items)), http.StatusCreated)
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, withDetails(operationBody(id, "", items))), http.StatusCreated)
 	return repo, id, box
 }
 
 // handOver — импортёр 2 передаёт клиенту items: id созданной накладной (последней).
 func handOver(t *testing.T, repo *markingRepository, id int64, items string) int64 {
 	t.Helper()
-	decodeOperation(t, markingSend(as(repo, shipImporter, repository.RoleImporter), http.MethodPost, handOverPath, operationBody(id, "", items)), http.StatusCreated)
+	decodeOperation(t, markingSend(as(repo, shipImporter, repository.RoleImporter), http.MethodPost, handOverPath, withAct(repo, operationBody(id, "", items))), http.StatusCreated)
 	return int64(len(repo.clientShipments))
 }
 
@@ -589,4 +589,41 @@ func TestMarkingShipmentRowsHTTP(t *testing.T) {
 	}
 	delete(repo.files, id)
 	read("заказ удалён", client, clientShipmentPath(shipment, "rows"))
+}
+
+// Поля правила в строках накладной — только импортёру: ТН ВЭД и документ по текущему правилу (в таблице заказа стоят
+// старые) и части документа. Клиенту в накладной заказа поставщика их нет.
+func TestMarkingShipmentRowsRuleHTTP(t *testing.T) {
+	repo, id, _ := supplierOrder(t)
+	repo.files[id].RulesAppliedAt = new(time.Now())
+	setCells(t, repo, id, "tnved", map[int]string{5: "СТАРЫЙ КОД"})
+	setCells(t, repo, id, "document", map[int]string{5: "СТАРЫЙ ДОКУМЕНТ"})
+	shipment := handOver(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":2}]`)
+
+	response := markingGet(as(repo, shipImporter, repository.RoleImporter), importerShipmentPath(1, "rows"))
+	var body struct {
+		Rows []struct {
+			SourceRow int             `json:"sourceRow"`
+			Rule      json.RawMessage `json:"rule"`
+		} `json:"rows"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != http.StatusOK || len(body.Rows) != 2 || body.Rows[0].SourceRow != 5 {
+		t.Fatalf("импортёр: %d %s", response.Code, response.Body.String())
+	}
+	const want = `{"tnved":"36–37: 6404199000","document":"Декларация ЕАЭС № BY/112 11.01. ТР017 122.01 32853, 10.07.2026 – 13.07.2028",` +
+		`"parts":{"kind":"Декларация","number":"ЕАЭС № BY/112 11.01. ТР017 122.01 32853","from":"2026-07-10","to":"2028-07-13"}}`
+	if got := string(body.Rows[0].Rule); got != want {
+		t.Errorf("rule импортёру: %s, ждали %s", got, want)
+	}
+
+	response = markingGet(as(repo, shipStranger, repository.RoleClient), clientShipmentPath(shipment, "rows"))
+	text := response.Body.String()
+	if response.Code != http.StatusOK || !strings.Contains(text, `"sourceRow":5`) {
+		t.Fatalf("клиент: %d %s", response.Code, text)
+	}
+	for _, hidden := range []string{`"rule"`, "6404199000", "Декларация", "СТАРЫЙ"} {
+		if strings.Contains(text, hidden) {
+			t.Errorf("клиенту ушло %s: %s", hidden, text)
+		}
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"strconv"
@@ -304,13 +305,23 @@ type ShipmentTable struct {
 }
 
 // ShipmentTableRow — строка заказа в накладной: Cells — непустые значения полей Fields, BoxCode — код коробки (rowBox),
-// Photo — превью фото (FileThumbs); нет — пусто.
+// Photo — превью фото (FileThumbs); нет — пусто. Rule — только в накладной импортёру (ImporterShipmentRows), клиенту — nil.
 type ShipmentTableRow struct {
 	FileID    int64             `json:"fileId"`
 	SourceRow int               `json:"sourceRow"`
 	Cells     map[string]string `json:"cells"`
 	BoxCode   string            `json:"boxCode"`
 	Photo     string            `json:"photo"`
+	Rule      *ShipmentRule     `json:"rule,omitempty"`
+}
+
+// ShipmentRule — поля правила строки заказа для окна «Ввести в оборот» (только импортёру): Tnved и Document — ячейки,
+// пересчитанные по текущему правилу, как на странице заказа; Parts — документ правила с таким же текстом (вид, номер,
+// даты), нет такого (документ вписан вручную) — nil.
+type ShipmentRule struct {
+	Tnved    string        `json:"tnved"`
+	Document string        `json:"document"`
+	Parts    *RuleDocument `json:"parts,omitempty"`
 }
 
 // ownImporterShipment — передача id, адресованная импортёру importerID; нет или чужая — repository.ErrNotFound.
@@ -322,13 +333,18 @@ func (s *Service) ownImporterShipment(ctx context.Context, id, importerID int64)
 	return shipment, err
 }
 
-// ImporterShipmentRows — строки передачи id импортёру importerID в любом её состоянии (shipmentTable).
+// ImporterShipmentRows — строки передачи id импортёру importerID в любом её состоянии (shipmentTable), с полями
+// правила (ShipmentRule).
 func (s *Service) ImporterShipmentRows(ctx context.Context, id, importerID int64) (*ShipmentTable, error) {
 	shipment, err := s.ownImporterShipment(ctx, id, importerID)
 	if err != nil {
 		return nil, err
 	}
-	return s.shipmentTable(ctx, shipment.Items)
+	rules, err := s.Rules(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read marking rules: %w", err)
+	}
+	return s.shipmentTable(ctx, shipment.Items, &rules)
 }
 
 // ImporterShipmentPhoto — фото строки sourceRow заказа fileID из передачи id импортёру importerID (shipmentPhoto).
@@ -341,8 +357,9 @@ func (s *Service) ImporterShipmentPhoto(ctx context.Context, id, importerID, fil
 }
 
 // shipmentTable — строки заказов по позициям stored своей накладной, в их порядке; заказа или строки уже нет — позиции
-// нет. Фото не прочитались — строки без фото (причина — в журнал).
-func (s *Service) shipmentTable(ctx context.Context, stored repository.JSON) (*ShipmentTable, error) {
+// нет. Фото не прочитались — строки без фото (причина — в журнал). rules — правило для ShipmentTableRow.Rule: только в
+// накладной импортёру, nil — без полей правила.
+func (s *Service) shipmentTable(ctx context.Context, stored repository.JSON, rules *Rules) (*ShipmentTable, error) {
 	var items []repository.MarkingShipmentItem
 	if err := json.Unmarshal(stored, &items); err != nil {
 		return nil, err
@@ -351,7 +368,7 @@ func (s *Service) shipmentTable(ctx context.Context, stored repository.JSON) (*S
 	for i, item := range items {
 		files[i] = item.FileID
 	}
-	rows, err := s.orderRows(ctx, files)
+	rows, err := s.orderRows(ctx, files, rules)
 	if err != nil {
 		return nil, err
 	}
@@ -378,8 +395,13 @@ func (s *Service) shipmentTable(ctx context.Context, stored repository.JSON) (*S
 				cells[field.Key] = value
 			}
 		}
+		var rule *ShipmentRule
+		if rules != nil {
+			document := row.Cells["document"].Value
+			rule = &ShipmentRule{Tnved: row.Cells["tnved"].Value, Document: document, Parts: rules.documentByText(document)}
+		}
 		table.Rows = append(table.Rows, ShipmentTableRow{FileID: item.FileID, SourceRow: item.SourceRow, Cells: cells,
-			BoxCode: rowBox(row), Photo: photos[strconv.Itoa(item.SourceRow)]})
+			BoxCode: rowBox(row), Photo: photos[strconv.Itoa(item.SourceRow)], Rule: rule})
 	}
 	return table, nil
 }

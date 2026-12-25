@@ -223,13 +223,18 @@ func (r *markingRepository) MarkingImporterShipmentByKey(_ context.Context, carg
 	return repository.MarkingImporterShipment{}, repository.ErrNotFound
 }
 
-// MarkingImporterShipments — как в репозитории: Progress — только здесь, у принятой — по строке на позицию (числа — в
-// тесте репозитория), у остальных — пустой.
+// MarkingImporterShipments — как в репозитории: Progress — только здесь, у принятой — по строке на позицию с id и ИИН/БИН
+// клиента (числа — в тесте репозитория), у остальных — пустой; ИИН/БИН — из актов (handoverBins).
 func (r *markingRepository) MarkingImporterShipments(_ context.Context, importerID int64) ([]repository.MarkingImporterShipment, error) {
+	bins, err := r.handoverBins(importerID)
+	if err != nil {
+		return nil, err
+	}
 	shipments := []repository.MarkingImporterShipment{}
 	for i := len(r.importerShipments); i > 0; i-- {
 		shipment, ok := r.importerShipment(int64(i))
 		if ok && shipment.ImporterID == importerID {
+			shipment.ImporterBin = bins[0]
 			shipment.Progress = []repository.MarkingImporterProgress{}
 			var items []repository.MarkingShipmentItem
 			if err := json.Unmarshal(shipment.Items, &items); err != nil {
@@ -237,7 +242,11 @@ func (r *markingRepository) MarkingImporterShipments(_ context.Context, importer
 			}
 			for _, item := range items {
 				if shipment.Status == repository.MarkingShipmentAccepted {
-					shipment.Progress = append(shipment.Progress, repository.MarkingImporterProgress{FileID: item.FileID, SourceRow: item.SourceRow})
+					row := repository.MarkingImporterProgress{FileID: item.FileID, SourceRow: item.SourceRow}
+					if file := r.files[item.FileID]; file != nil && file.ClientID != nil {
+						row.ClientID, row.ClientBin = *file.ClientID, bins[*file.ClientID]
+					}
+					shipment.Progress = append(shipment.Progress, row)
 				}
 			}
 			shipments = append(shipments, shipment)
@@ -388,7 +397,7 @@ func (r *markingRepository) MarkingImporterShipmentCodes(_ context.Context, id i
 
 // importerShipmentKeys, importerProgressKeys, cargoStockKeys — ключи ответов по контракту; progress — только в списке импортёра.
 var (
-	importerProgressKeys = []string{"accepted", "circulated", "clientAccepts", "clientName", "clientWaiting", "fileId", "handed", "returned", "sourceRow"}
+	importerProgressKeys = []string{"accepted", "circulated", "clientAccepts", "clientBin", "clientId", "clientName", "clientWaiting", "fileId", "handed", "returned", "sourceRow"}
 	importerShipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "codeCount", "createdAt", "decidedAt", "direct", "id", "importerDeleted", "importerId",
 		"importerName", "items", "note", "rejectedBySystem", "status", "undoable"}
 	cargoStockKeys = []string{"accepted", "acceptedBy", "article", "atCargo", "clientName", "fileCreatedAt", "fileId", "fileName", "name", "sent", "sentTo", "sizes", "sourceRow"}
@@ -462,7 +471,7 @@ func shipToImporter(t *testing.T, repo *markingRepository, id, importer int64, i
 }
 
 // importerShipmentList — GET /api/marking/importer-shipments от server: 200, передачи по контракту, у каждой progress (не
-// принята — [], а не null).
+// принята — [], а не null); importerBin — только после передачи клиенту с актом.
 func importerShipmentList(t *testing.T, server *Server) []importerShipmentResponse {
 	t.Helper()
 	response := markingGet(server, "/api/marking/importer-shipments")
@@ -474,7 +483,11 @@ func importerShipmentList(t *testing.T, server *Server) []importerShipmentRespon
 	}
 	out := []importerShipmentResponse{}
 	for _, raw := range body.Shipments {
-		shipment := decodeImporterShipmentJSON(t, raw, "progress")
+		extra := []string{"progress"}
+		if slices.Contains(jsonKeys(t, raw), "importerBin") {
+			extra = append(extra, "importerBin")
+		}
+		shipment := decodeImporterShipmentJSON(t, raw, extra...)
 		var progress struct {
 			Progress []json.RawMessage `json:"progress"`
 		}
@@ -550,7 +563,7 @@ func TestMarkingImporterShipmentUndoHTTP(t *testing.T) {
 	}
 	undo(importer, s, "Передача не принята")
 	decodeImporterShipment(t, markingSend(importer, http.MethodPost, importerShipmentPath(s, "accept"), ""), http.StatusOK)
-	if response := markingSend(importer, http.MethodPost, "/api/marking/importer-stock/circulate", operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`)); response.Code != http.StatusCreated {
+	if response := markingSend(importer, http.MethodPost, "/api/marking/importer-stock/circulate", withDetails(operationBody(id, "", `[{"fileId":{file},"sourceRow":5,"count":1}]`))); response.Code != http.StatusCreated {
 		t.Fatalf("в оборот: %d %s", response.Code, response.Body.String())
 	}
 	undo(importer, s, "введены в оборот")

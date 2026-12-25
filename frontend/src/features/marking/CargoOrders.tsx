@@ -9,7 +9,7 @@ import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { Link } from '@/shared/router/Link'
-import { navigate, paths } from '@/shared/router/router'
+import { navigate, pageOf, pageParam, paths, useQueryParams } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { AcceptBillDialog } from './AcceptBillDialog'
 import { importerShipmentsApi } from './importerShipmentsApi'
@@ -54,9 +54,13 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
   // null — ещё не пришли.
   const [orders, setOrders] = useState<CargoOrder[] | null>(null)
   const [loadError, setLoadError] = useState('')
-  const [tab, setTab] = useState<CargoTab>('all')
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(1)
+  // Вкладка (?tab=), поиск (?q=) и страница (?page=) — в адресе: переживают обновление страницы. Вкладки в адресе нет
+  // (её ещё не выбирали) — та, что подобрана при первой загрузке (auto).
+  const [params, setParams] = useQueryParams()
+  const [auto, setAuto] = useState<CargoTab>('all')
+  const tab = TABS.find(({ value }) => value === params.get('tab'))?.value ?? auto
+  const query = params.get('q') ?? ''
+  const page = pageOf(params)
   // Заказ, накладные которого принимают (0 — нет), и заказ, который отправляют (строки — на момент открытия окна).
   const [accepting, setAccepting] = useState(0)
   const [sending, setSending] = useState<Pick<CargoOrder, 'fileId' | 'toSend' | 'file'> | null>(null)
@@ -72,8 +76,8 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
     return loadOrders().then((next) => {
       if (current !== request.current) return
       setOrders(next)
-      // Вкладка выбирается один раз — при первой загрузке: первая, где есть что делать.
-      if (!opened.current) setTab((['take', 'send'] as const).find((value) => next.some((order) => inCargoTab(order, value))) ?? 'all')
+      // Вкладка подбирается один раз — при первой загрузке: первая, где есть что делать.
+      if (!opened.current) setAuto((['take', 'send'] as const).find((value) => next.some((order) => inCargoTab(order, value))) ?? 'all')
       opened.current = true
     }, (reason) => { if (current === request.current) setLoadError(errorMessage(reason)) })
   }
@@ -114,11 +118,11 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
       {!orders ? !loadError && <p className="loading-text">Загружаем…</p>
         : <section className="card mkl-card" aria-label="Заказы">
           <div className="mkl-card-head">
-            <Segmented role="radiogroup" label="Заказы" className="mkl-bill-tabs" value={tab} onChange={(value) => { setTab(value); setPage(1) }} options={TABS.map(({ value, label, warn }) => {
+            <Segmented role="radiogroup" label="Заказы" className="mkl-bill-tabs" value={tab} onChange={(value) => setParams({ tab: value, page: '' })} options={TABS.map(({ value, label, warn }) => {
               const count = all.filter((order) => inCargoTab(order, value)).length
               return { value, label, count, countTone: warn && count > 0 ? 'warn' : undefined }
             })} />
-            <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск заказов" placeholder="Клиент, накладная или коробка" />
+            <SearchField className="mkl-search" value={query} onChange={(value) => setParams({ q: value, page: '' })} label="Поиск заказов" placeholder="Клиент, накладная или коробка" />
           </div>
           <div className="dir-table-wrap">
             <table className={`sheet dir-table tall mkl-table mkl-bills${shown.some((order) => cargoAction(order, tab)) ? ' mkl-bills-pin' : ''} mkl-cargo`}>
@@ -161,7 +165,7 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
           </div>
           <div className="mkl-foot">
             <span className="mkl-shown">Показано <b>{shown.length}</b> из {visible.length}</span>
-            <Pager page={current} pages={pages} onPage={setPage} />
+            <Pager page={current} pages={pages} onPage={(next) => setParams({ page: pageParam(next) })} />
           </div>
         </section>}
     </section>

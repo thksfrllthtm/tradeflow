@@ -1213,3 +1213,85 @@ func TestRecallClientShipmentOnlyOwnOrders(t *testing.T) {
 		t.Errorf("отозваны %v, ждали только 1", recalled)
 	}
 }
+
+// ruleRowsFiles — заказ 1 (kindFiles) и накладные 1 с позициями items: импортёру 2 и клиенту 9.
+type ruleRowsFiles struct {
+	*kindFiles
+	items repository.JSON
+}
+
+func (r ruleRowsFiles) MarkingImporterShipment(_ context.Context, id int64) (repository.MarkingImporterShipment, error) {
+	return repository.MarkingImporterShipment{ID: id, ImporterID: 2, Items: r.items}, nil
+}
+
+func (r ruleRowsFiles) MarkingClientShipment(_ context.Context, id int64) (repository.MarkingClientShipment, error) {
+	return repository.MarkingClientShipment{ID: id, ClientID: 9, Items: r.items}, nil
+}
+
+// Поля правила в накладной импортёру — по текущему правилу, хотя в таблице заказа старые или пустые; непустая правка
+// человека остаётся; части документа — у документа из правила (и добавленного), у вписанного вручную — нет. «Заполнить
+// по правилу» не нажимали — пусто. Клиенту полей правила нет.
+func TestShipmentRowsRule(t *testing.T) {
+	human := func(value string) Cell { return Cell{Value: value, Status: StatusOK, By: ByHuman} }
+	row := func(source int, cells map[string]Cell) Row {
+		row := ruleRow("Кожа", "Ботинки", "Женский", "Нет", women36to41)
+		row.SourceRow = source
+		for key, cell := range cells {
+			row.Cells[key] = cell
+		}
+		return row
+	}
+	svc, files := kindService(t, []Row{
+		row(5, map[string]Cell{"tnved": byRule("36–41: 1111111111"), "document": byRule("Декларация старая")}),
+		row(6, nil),
+		row(7, map[string]Cell{"tnved": human("36–41: 2222222222"), "document": human("Сертификат вручную")}),
+		row(8, map[string]Cell{"document": human("Сертификат № 2, до 02.01.2027")}),
+	}, nil, sonnet(nil), &fakeModel{name: "second"})
+	svc.files = ruleRowsFiles{files, repository.JSON(`[{"fileId":1,"sourceRow":5,"count":1},{"fileId":1,"sourceRow":6,"count":1},{"fileId":1,"sourceRow":7,"count":1},{"fileId":1,"sourceRow":8,"count":1}]`)}
+	current := RuleDocument{Kind: "Декларация", Number: "№ 1", From: "2026-01-15", To: "2027-01-15"}
+	second := RuleDocument{Kind: "Сертификат", Number: "№ 2", To: "2027-01-02"}
+	rules := defaultRules()
+	rules.Groups[0].Small, rules.Groups[0].Women = "3333333333", "4444444444"
+	rules.Adult.Document, rules.AdultMore = current, []RuleProfile{{Document: second}}
+	if _, err := svc.SaveRules(t.Context(), rules, 5); err != nil {
+		t.Fatal(err)
+	}
+
+	const tnved, document = "36–37: 3333333333; 38–41: 4444444444", "Декларация № 1, 15.01.2026 – 15.01.2027"
+	manual := ShipmentRule{Tnved: "36–41: 2222222222", Document: "Сертификат вручную"}
+	now := time.Now()
+	for _, tc := range []struct {
+		name    string
+		applied *time.Time
+		want    map[int]ShipmentRule
+	}{
+		{"правило применено", &now, map[int]ShipmentRule{5: {tnved, document, &current}, 6: {tnved, document, &current}, 7: manual,
+			8: {tnved, "Сертификат № 2, до 02.01.2027", &second}}},
+		{"правило не применяли", nil, map[int]ShipmentRule{5: {}, 6: {}, 7: manual, 8: {"", "Сертификат № 2, до 02.01.2027", &second}}},
+	} {
+		files.file.RulesAppliedAt = tc.applied
+		table, err := svc.ImporterShipmentRows(t.Context(), 1, 2)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		got := map[int]ShipmentRule{}
+		for _, row := range table.Rows {
+			if row.Rule == nil {
+				t.Fatalf("%s, строка %d: нет rule", tc.name, row.SourceRow)
+			}
+			got[row.SourceRow] = *row.Rule
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %+v, ждали %+v", tc.name, got, tc.want)
+		}
+
+		table, err = svc.ClientShipmentRows(t.Context(), 1, 9)
+		if err != nil || len(table.Rows) != 4 {
+			t.Fatalf("%s, клиент: %+v, %v", tc.name, table, err)
+		}
+		encoded, err := json.Marshal(table)
+		if err != nil || table.Rows[0].Rule != nil || strings.Contains(string(encoded), `"rule"`) {
+			t.Errorf("%s, клиент: %s, %v", tc.name, encoded, err)
+		}
+	}
+}

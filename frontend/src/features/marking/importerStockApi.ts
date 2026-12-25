@@ -10,13 +10,27 @@ export type ImporterStockRow = { fileId: number; fileName: string; fileCreatedAt
 // Операция импортёра над своими кодами: ввод в оборот или передача клиенту заказа.
 export type ImporterOperation = { id: number; kind: 'circulate' | 'handover'; codeCount: number; createdAt: string; items: ShipmentItem[] }
 
+// С чем коды вводят в оборот: декларация на товары (decidedAt — местное время YYYY-MM-DDTHH:MM, packageCode может быть пустым),
+// документ соответствия (kind — «Сертификат» или «Декларация») и товары: у каждой строки — хотя бы одна запись, по одной на код
+// ТН ВЭД.
+export type CirculationDetails = {
+  declaration: { number: string; registeredAt: string; customsCode: string; decisionCode: string; decidedAt: string; exportCountry: string; packageCode: string }
+  document: { kind: string; number: string; issuedAt: string }
+  goods: { fileId: number; sourceRow: number; sizes: string; tnved: string; declarationItem: number; originCountry: string }[]
+}
+
+// С чем коды передают клиенту — акт приёма-передачи: ИИН/БИН продавца (импортёра) и покупателей — по одной записи на каждого
+// клиента заказов; номер и дата (ГГГГ-ММ-ДД) бумажного документа могут быть пустыми.
+export type HandoverDetails = { sellerBin: string; operationType: string; paperNumber: string; paperDate: string; buyers: { clientId: number; bin: string }[] }
+
 // Операция из ответа сервера: нет состава (null) — пустой состав.
 const operationOf = (item: ImporterOperation): ImporterOperation => ({ ...item, items: item.items ?? [] })
 
 // Как shipmentsApi.send: ошибка проверки — 400; кодов для действия меньше — 409 (short — сколько кодов доступно,
-// поле stock); requestKey — ключ повтора. shipmentId — накладная импортёру: берутся только её коды.
-const run = (path: string) => (shipmentId: number, items: ShipmentInput[], requestKey?: string) =>
-  request<ImporterOperation>(path, { method: 'POST', body: JSON.stringify({ shipmentId, items, requestKey }) })
+// поле stock); requestKey — ключ повтора. shipmentId — накладная импортёру: берутся только её коды. details — данные
+// окна: у ввода в оборот — декларация, у передачи — акт.
+const run = (path: string) => (shipmentId: number, items: ShipmentInput[], requestKey?: string, details?: CirculationDetails | HandoverDetails) =>
+  request<ImporterOperation>(path, { method: 'POST', body: JSON.stringify({ shipmentId, items, requestKey, details }) })
     .then(operationOf, (reason: SendError & { error?: { short?: StockShort[] } }) => {
       if (Array.isArray(reason.error?.short)) reason.short = reason.error.short
       throw reason

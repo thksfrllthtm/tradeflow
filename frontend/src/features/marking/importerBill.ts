@@ -1,11 +1,10 @@
-import type { ConfirmOptions } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import type { BillProgress, ReturnedCodes } from './importerShipmentsApi'
-import { importerStockApi } from './importerStockApi'
+import { type CirculationDetails, type HandoverDetails, importerStockApi } from './importerStockApi'
 import type { OrderStage } from './markingList'
-import { type Bill, type SendError, type ShipmentStatus, itemState } from './shipmentsApi'
-import { codesText, newKey, returnedText, rowsText, stockKey } from './stock/stockModel'
+import { type Bill, type SendError, type ShipmentInput, type ShipmentStatus, itemState } from './shipmentsApi'
+import { newKey, returnedText, stockKey } from './stock/stockModel'
 
 // Накладная импортёру от логиста после приёмки: ввод в оборот и передача клиенту — без React. Общее у таблицы «Приёмки»
 // (AcceptancePage) и страницы накладной (BillPage).
@@ -61,8 +60,11 @@ const stepCount = (row: BillProgress, step: Move) => step === 'circulate' ? row.
 // Шаги, которые можно сделать со строками rows, — по порядку работы.
 export const rowSteps = (rows: BillProgress[]) => (['circulate', 'handover'] as const).filter((step) => rows.some((row) => stepCount(row, step) > 0))
 // Строки накладной, с которыми делается шаг: все, где для него есть коды, или только отмеченные (keys — stockKey; пусто — все).
-const stepRows = (bill: SteppedBill, step: Move, keys?: Set<string>) =>
+export const stepRows = (bill: SteppedBill, step: Move, keys?: Set<string>) =>
   (bill.progress ?? []).filter((row) => stepCount(row, step) > 0 && (!keys?.size || keys.has(stockKey(row))))
+// Те же строки с числом кодов — состав запроса.
+export const stepItems = (bill: SteppedBill, step: Move, keys?: Set<string>): ShipmentInput[] =>
+  stepRows(bill, step, keys).map((row) => ({ fileId: row.fileId, sourceRow: row.sourceRow, count: stepCount(row, step) }))
 // Сколько кодов затронет шаг — число на его кнопке.
 export const stepCodes = (bill: SteppedBill, step: Move, keys?: Set<string>) => stepRows(bill, step, keys).reduce((sum, row) => sum + stepCount(row, step), 0)
 
@@ -90,7 +92,7 @@ export function progressState(rows: BillProgress[]): { status: ShipmentStatus; t
 
 // Кому уйдут коды и что будет дальше: приёмка клиентом (clientAccepts) или сразу «У клиента». clientAccepts мог устареть (вход
 // клиента отключили после загрузки списка) — оговорка об этом и там, где приёмка ждётся; про «сразу» — один раз, в конце.
-function handOverText(rows: BillProgress[]) {
+export function handOverText(rows: BillProgress[]) {
   const names = (accepts: boolean) => [...new Set(rows.flatMap((row) => row.clientName && row.clientAccepts === accepts ? [`«${row.clientName}»`] : []))]
   const accepting = names(true), silent = names(false), nobody = rows.some((row) => !row.clientName)
   const clients = [...new Set([...accepting, ...silent])]
@@ -106,22 +108,17 @@ function handOverText(rows: BillProgress[]) {
   ].filter(Boolean).join(' ')
 }
 
-// «Ввести в оборот» и «Передать клиенту»: вопрос перед действием и сам запрос — все коды накладной, доступные для шага, или
-// только коды отмеченных строк (keys). Ответ потерян (нет связи, 5xx) — действие могло пройти: нашлось по ключу — это успех.
-export function stepAction(bill: SteppedBill, step: Move, keys?: Set<string>): { question: ConfirmOptions; run: () => Promise<void> } {
+// «Ввести в оборот» и «Передать клиенту»: запрос — все коды накладной, доступные для шага, или только коды отмеченных строк
+// (keys). Перед шагом — окно (CirculateDialog, HandoverDialog), его данные — details. Ответ потерян (нет связи, 5xx) — действие
+// могло пройти: нашлось по ключу — это успех.
+export function stepAction(bill: SteppedBill, step: Move, keys?: Set<string>): { run: (details?: CirculationDetails | HandoverDetails) => Promise<void> } {
   const circulate = step === 'circulate'
-  const rows = stepRows(bill, step, keys)
-  const items = rows.map((row) => ({ fileId: row.fileId, sourceRow: row.sourceRow, count: stepCount(row, step) }))
+  const items = stepItems(bill, step, keys)
   return {
-    question: {
-      title: keys?.size ? `${NEXT_LABELS[step]} отмеченные строки?` : `${NEXT_LABELS[step]} накладную № ${bill.id}?`, action: circulate ? NEXT_LABELS[step] : 'Передать',
-      text: `${keys?.size ? `Накладная № ${bill.id}: ` : ''}${rowsText(items.length)}, ${codesText(items.reduce((sum, item) => sum + item.count, 0))}. ${circulate
-        ? 'Отменить ввод в оборот нельзя, приёмку после него — тоже.' : handOverText(rows)}`,
-    },
-    run: async () => {
+    run: async (details) => {
       const key = newKey()
       try {
-        await (circulate ? importerStockApi.circulate(bill.id, items, key) : importerStockApi.handOver(bill.id, items, key))
+        await (circulate ? importerStockApi.circulate : importerStockApi.handOver)(bill.id, items, key, details)
       } catch (reason) {
         const { status } = reason as SendError
         const lost = !status || status >= 500

@@ -26,7 +26,8 @@ const (
 )
 
 // MarkingImporterOperation — операция импортёра: ввод кодов в оборот или передача клиенту. Items — снимок состава
-// ([]MarkingOperationItem). ImporterID, RequestKey (nil — без ключа), ImporterDeletedName (имя удалённого импортёра,
+// ([]MarkingOperationItem). Details — данные окна «Ввести в оборот» (marking.CirculationDetails, миграция 000105) или акта
+// приёма-передачи (marking.HandoverDetails); нет (старые операции) — NULL в базе, в ответе поля нет. ImporterID, RequestKey (nil — без ключа), ImporterDeletedName (имя удалённого импортёра,
 // importer_id тогда — администратор-наследник) наружу не отдаются.
 type MarkingImporterOperation struct {
 	ID                  int64     `json:"id" gorm:"primaryKey"`
@@ -35,6 +36,7 @@ type MarkingImporterOperation struct {
 	CodeCount           int       `json:"codeCount"`
 	CreatedAt           time.Time `json:"createdAt" gorm:"default:now()"`
 	Items               JSON      `json:"items" gorm:"type:jsonb"`
+	Details             JSON      `json:"details,omitempty" gorm:"type:jsonb;default:null"` // default:null — nil пишется как NULL, а не JSON null
 	RequestKey          *string   `json:"-"`
 	ImporterDeletedName *string   `json:"-"`
 }
@@ -117,8 +119,8 @@ func markingOperationStep(kind string) (column, available string, err error) {
 }
 
 // CreateMarkingImporterOperation — операция kind импортёра importerID (code_count — сумма count, items — снимок,
-// requestKey — ключ запроса, "" — без ключа) одной транзакцией: каждой позиции помечается ровно count кодов её строки
-// из принятых им передач от карго, доступных для этого шага (markingOperationStep; самые ранние по id). Кодов меньше —
+// requestKey — ключ запроса, "" — без ключа, details — данные декларации или акта приёма-передачи, nil — нет) одной
+// транзакцией: каждой позиции помечается ровно count кодов её строки из принятых им передач от карго, доступных для этого шага (markingOperationStep; самые ранние по id). Кодов меньше —
 // *MarkingStockShortError со всеми такими позициями (stock — сколько доступно для этого шага); shipmentID > 0 — только
 // коды этой накладной от карго (строка заказа может прийти несколькими), она же — в снимке, 0 — всех принятых; ключ уже у другой
 // операции этого вида — ErrMarkingShipmentKeyTaken; в обоих случаях ничего не записано. Возвращает id операции.
@@ -132,7 +134,7 @@ func markingOperationStep(kind string) (column, available string, err error) {
 // Доступные для шага коды никто, кроме импортёра, не меняет: карго и отправитель меняют
 // только свои (importer_shipment_id NULL и shipment_id NULL), а решение клиента и отзыв — только коды накладных ему.
 // ponytail: по UPDATE на позицию, как CreateMarkingImporterShipment.
-func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []MarkingShipmentItem) (int64, error) {
+func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importerID int64, kind string, shipmentID int64, requestKey string, items []MarkingShipmentItem, details JSON) (int64, error) {
 	column, available, err := markingOperationStep(kind)
 	if err != nil {
 		return 0, err
@@ -151,7 +153,7 @@ func (r *Repository) CreateMarkingImporterOperation(ctx context.Context, importe
 	if err != nil {
 		return 0, err
 	}
-	operation := MarkingImporterOperation{ImporterID: importerID, Kind: kind, Items: encoded}
+	operation := MarkingImporterOperation{ImporterID: importerID, Kind: kind, Items: encoded, Details: details}
 	if requestKey != "" {
 		operation.RequestKey = &requestKey
 	}

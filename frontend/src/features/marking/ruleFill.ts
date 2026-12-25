@@ -50,12 +50,15 @@ function ranges(sizes: { label: string; by: string }[]): { label: string; by: st
 const blankLines = (sizes: { label: string; lo: number; hi: number }[]): SizeLine[] =>
   ranges(sizes.map(({ label, lo, hi }) => ({ label, by: hi <= 37 ? 'small' : lo < 38 ? 'between' : 'big' }))).map(({ label }) => ({ size: label, code: '' }))
 
-// Что показать при открытии: запись ячейки по частям («?» — пустой код), пустая — размеры строки без кодов.
+// Запись ячейки «ТН ВЭД по размерам» по частям: «36–37: 6403911100; 38–41: ?» («?» — пустой код).
+export const cellLines = (text: string): SizeLine[] => text.split(';').map((part) => part.trim()).filter(Boolean).map((part) => {
+  const at = part.lastIndexOf(':'), code = part.slice(at + 1).trim()
+  return { size: part.slice(0, Math.max(at, 0)).trim(), code: code === '?' ? '' : code }
+})
+
+// Что показать при открытии: запись ячейки по частям, пустая — размеры строки без кодов.
 export function openLines(row: MarkingRow): SizeLine[] {
-  const parts = value(row, 'tnved').split(';').map((part) => part.trim()).filter(Boolean).map((part) => {
-    const at = part.lastIndexOf(':'), code = part.slice(at + 1).trim()
-    return { size: part.slice(0, Math.max(at, 0)).trim(), code: code === '?' ? '' : code }
-  })
+  const parts = cellLines(value(row, 'tnved'))
   const lines = parts.length > 0 ? parts : blankLines(sizesOf(row))
   return lines.length > 0 ? lines : [{ size: '', code: '' }]
 }

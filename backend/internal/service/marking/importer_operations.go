@@ -1,14 +1,15 @@
 package marking
 
 // Склад импортёра — шаг после передач карго → импортёр (importer_shipments.go): коды принятых импортёром передач лежат
-// на его складе (ImporterStock), импортёр вводит их в оборот (имитация: только отметка, без ISMET) и передаёт введённые
-// клиенту заказа (CreateImporterOperation) — на странице «Приёмка», по накладным от карго; клиент
-// принимает их по накладной (client_shipments.go).
+// на его складе (ImporterStock), импортёр вводит их в оборот (имитация: отметка и сохранение данных декларации, без ISMET) и
+// передаёт введённые клиенту заказа с данными акта приёма-передачи (CreateImporterOperation) — на странице «Приёмка», по
+// накладным от карго; клиент принимает их по накладной (client_shipments.go).
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
@@ -43,12 +44,15 @@ func (s *Service) ImporterStock(ctx context.Context, importerID int64) ([]reposi
 // передаёт клиенту (MarkingOperationHandover, только введённые в оборот) коды со своего склада: items — FileID,
 // SourceRow, Count (название заказа и ячейки строки берутся со склада импортёра, присланные не используются). Правила —
 // как у CreateImporterShipment: requestKey (nil — без ключа) с тем же составом и накладной возвращает уже созданную операцию этого
-// вида (created false) до остальных проверок, с другим — ConflictError; позиции — checkShipmentItems; кодов строки,
-// доступных для шага, меньше count (в том числе строки нет на его складе) — ConflictError с Short по всем таким
-// позициям, ничего не записано. shipmentID > 0 — только коды этой накладной от карго (чужая или нет такой — доступных
+// вида (created false) до остальных проверок (details при этом не сравниваются), с другим — ConflictError; позиции —
+// checkShipmentItems; details — данные окна «Ввести в оборот» — обязательны для circulate, act — данные акта
+// приёма-передачи — для handover (другому виду не нужны и не читаются): проверяются (CirculationDetails.validate,
+// HandoverDetails.validate — покупатели сверяются с клиентами заказов из базы, и только тех строк, что есть на складе
+// импортёра) и сохраняются с операцией; кодов строки, доступных для шага, меньше count
+// (в том числе строки нет на его складе) — ConflictError с Short по всем таким позициям, ничего не записано. shipmentID > 0 — только коды этой накладной от карго (чужая или нет такой — доступных
 // кодов нет, тот же ConflictError), 0 — все принятые (страница, открытая до выкладки), меньше 0 — ошибка проверки.
 // Операции импортёра идут по одной — замком отправки по id сотрудника (lockClient).
-func (s *Service) CreateImporterOperation(ctx context.Context, importerID int64, kind string, shipmentID int64, requestKey *string, items []repository.MarkingShipmentItem) (operation repository.MarkingImporterOperation, created bool, err error) {
+func (s *Service) CreateImporterOperation(ctx context.Context, importerID int64, kind string, shipmentID int64, requestKey *string, items []repository.MarkingShipmentItem, details *CirculationDetails, act *HandoverDetails) (operation repository.MarkingImporterOperation, created bool, err error) {
 	if shipmentID < 0 {
 		return repository.MarkingImporterOperation{}, false, &service.ValidationError{Field: "shipmentId", Message: "Неверная накладная"}
 	}
@@ -70,6 +74,23 @@ func (s *Service) CreateImporterOperation(ctx context.Context, importerID int64,
 	if err := checkShipmentItems(items); err != nil {
 		return repository.MarkingImporterOperation{}, false, err
 	}
+	var encoded repository.JSON
+	switch kind {
+	case repository.MarkingOperationCirculate:
+		if details == nil {
+			return repository.MarkingImporterOperation{}, false, &service.ValidationError{Field: "details", Message: "Заполните данные декларации"}
+		}
+		if err := details.validate(items); err != nil {
+			return repository.MarkingImporterOperation{}, false, err
+		}
+		if encoded, err = json.Marshal(details); err != nil {
+			return repository.MarkingImporterOperation{}, false, fmt.Errorf("encode circulation details: %w", err)
+		}
+	case repository.MarkingOperationHandover:
+		if act == nil {
+			return repository.MarkingImporterOperation{}, false, &service.ValidationError{Field: "details", Message: "Заполните данные акта"}
+		}
+	}
 	// ponytail: снимок — по всему складу импортёра (один запрос), как у CreateImporterShipment.
 	stock, err := s.ImporterStock(ctx, importerID)
 	if err != nil {
@@ -79,12 +100,30 @@ func (s *Service) CreateImporterOperation(ctx context.Context, importerID int64,
 	for _, row := range stock {
 		rows[shipmentItemKey{row.FileID, row.SourceRow}] = row
 	}
+	var own []int64 // заказы позиций, строки которых есть на складе импортёра
 	for i := range items {
 		item := &items[i]
-		row := rows[shipmentItemKey{item.FileID, item.SourceRow}]
+		row, ok := rows[shipmentItemKey{item.FileID, item.SourceRow}]
 		item.FileName, item.Name, item.Article, item.Sizes = row.FileName, row.Name, row.Article, row.Sizes
+		if ok {
+			own = append(own, item.FileID)
+		}
 	}
-	id, err := s.files.CreateMarkingImporterOperation(ctx, importerID, kind, shipmentID, key, items)
+	if kind == repository.MarkingOperationHandover {
+		// Покупатели сверяются с клиентами заказов только своих строк: клиента чужого заказа по ответу не узнать — с любым
+		// покупателем за чужую строку отказ один и тот же, без него — нехватка кодов ниже.
+		clients, err := s.files.MarkingOrderClients(ctx, own)
+		if err != nil {
+			return repository.MarkingImporterOperation{}, false, err
+		}
+		if err := act.validate(clients); err != nil {
+			return repository.MarkingImporterOperation{}, false, err
+		}
+		if encoded, err = json.Marshal(act); err != nil {
+			return repository.MarkingImporterOperation{}, false, fmt.Errorf("encode handover details: %w", err)
+		}
+	}
+	id, err := s.files.CreateMarkingImporterOperation(ctx, importerID, kind, shipmentID, key, items, encoded)
 	var short *repository.MarkingStockShortError
 	switch {
 	case errors.As(err, &short):

@@ -632,7 +632,7 @@ func TestMarkingListClientProgress(t *testing.T) {
 	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(first, "accept"), ""), http.StatusOK)
 	arrived := shipToImporter(t, repo, id, shipImporter, two)
 	decodeImporterShipment(t, markingSend(importer, http.MethodPost, importerShipmentPath(arrived, "accept"), ""), http.StatusOK)
-	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, operationBody(id, "", two)), http.StatusCreated)
+	decodeOperation(t, markingSend(importer, http.MethodPost, circulatePath, withDetails(operationBody(id, "", two))), http.StatusCreated)
 	if handOver(t, repo, id, one) != 0 || listed(admin).ClientWaiting != 0 || listed(admin).HandedPart != 1 || !listed(admin).ClientNoLogin {
 		t.Errorf("клиенту без входа: накладных %d, список %+v", len(repo.clientShipments), listed(admin))
 	}

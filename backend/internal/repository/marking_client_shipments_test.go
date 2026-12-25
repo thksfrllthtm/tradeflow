@@ -164,7 +164,7 @@ func TestMarkingClientShipment(t *testing.T) {
 		t.Fatalf("накладные после ввода в оборот: %d, %v", total, err)
 	}
 	items := []MarkingShipmentItem{item(c.ID, 5, 1), item(a.ID, 6, 2), item(none.ID, 5, 1), item(b.ID, 5, 1), item(off.ID, 5, 1), item(a.ID, 5, 2), item(other.ID, 5, 1), item(seeded.ID, 5, 1)}
-	op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "k1", items)
+	op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "k1", items, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,14 +233,14 @@ func TestMarkingClientShipment(t *testing.T) {
 	}
 
 	if err := f.guarded(func() error {
-		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 1)})
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "k1", []MarkingShipmentItem{item(a.ID, 5, 1)}, nil)
 		return err
 	}); !errors.Is(err, ErrMarkingShipmentKeyTaken) {
 		t.Errorf("тот же ключ: %v", err)
 	}
 	// Ждущие коды второй раз не передаются; нехватка — ни операции, ни накладной.
 	if err := f.guarded(func() error {
-		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "", []MarkingShipmentItem{item(a.ID, 5, 2)})
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, 0, "", []MarkingShipmentItem{item(a.ID, 5, 2)}, nil)
 		return err
 	}); !errors.Is(err, ErrMarkingStockShort) {
 		t.Errorf("ждущие ещё раз: %v", err)
@@ -572,7 +572,7 @@ func TestMarkingReturnedByImporterShipment(t *testing.T) {
 		t.Helper()
 		id := f.shipImporter(cargo.ID, importer.ID, item(o.ID, 5, 2), item(o.ID, 6, 2))
 		must(repo.AcceptMarkingImporterShipment(ctx, id, importer.ID, 0, nil, ""))
-		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, id, "", []MarkingShipmentItem{item(o.ID, 5, 2), item(o.ID, 6, 2)})
+		_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, id, "", []MarkingShipmentItem{item(o.ID, 5, 2), item(o.ID, 6, 2)}, nil)
 		must(err)
 		return id
 	}
@@ -581,7 +581,7 @@ func TestMarkingReturnedByImporterShipment(t *testing.T) {
 	handOver := func(shipment int64, row, count int) int64 {
 		t.Helper()
 		time.Sleep(20 * time.Millisecond) // часы Windows идут шагами: передача — позже прошлого решения
-		op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, shipment, "", []MarkingShipmentItem{item(o.ID, row, count)})
+		op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, shipment, "", []MarkingShipmentItem{item(o.ID, row, count)}, nil)
 		must(err)
 		stored, err := repo.MarkingImporterOperation(ctx, op)
 		must(err)
@@ -773,7 +773,7 @@ func TestCreateMarkingClientShipmentConcurrentClientLeft(t *testing.T) {
 		var ops [2]int64
 		send := func(n int, importer int64, items ...MarkingShipmentItem) func() error {
 			return func() (err error) {
-				ops[n], err = f.repo.CreateMarkingImporterOperation(f.ctx, importer, MarkingOperationHandover, 0, "", items)
+				ops[n], err = f.repo.CreateMarkingImporterOperation(f.ctx, importer, MarkingOperationHandover, 0, "", items, nil)
 				return err
 			}
 		}
@@ -906,5 +906,34 @@ func TestMarkingClientShipmentLoginGained(t *testing.T) {
 		if got := f.handedStock(importer.ID, o.ID)[5]; got != tc.want {
 			t.Errorf("%s: %v, ждали %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// Клиенты заказов для акта: по одному разу и по id, имя, а без имени — email; отключённый клиент — тоже покупатель; заказ
+// без клиента (создатель — не клиент заказа) и не названный в запросе не попадают; нет заказов — нет клиентов.
+func TestMarkingOrderClients(t *testing.T) {
+	f := newShipmentsFixture(t)
+	named, unnamed, disabled := f.user("named", "Клиент Алия", RoleClient), f.user("unnamed", "", RoleClient), f.user("disabled", "Отключённый", RoleClient)
+	other, supplier := f.user("other", "Другой", RoleClient), f.user("supplier", "Поставщик", RoleSupplier)
+	if _, err := f.repo.UpdateUser(f.ctx, disabled.ID, map[string]any{"disabled_at": time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	order := func(client int64) int64 {
+		t.Helper()
+		id := f.order(supplier.ID, true, nil).ID
+		if client != 0 {
+			f.setClient(id, client)
+		}
+		return id
+	}
+	order(other.ID) // в запрос не входит
+	ids := []int64{order(disabled.ID), order(unnamed.ID), order(named.ID), order(named.ID), order(0)}
+	got, err := f.repo.MarkingOrderClients(f.ctx, ids)
+	want := []MarkingOrderClient{{ID: named.ID, Name: "Клиент Алия"}, {ID: unnamed.ID, Name: unnamed.Email}, {ID: disabled.ID, Name: "Отключённый"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("%+v, %v, ждали %+v", got, err, want)
+	}
+	if got, err := f.repo.MarkingOrderClients(f.ctx, nil); err != nil || len(got) != 0 {
+		t.Errorf("без заказов: %+v, %v", got, err)
 	}
 }

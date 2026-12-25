@@ -826,7 +826,7 @@ func (s *Service) boxRows(ctx context.Context, items []repository.MarkingShipmen
 			files = append(files, item.FileID)
 		}
 	}
-	rows, err := s.orderRows(ctx, files)
+	rows, err := s.orderRows(ctx, files, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -867,7 +867,7 @@ func (s *Service) missingCodes(ctx context.Context, codes []repository.MarkingCo
 	codes = slices.DeleteFunc(slices.Clone(codes), func(code repository.MarkingCode) bool {
 		return !wanted[shipmentItemKey{code.FileID, code.SourceRow}]
 	})
-	rows, err := s.orderRows(ctx, files)
+	rows, err := s.orderRows(ctx, files, nil)
 	if err != nil {
 		return err
 	}
@@ -899,8 +899,9 @@ func (s *Service) missingCodes(ctx context.Context, codes []repository.MarkingCo
 	return nil
 }
 
-// orderRows — строки таблиц заказов files (id могут повторяться) по заказу и строке; удалённого заказа — нет.
-func (s *Service) orderRows(ctx context.Context, files []int64) (map[shipmentItemKey]Row, error) {
+// orderRows — строки таблиц заказов files (id могут повторяться) по заказу и строке; удалённого заказа — нет. rules не
+// nil — ячейки правила пересчитаны по нему, как на странице заказа (applyRuleCells); nil — как сохранены.
+func (s *Service) orderRows(ctx context.Context, files []int64, rules *Rules) (map[shipmentItemKey]Row, error) {
 	rows := map[shipmentItemKey]Row{}
 	read := map[int64]bool{}
 	for _, id := range files {
@@ -915,12 +916,15 @@ func (s *Service) orderRows(ctx context.Context, files []int64) (map[shipmentIte
 		if err != nil {
 			return nil, err
 		}
-		bySource, err := rowsBySource(file)
+		list, err := fileRows(file)
 		if err != nil {
 			return nil, err
 		}
-		for sourceRow, row := range bySource {
-			rows[shipmentItemKey{id, sourceRow}] = row
+		if rules != nil {
+			applyRuleCells(list, *rules, file.RulesAppliedAt != nil)
+		}
+		for _, row := range list {
+			rows[shipmentItemKey{id, row.SourceRow}] = row
 		}
 	}
 	return rows, nil
@@ -993,7 +997,7 @@ func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]
 	for i, item := range items {
 		files[i] = item.FileID
 	}
-	rows, err := s.orderRows(ctx, files) // заказ удалён: код коробки и коробок пустые
+	rows, err := s.orderRows(ctx, files, nil) // заказ удалён: код коробки и коробок пустые
 	if err != nil {
 		return nil, "", err
 	}

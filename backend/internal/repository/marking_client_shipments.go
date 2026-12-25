@@ -84,6 +84,23 @@ func lockMarkingOrderClients(tx *gorm.DB, items []MarkingShipmentItem) (map[int6
 	return clients, nil
 }
 
+// MarkingOrderClient — клиент заказа (marking_files.client_id): Name — имя или email.
+type MarkingOrderClient struct {
+	ID   int64
+	Name string
+}
+
+// MarkingOrderClients — клиенты заказов fileIDs без повторов, по id; действующий ли клиент, не важно (в отличие от
+// lockMarkingOrderClients: коды ему передаются и без накладной). Заказа без клиента в ответе нет.
+func (r *Repository) MarkingOrderClients(ctx context.Context, fileIDs []int64) ([]MarkingOrderClient, error) {
+	var clients []MarkingOrderClient
+	if err := r.db.WithContext(ctx).Raw(`SELECT u.id, COALESCE(NULLIF(u.name, ''), u.email) AS name FROM users u
+		WHERE u.id IN (SELECT f.client_id FROM marking_files f WHERE f.id IN ?) ORDER BY u.id`, fileIDs).Scan(&clients).Error; err != nil {
+		return nil, fmt.Errorf("read marking order clients: %w", err)
+	}
+	return clients, nil
+}
+
 // createMarkingClientShipments — в транзакции tx накладные (sent) операции handover operation: каждому клиенту из
 // clients (заказ → клиент, lockMarkingOrderClients) — своя, с позициями его заказов из items. Возвращает по id заказа
 // id накладной; заказов без клиента в карте нет.

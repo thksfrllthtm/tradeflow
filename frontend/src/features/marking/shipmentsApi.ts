@@ -19,11 +19,15 @@ export type ShipmentItem = { fileId: number; fileName: string; sourceRow: number
 export type ShipmentRowRef = { fileId: number; sourceRow: number; count?: number; missingBoxes?: string[] }
 // Коробки ждущей строки передачи и сколько в каждой кодов; boxes пуст — коды коробок не известны.
 export type RowBoxes = { fileId: number; sourceRow: number; boxes: { code: string; count: number }[] }
+// Ответы правила маркировок по строке заказа — для ввода в оборот: tnved — ячейка «ТН ВЭД по размерам» («36–37: 6403911100;
+// 38–41: ?», нет — пусто), document — текст документа соответствия, parts — он же по частям (from — дата выдачи YYYY-MM-DD или
+// пусто); документ вписан вручную — parts нет.
+export type RowRule = { tnved: string; document: string; parts?: { kind: string; number: string; from: string; to: string } }
 // Строки накладной с полями заказа — таблица на странице накладной: fields — столбцы (ключи — как у заказа), cells — непустые
-// значения, boxCode — код коробки, photo — превью (data url); нет — пусто. Удалённых из заказа строк нет.
+// значения, boxCode — код коробки, photo — превью (data url); нет — пусто; rule — RowRule. Удалённых из заказа строк нет.
 export type BillRows = {
   fields: { key: string; title: string }[]
-  rows: { fileId: number; sourceRow: number; cells: Record<string, string>; boxCode: string; photo: string }[]
+  rows: { fileId: number; sourceRow: number; cells: Record<string, string>; boxCode: string; photo: string; rule?: RowRule }[]
 }
 export type Shipment = {
   id: number

@@ -1,4 +1,5 @@
 import { plural } from '@/shared/lib/plural'
+import { paths } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import type { CargoStockRow } from './importerShipmentsApi'
 import { MarkingFile, MarkingFileSummary, MarkingRow } from './markingApi'
@@ -365,4 +366,15 @@ export function cargoMatches(order: CargoOrder, query: string): boolean {
     clientName: [order.client, ...order.senders].join('\n'),
     name: [order.name, ...order.bills.flatMap((bill) => [`№ ${bill.id}`, `№${bill.id}`]), ...items.flatMap((item) => [item.article, item.boxCode ?? ''])].join('\n'),
   }, query)
+}
+
+// Строка запроса списка заказов (чьи заказы, вкладка, плашка, поиск, страница) — в sessionStorage вкладки: «Все заказы»
+// из заказа и накладной возвращает в список таким, каким его оставили, — и после обновления страницы заказа. Пункт
+// шапки «Маркировки» открывает список без выбора.
+const LIST_SEARCH_KEY = 'marking.listSearch'
+export function rememberList(search: string) {
+  try { sessionStorage.setItem(LIST_SEARCH_KEY, search) } catch { /* не запомнится — вернёмся в список без выбора */ }
+}
+export function listPath() {
+  try { return paths.marking() + (sessionStorage.getItem(LIST_SEARCH_KEY) ?? '') } catch { return paths.marking() }
 }

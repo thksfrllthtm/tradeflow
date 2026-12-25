@@ -971,8 +971,8 @@ func TestMarkingShippedCountsHTTP(t *testing.T) {
 	send(importer, importerShipmentPath(part, "accept"), "", http.StatusOK)
 	check("строка 6 у импортёра частью", admin, map[int]path{5: {Shipped: 6, Accepted: 6, Importer: 6}, 6: {Shipped: 1, Accepted: 1, Importer: 1}}, progress{1, 1, 1, 1})
 
-	send(importer, circulatePath, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":6},{"fileId":{file},"sourceRow":6,"count":1}]`)+`}`, http.StatusCreated)
-	send(importer, handOverPath, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":2},{"fileId":{file},"sourceRow":6,"count":1}]`)+`}`, http.StatusCreated)
+	send(importer, circulatePath, withDetails(`{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":6},{"fileId":{file},"sourceRow":6,"count":1}]`)+`}`), http.StatusCreated)
+	send(importer, handOverPath, withAct(repo, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":2},{"fileId":{file},"sourceRow":6,"count":1}]`)+`}`), http.StatusCreated)
 	inProgress := map[int]path{5: {Shipped: 6, Accepted: 6, Importer: 6, Circulated: 6, Handed: 2},
 		6: {Shipped: 1, Accepted: 1, Importer: 1, Circulated: 1, Handed: 1}}
 	check("клиенту передана часть", admin, inProgress, progress{1, 1, 1, 1, 1, 1, 0, 2})
@@ -984,7 +984,7 @@ func TestMarkingShippedCountsHTTP(t *testing.T) {
 	check("администратор, маркировки закрыты", admin, inProgress, progress{1, 1, 1, 1, 1, 1, 0, 2})
 	repo.files[id].MarksOpenedAt = opened
 
-	send(importer, handOverPath, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":4}]`)+`}`, http.StatusCreated)
+	send(importer, handOverPath, withAct(repo, `{"items":`+items(`[{"fileId":{file},"sourceRow":5,"count":4}]`)+`}`), http.StatusCreated)
 	check("строка 5 передана клиенту целиком", client, map[int]path{5: {Shipped: 6, Accepted: 6, Importer: 6, Circulated: 6, Handed: 6},
 		6: {Shipped: 1, Accepted: 1, Importer: 1, Circulated: 1, Handed: 1}}, progress{1, 1, 1, 1, 1, 1, 1, 1})
 }

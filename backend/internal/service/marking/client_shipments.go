@@ -107,7 +107,7 @@ func (s *Service) ClientShipmentRows(ctx context.Context, id, clientID int64) (*
 	if err != nil {
 		return nil, err
 	}
-	return s.shipmentTable(ctx, shipment.Items)
+	return s.shipmentTable(ctx, shipment.Items, nil)
 }
 
 // ClientShipmentPhoto — фото строки из накладной id клиенту clientID, как ImporterShipmentPhoto.

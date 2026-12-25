@@ -13,9 +13,9 @@ import { useEffect, useState } from 'react'
 //   /user-actions            — журнал действий сотрудников: изменения, вход и выход (только администратор)
 //   /documents-base         — база документов: ответы «Документы для ввоза» по кодам, справки и акты (только администратор)
 //   /data-updates            — обновление данных: номенклатура, перечень РК, антидемпинг, СУР, ТРОИС (только администратор)
-//   /marking[/id]            — маркировки: Excel поставщика → таблица для m-ark.asia: файлы или файл (клиенту свои, администратору все)
-//   /marking/acceptance      — «Приёмка» клиента: накладные от импортёра; ?id= — подробности, ?status= — вкладка; логисту — только подробности накладной клиента (?id=), без него — /marking
-//   /marking/importer-shipments — «Приёмка» импортёра: накладные от логистики; ?id= — подробности, ?status= — вкладка (только импортёр)
+//   /marking[/id]            — маркировки: Excel поставщика → таблица для m-ark.asia: файлы или файл (клиенту свои, администратору все); у списка ?scope= — чьи заказы, ?step= — плашка «Ваш ход», ?tab= — вкладка логиста, ?q= и ?page= — поиск и страница
+//   /marking/acceptance      — «Приёмка» клиента: накладные от импортёра; ?id= — подробности, ?status= — вкладка, ?q= и ?page= — поиск и страница; логисту — только подробности накладной клиента (?id=), без него — /marking
+//   /marking/importer-shipments — «Приёмка» импортёра: накладные от логистики; ?id= — подробности, ?status= — вкладка, ?q= и ?page= — поиск и страница (только импортёр)
 //   /ceramics[/base]         — подбор наименования и цены керамики (отдельно от смет)
 //   /util-fee                — калькулятор утильсбора
 //   /export-check            — сверка инвойса с экспортной декларацией КНР
@@ -46,14 +46,17 @@ type Route =
   | { page: 'login' }
   | { page: 'register' }
 
-// accepted — вкладка клиента, circulate, handover и done — импортёра.
-type TransfersQuery = { id?: number; status?: 'sent' | 'rejected' | 'accepted' | 'circulate' | 'handover' | 'done' }
+// accepted — вкладка клиента, circulate, handover и done — импортёра. q — поиск, page — страница списка.
+type TransfersQuery = { id?: number; status?: 'sent' | 'rejected' | 'accepted' | 'circulate' | 'handover' | 'done'; q?: string; page?: number }
 
-// Адрес «Приёмки» со строкой запроса: ?id= — открыта эта накладная, ?status= — вкладка.
-function transfersPath(path: string, { id, status }: TransfersQuery) {
+// Адрес «Приёмки» со строкой запроса: ?id= — открыта эта накладная, ?status= — вкладка, ?q= и ?page= — поиск и страница
+// списка (первая страница в адрес не пишется).
+function transfersPath(path: string, { id, status, q, page }: TransfersQuery) {
   const query = new URLSearchParams()
   if (id) query.set('id', String(id))
   if (status) query.set('status', status)
+  if (q) query.set('q', q)
+  if (page && page > 1) query.set('page', String(page))
   const text = query.toString()
   return text ? `${path}?${text}` : path
 }
@@ -191,3 +194,25 @@ export function usePathname() {
 export function useSearch() {
   return useLocationPart(currentSearch)
 }
+
+// Параметры строки запроса текущей страницы и их замена (пустое значение убирает параметр). Выбор на странице (список,
+// вкладка, плашка, поиск, номер страницы) хранится в адресе и меняется через replaceState: он переживает обновление
+// страницы, а «Назад» браузера не перебирает прежние значения.
+// ponytail: адрес меняет navigate(), а он спрашивает страницу об уходе (mayLeave) — годится для списков; на странице с
+// несохранёнными правками (заказ) смена параметра вызвала бы её вопрос — там понадобится замена адреса без mayLeave.
+export function useQueryParams(): [URLSearchParams, (changes: Record<string, string>) => void] {
+  const search = useSearch()
+  return [new URLSearchParams(search), (changes) => {
+    const query = new URLSearchParams(window.location.search)
+    for (const [name, value] of Object.entries(changes)) {
+      if (value) query.set(name, value)
+      else query.delete(name)
+    }
+    const text = query.toString()
+    navigate(window.location.pathname + (text ? `?${text}` : ''), { replace: true, search: true })
+  }]
+}
+
+// Номер страницы списка из адреса (?page=): не число или меньше 1 — первая; pageParam — значение для адреса.
+export const pageOf = (params: URLSearchParams) => Math.max(1, Math.floor(Number(params.get('page'))) || 1)
+export const pageParam = (page: number) => page > 1 ? String(page) : ''

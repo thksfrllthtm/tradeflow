@@ -540,7 +540,7 @@ func TestAcceptMarkingImporterShipmentMissing(t *testing.T) {
 	for source, stock := range map[int]int{5: 2, 6: 0} {
 		var lack *MarkingStockShortError
 		if err := f.guarded(func() error {
-			_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, 0, "", []MarkingShipmentItem{item(a.ID, source, stock+1)})
+			_, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, 0, "", []MarkingShipmentItem{item(a.ID, source, stock+1)}, nil)
 			return err
 		}); !errors.As(err, &lack) || lack.Short[0].Stock != stock {
 			t.Errorf("в оборот не приехавшее, строка %d: %v", source, err)
@@ -843,7 +843,7 @@ func TestUndoMarkingImporterShipment(t *testing.T) {
 		!slices.Equal(f.toImporter(a.ID, 5), []int64{s, s}) {
 		t.Errorf("отменена: %+v, коды %v", got, f.toImporter(a.ID, 5))
 	}
-	if _, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, 0, "", []MarkingShipmentItem{item(a.ID, 5, 1)}); !errors.Is(err, ErrMarkingStockShort) {
+	if _, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, 0, "", []MarkingShipmentItem{item(a.ID, 5, 1)}, nil); !errors.Is(err, ErrMarkingStockShort) {
 		t.Errorf("в оборот после отмены: %v", err)
 	}
 	must(repo.AcceptMarkingImporterShipment(ctx, s, importer.ID, 3, nil, ""))
@@ -893,7 +893,7 @@ func TestUndoMarkingImporterShipmentConcurrent(t *testing.T) {
 		switch i % 3 {
 		case 0:
 			errs := together(t, undo, func() error {
-				_, err := f.repo.CreateMarkingImporterOperation(f.ctx, importer.ID, MarkingOperationCirculate, 0, "", []MarkingShipmentItem{item(o.ID, 5, 1)})
+				_, err := f.repo.CreateMarkingImporterOperation(f.ctx, importer.ID, MarkingOperationCirculate, 0, "", []MarkingShipmentItem{item(o.ID, 5, 1)}, nil)
 				return err
 			})
 			if got := f.importerShipment(s).Status; !(errs[0] == nil && errors.Is(errs[1], ErrMarkingStockShort) && got == MarkingShipmentSent ||
@@ -1215,12 +1215,12 @@ func TestMarkingImporterShipmentsProgress(t *testing.T) {
 	}
 	handOver := func(count int) int64 {
 		t.Helper()
-		op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, first, "", []MarkingShipmentItem{item(a.ID, 5, count)})
+		op, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationHandover, first, "", []MarkingShipmentItem{item(a.ID, 5, count)}, nil)
 		must(err)
 		return f.clientShipments(op)[0].ID
 	}
 	check("приняты", [4]int{2}, "")
-	_, err = repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, first, "", []MarkingShipmentItem{item(a.ID, 5, 2)})
+	_, err = repo.CreateMarkingImporterOperation(ctx, importer.ID, MarkingOperationCirculate, first, "", []MarkingShipmentItem{item(a.ID, 5, 2)}, nil)
 	must(err)
 	check("в обороте", [4]int{0, 2}, "")
 	bill := handOver(2)
@@ -1255,6 +1255,82 @@ func TestMarkingImporterShipmentsProgress(t *testing.T) {
 			}
 		}
 	}
+}
+
+// ИИН/БИН для следующего акта — из последних актов этого же импортёра: продавца — у накладных, клиента — в progress; актов с
+// клиентом нет — "", у заказа без клиента — 0 и "". Акты другого импортёра с тем же клиентом не видны, даже доставшиеся по
+// наследству при его удалении; передача без акта и ввод в оборот с похожими данными не в счёт.
+func TestMarkingImporterShipmentsProgressClientBin(t *testing.T) {
+	f := newShipmentsFixture(t)
+	supplier, cargo := f.user("supplier", "", RoleSupplier), f.user("cargo", "", RoleCargo)
+	importer, other := f.user("importer", "", RoleImporter), f.user("other", "", RoleImporter)
+	known, unknown := f.user("known", "", RoleClient), f.user("unknown", "", RoleClient)
+	rows := map[int]int{5: 4}
+	a, b, none := f.clientOrder(supplier.ID, known.ID, cargo.ID, importer.ID, rows), f.clientOrder(supplier.ID, unknown.ID, cargo.ID, importer.ID, rows),
+		f.clientOrder(supplier.ID, 0, cargo.ID, importer.ID, rows)
+	foreign := f.clientOrder(supplier.ID, known.ID, cargo.ID, other.ID, rows)
+	act := func(seller string, client int64, buyer string) JSON {
+		return JSON(fmt.Sprintf(`{"sellerBin":"%s","buyers":[{"clientId":%d,"name":"","bin":"%s"}]}`, seller, client, buyer))
+	}
+	operate := func(importer int64, kind string, fileID int64, details JSON) {
+		t.Helper()
+		if _, err := f.repo.CreateMarkingImporterOperation(f.ctx, importer, kind, 0, "", []MarkingShipmentItem{item(fileID, 5, 1)}, details); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// check — ИИН/БИН продавца seller у всех накладных импортёра id, клиентов — bins (клиент → ИИН/БИН); у остальных заказов — пусто.
+	check := func(name string, id int64, seller string, bins map[int64]string, orders map[int64]int64) {
+		t.Helper()
+		list, err := f.repo.MarkingImporterShipments(f.ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, want := map[int64]string{}, map[int64]string{}
+		for _, shipment := range list {
+			if shipment.ImporterBin != seller {
+				t.Errorf("%s, накладная %d: продавец %q, ждали %q", name, shipment.ID, shipment.ImporterBin, seller)
+			}
+			for _, row := range shipment.Progress {
+				got[row.FileID] = fmt.Sprintf("%d %q", row.ClientID, row.ClientBin)
+			}
+		}
+		for file, client := range orders {
+			want[file] = fmt.Sprintf("%d %q", client, bins[client])
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s, клиенты по заказам: %v, ждали %v", name, got, want)
+		}
+	}
+	own, others := map[int64]int64{a.ID: known.ID, b.ID: unknown.ID, none.ID: 0}, map[int64]int64{foreign.ID: known.ID}
+
+	// Ввод в оборот (его записал clientOrder) — с данными, похожими на акт.
+	if err := f.repo.db.Exec(`UPDATE marking_importer_operations SET details = ? WHERE importer_id = ?`, act("999999999999", known.ID, "999999999999"), importer.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("до передач", importer.ID, "", nil, own)
+	operate(other.ID, MarkingOperationHandover, foreign.ID, act("111111111111", known.ID, "222222222222"))
+	check("акт только у другого импортёра", importer.ID, "", nil, own)
+	operate(importer.ID, MarkingOperationHandover, a.ID, act("333333333333", known.ID, "444444444444"))
+	check("первый акт", importer.ID, "333333333333", map[int64]string{known.ID: "444444444444"}, own)
+	operate(importer.ID, MarkingOperationHandover, a.ID, act("555555555555", known.ID, "666666666666"))
+	check("второй акт", importer.ID, "555555555555", map[int64]string{known.ID: "666666666666"}, own)
+	// Акт с другим клиентом: у прежнего ИИН/БИН остаётся из последнего акта с ним, продавец — из последнего акта вообще.
+	operate(importer.ID, MarkingOperationHandover, b.ID, act("121212121212", unknown.ID, "343434343434"))
+	both := map[int64]string{known.ID: "666666666666", unknown.ID: "343434343434"}
+	check("акт с другим клиентом", importer.ID, "121212121212", both, own)
+	// Заказ без клиента — акт без покупателей: продавец из него, клиенты прежние.
+	operate(importer.ID, MarkingOperationHandover, none.ID, JSON(`{"sellerBin":"565656565656","buyers":[]}`))
+	check("акт без покупателей", importer.ID, "565656565656", both, own)
+
+	operate(importer.ID, MarkingOperationHandover, a.ID, nil)
+	operate(other.ID, MarkingOperationHandover, foreign.ID, act("777777777777", known.ID, "888888888888"))
+	check("без акта и чужой позже", importer.ID, "565656565656", both, own)
+	check("другой импортёр", other.ID, "777777777777", map[int64]string{known.ID: "888888888888"}, others)
+	// Как при удалении импортёра (DeleteUser): его операции — у наследника, с именем удалённого.
+	if err := f.repo.db.Exec(`UPDATE marking_importer_operations SET importer_id = ?, importer_deleted_name = 'Удалён' WHERE importer_id = ?`, importer.ID, other.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("операции удалённого импортёра", importer.ID, "565656565656", both, own)
 }
 
 // MarkingImporterSteps — строк заказа, где коды импортёра ждут его приёмки, ввода в оборот и передачи клиенту; строка с кодами

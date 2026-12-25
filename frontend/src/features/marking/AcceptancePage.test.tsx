@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Mock, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfirmProvider } from '@/shared/components/ConfirmDialog/ConfirmDialog'
@@ -8,7 +8,7 @@ import { User } from '@/shared/types/user'
 import { AcceptancePage } from './AcceptancePage'
 import { ClientShipment, clientShipmentsApi } from './clientShipmentsApi'
 import { BillProgress, ImporterShipment, importerShipmentsApi } from './importerShipmentsApi'
-import { ImporterOperation, importerStockApi } from './importerStockApi'
+import { CirculationDetails, HandoverDetails, ImporterOperation, importerStockApi } from './importerStockApi'
 import { createdText } from './MarkingListPage'
 import { BillRows, Shipment, ShipmentItem, shipmentsApi } from './shipmentsApi'
 
@@ -350,7 +350,7 @@ describe('Приёмка импортёра: состояния', () => {
 
 // Передачи логистики импортёру: №12 ждёт, №11 отклонена, №10 принята, №9 отклонила система — логистика удалена.
 const toImporter = (id: number, status: ImporterShipment['status'], createdAt: string, extra: Partial<ImporterShipment> = {}): ImporterShipment => ({
-  id, status, note: '', rejectedBySystem: false, cargoId: 7, cargoName: 'Урумчи Логистик', cargoDeleted: false, importerId: 9, importerName: 'ТОО Импорт',
+  id, status, note: '', rejectedBySystem: false, cargoId: 7, cargoName: 'Урумчи Логистик', cargoDeleted: false, importerId: 9, importerName: 'ТОО Импорт', importerBin: '123456789012',
   importerDeleted: false, codeCount: 180, createdAt, decidedAt: status === 'sent' ? null : createdAt.replace('T08', 'T20'), items: [item(5, 1, 180)], ...extra,
 })
 const importerList = (): ImporterShipment[] => [
@@ -709,7 +709,7 @@ describe('Приёмка импортёра: решение', () => {
 
 // Где коды строки накладной; строка — как у item (файл 5).
 const part = (sourceRow: number, extra: Partial<BillProgress>): BillProgress =>
-  ({ fileId: 5, sourceRow, accepted: 0, circulated: 0, clientWaiting: 0, handed: 0, clientName: 'ИП Сёмин', clientAccepts: true, returned: null, ...extra })
+  ({ fileId: 5, sourceRow, accepted: 0, circulated: 0, clientWaiting: 0, handed: 0, clientName: 'ИП Сёмин', clientAccepts: true, returned: null, clientId: 5, clientBin: '', ...extra })
 const inWork = (id: number, progress: BillProgress[] | null, extra: Partial<ImporterShipment> = {}) => toImporter(id, 'accepted', `2026-12-${String(id - 20).padStart(2, '0')}T08:00:00Z`, { progress, ...extra })
 const RETURNED = { boxes: null, count: 180, note: 'Брак', bySystem: false, at: '' }
 // Новые сверху: у каждого шага — накладная; 24 вернул клиент, 21 — старый сервер (progress нет).
@@ -724,6 +724,40 @@ const steps = (): ImporterShipment[] => [
   toImporter(21, 'accepted', '2026-12-01T08:00:00Z'),
 ]
 const confirm = (title: string) => within(screen.getByRole('dialog', { name: title }))
+
+// Ответ сервера о строках 1–3 файла 5 с правилом: один код ТН ВЭД на строку, сертификат на всех один.
+const CERTIFICATE = { kind: 'Сертификат', number: 'ЕАЭС KG 417/043.CN.02.12345' }
+const RULED: BillRows = { fields: [], rows: [1, 2, 3].map((sourceRow) => ({ fileId: 5, sourceRow, cells: {}, boxCode: '', photo: '',
+  rule: { tnved: '36–41: 6403911100', document: 'Сертификат ЕАЭС KG 417/043.CN.02.12345', parts: { ...CERTIFICATE, from: '2025-07-10', to: '2027-07-09' } } })) }
+// Окно «Ввести в оборот»: заполнить всё, чего нет в правиле (№ товаров в ДТ — 1, 2, …), и нажать кнопку с числом кодов. circulated —
+// details, которые при этом уходят на сервер про строки sourceRows.
+const circulation = () => confirm('Ввести в оборот')
+async function circulateOpen(actor: ReturnType<typeof userEvent.setup>, codes: string) {
+  const set = (field: HTMLElement, value: string) => { fireEvent.change(field, { target: { value } }) }
+  // ТН ВЭД приходит со строками заказа — позже самой накладной.
+  await waitFor(() => expect(circulation().getAllByLabelText(/^ТН ВЭД/).map((one) => (one as HTMLInputElement).value)).not.toContain(''))
+  set(circulation().getByLabelText('Регистрационный номер ДТ'), '55403/241226/0012345')
+  set(circulation().getByLabelText(/^Дата и время решения/), '2026-12-24T16:20')
+  circulation().getAllByLabelText(/^№ товара в ДТ/).forEach((field, index) => set(field, String(index + 1)))
+  await actor.click(circulation().getByRole('button', { name: `Ввести в оборот · ${codes}` }))
+}
+const circulated = (sourceRows: number[]): CirculationDetails => ({
+  declaration: { number: '55403/241226/0012345', registeredAt: '2026-12-24', customsCode: '55403', decisionCode: '10', decidedAt: '2026-12-24T16:20', exportCountry: 'CN', packageCode: '' },
+  document: { ...CERTIFICATE, issuedAt: '2025-07-10' },
+  goods: sourceRows.map((sourceRow, index) => ({ fileId: 5, sourceRow, sizes: '36–41', tnved: '6403911100', declarationItem: index + 1, originCountry: 'CN' })),
+})
+// Окно «Передать клиенту»: ИИН/БИН продавца запомнен, вписать ИИН/БИН покупателя и нажать кнопку с числом кодов. ACT — details,
+// которые при этом уходят на сервер.
+const handover = () => confirm('Передать клиенту')
+const buyerBin = () => handover().getByLabelText('ИИН/БИН покупателя') as HTMLInputElement
+async function handOverOpen(actor: ReturnType<typeof userEvent.setup>, codes: string) {
+  fireEvent.change(buyerBin(), { target: { value: '987654321098' } })
+  await actor.click(handover().getByRole('button', { name: `Передать клиенту · ${codes}` }))
+}
+const ACT: HandoverDetails = { sellerBin: '123456789012', operationType: 'Реализация', paperNumber: '', paperDate: '', buyers: [{ clientId: 5, bin: '987654321098' }] }
+// Итог диктору и кнопки шапки накладной, когда поверх открыто окно: у него свои status и «Ввести в оборот».
+const pageStatus = () => details().querySelector('p.sr-only[role="status"]')?.textContent
+const headButton = (name: string) => within(details()).getAllByRole('button', { name: stepName(name) }).find((one) => !one.closest('[role="dialog"]')) as HTMLButtonElement
 
 describe('Приёмка импортёра: шаги в таблице', () => {
   beforeEach(() => { importerShipments.mockResolvedValue(steps()) })
@@ -778,13 +812,15 @@ describe('Приёмка импортёра: занятость — общая �
     ['Ввести в оборот', taken(), () => circulate],
   ])('«%s» идёт — кнопки другой накладной недоступны, у нажатой индикатор цел и после возвращения; кончилось — доступны, запрос один', async (label, bill, api) => {
     importerShipments.mockResolvedValue([bill, inWork(27, [part(1, { circulated: 180 })])])
+    billRows.mockResolvedValue(RULED)
     let fail = (_: Error) => {}
     api().mockReturnValue(new Promise((_, rejectWith) => { fail = rejectWith }))
     const actor = await openAt('/marking/importer-shipments?id=25')
     await actor.click(pageButton(label))
     const dialog = within(screen.getByRole('dialog'))
     if (label === 'Отклонить') await actor.type(dialog.getByRole('textbox', { name: 'Причина' }), 'Брак')
-    await actor.click(dialog.getByRole('button', { name: label }))
+    if (label === 'Ввести в оборот') await circulateOpen(actor, '180 кодов')
+    else await actor.click(dialog.getByRole('button', { name: label }))
     const state = (name: string) => [pageButton(name).disabled, pageButton(name).getAttribute('aria-busy')]
 
     act(() => navigate('/marking/importer-shipments?id=27', { search: true }))
@@ -807,7 +843,7 @@ describe('Приёмка импортёра: итог действия — в с
     handOver.mockReturnValue(new Promise((resolve) => { finish = () => resolve(operation) }))
     const actor = await openAt('/marking/importer-shipments?id=27')
     await actor.click(pageButton('Передать клиенту'))
-    await actor.click(confirm('Передать клиенту накладную № 27?').getByRole('button', { name: 'Передать' }))
+    await handOverOpen(actor, '180 кодов')
     await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
     expect([status(), badge(27)]).toEqual(['', 'Передайте клиенту'])
 
@@ -821,6 +857,7 @@ describe('Приёмка импортёра: итог действия — в с
 })
 
 describe('Приёмка импортёра: оборот и передача на странице накладной', () => {
+  beforeEach(() => { billRows.mockResolvedValue(RULED) })
   const headBadge = () => details().querySelector('.mk-head-actions .badge')?.textContent
   const notes = () => [...details().querySelectorAll('.mk-bill-note')].map((one) => one.textContent)
   const at = (one: ImporterShipment) => { importerShipments.mockResolvedValue([one]); return openAt(`/marking/importer-shipments?id=${one.id}`) }
@@ -876,7 +913,7 @@ describe('Приёмка импортёра: оборот и передача н
     const chip = () => details().querySelector('.mk-head-actions .chip')?.textContent ?? null
     const picked = () => within(lines()).getAllByRole('row').slice(1).map((row) => row.classList.contains('mk-picked'))
 
-    it('ничего не отмечено — кнопки на все строки шага; отмечена строка — кнопка, вопрос и запрос только про неё; после шага отметки сняты, итог — диктору', async () => {
+    it('ничего не отмечено — кнопки на все строки шага; отмечена строка — кнопка, окно и запрос только про неё; после шага отметки сняты, итог — диктору', async () => {
       circulate.mockResolvedValue(operation)
       const actor = await at(start())
       expect(strip()).toEqual(['200 100%', '20 10% — ваш ход', '0 0% — ваш ход'])
@@ -889,13 +926,14 @@ describe('Приёмка импортёра: оборот и передача н
       expectButtons(['Снять выбор', 'Ввести в оборот · 120 кодов'])
 
       await actor.click(pageButton('Ввести в оборот'))
-      expect(confirm('Ввести в оборот отмеченные строки?').getByText('Накладная № 30: 1 строка, 120 кодов. Отменить ввод в оборот нельзя, приёмку после него — тоже.')).toBeTruthy()
+      expect(circulation().getByText('Накладная № 30 · 1 строка · 120 кодов')).toBeTruthy()
       importerShipments.mockResolvedValue([three([part(1, { circulated: 120 }), part(2, { accepted: 60 }), part(3, { circulated: 20 })])])
-      await actor.click(confirm('Ввести в оборот отмеченные строки?').getByRole('button', { name: 'Ввести в оборот' }))
+      await circulateOpen(actor, '120 кодов')
 
       // Накладная на том же шаге (вторая строка не введена) — итог всё равно объявлен.
       await waitFor(() => expect(within(details()).getByRole('status').textContent).toBe('Коды введены в оборот'))
-      expect(circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 120 }], expect.stringMatching(/./)]])
+      expect(circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 120 }], expect.stringMatching(/./), circulated([1])]])
+      expect(screen.queryByRole('dialog')).toBeNull()
       expect(handOver).not.toHaveBeenCalled()
       expect([chip(), picked()]).toEqual([null, [false, false, false]])
       expectButtons(['Передать клиенту · 140 кодов', 'Ввести в оборот · 60 кодов'])
@@ -911,12 +949,12 @@ describe('Приёмка импортёра: оборот и передача н
       expectButtons(['Снять выбор', 'Передать клиенту · 20 кодов', 'Ввести в оборот · 60 кодов'])
 
       await actor.click(pageButton('Передать клиенту'))
-      expect(confirm('Передать клиенту отмеченные строки?').getByText(/^Накладная № 30: 1 строка, 20 кодов\. Клиент — «ИП Сёмин»\./)).toBeTruthy()
+      expect(handover().getByText('Накладная № 30 · 1 строка · 20 кодов')).toBeTruthy()
       importerShipments.mockResolvedValue([three([part(1, { accepted: 120 }), part(2, { accepted: 60 }), part(3, { clientWaiting: 20 })])])
-      await actor.click(confirm('Передать клиенту отмеченные строки?').getByRole('button', { name: 'Передать' }))
+      await handOverOpen(actor, '20 кодов')
 
       await waitFor(() => expect(within(details()).getByRole('status').textContent).toBe('Коды переданы клиенту'))
-      expect(handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 3, count: 20 }], expect.stringMatching(/./)]])
+      expect(handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 3, count: 20 }], expect.stringMatching(/./), ACT]])
       expect(circulate).not.toHaveBeenCalled()
       // Нажатой кнопки больше нет — фокус на странице накладной.
       await waitFor(() => expect(document.activeElement).toBe(details()))
@@ -924,7 +962,7 @@ describe('Приёмка импортёра: оборот и передача н
       expect([stage(3)[0], rowNote(3)[0], chip()]).toEqual(['Ждёт клиента', 'ИП Сёмин', null])
     })
 
-    it('галочка шапки отмечает все строки с шагом и снимает их, крестик плашки — тоже; «Отмена» в вопросе отметок не снимает', async () => {
+    it('галочка шапки отмечает все строки с шагом и снимает их, крестик плашки — тоже; «Отмена» в окне отметок не снимает', async () => {
       const actor = await at(start())
       const all = () => box('Выбрать все строки с шагом')
       await actor.click(box('Выбрать строку 2'))
@@ -936,7 +974,7 @@ describe('Приёмка импортёра: оборот и передача н
 
       await actor.click(box('Выбрать строку 1'))
       await actor.click(pageButton('Ввести в оборот'))
-      await actor.click(confirm('Ввести в оборот отмеченные строки?').getByRole('button', { name: 'Отмена' }))
+      await actor.click(circulation().getByRole('button', { name: 'Отмена' }))
       expect([chip(), circulate.mock.calls]).toEqual(['Выбрано: 1 строка', []])
       await actor.click(within(details()).getByRole('button', { name: 'Снять выбор' }))
       expect(chip()).toBeNull()
@@ -945,13 +983,13 @@ describe('Приёмка импортёра: оборот и передача н
       expect(document.activeElement).toBe(all())
     })
 
-    it('пока идёт шаг — галочки недоступны; шаг не прошёл (409: строку уже ввели в оборот в другой вкладке) — отметка на месте, кнопка — про неё же, итога нет', async () => {
+    it('пока идёт шаг — галочки недоступны; шаг не прошёл (409: строку уже ввели в оборот в другой вкладке) — окна нет, ошибка — тостом, отметка на месте, кнопка — про неё же, итога нет', async () => {
       let fail = (_: Error) => {}
       circulate.mockReturnValue(new Promise((_, rejectWith) => { fail = rejectWith }))
       const actor = await at(start())
       await actor.click(box('Выбрать строку 1'))
       await actor.click(pageButton('Ввести в оборот'))
-      await actor.click(confirm('Ввести в оборот отмеченные строки?').getByRole('button', { name: 'Ввести в оборот' }))
+      await circulateOpen(actor, '120 кодов')
       expect((within(lines()).getAllByRole('checkbox') as HTMLInputElement[]).map((one) => one.disabled)).toEqual([true, true, true, true])
 
       // Кодов «не в обороте» в перечитанном списке стало меньше, но шаг не прошёл — «Коды введены в оборот» не объявляется.
@@ -959,9 +997,34 @@ describe('Приёмка импортёра: оборот и передача н
       await act(async () => fail(Object.assign(new Error('Кодов, не введённых в оборот, меньше, чем вы выбрали'), { status: 409 })))
       expect(await screen.findByText('Кодов, не введённых в оборот, меньше, чем вы выбрали')).toBeTruthy()
       await waitFor(() => expect(box('Выбрать строку 1').disabled).toBe(false))
+      // Вводить отмеченной строке больше нечего: окно закрылось само.
+      expect(screen.queryByRole('dialog')).toBeNull()
       expect([chip(), picked(), within(details()).getByRole('status').textContent]).toEqual(['Выбрано: 1 строка', [true, false, false], ''])
       // Отмеченная строка теперь на следующем шаге: кнопка — про неё, а не про все строки накладной.
       expectButtons(['Снять выбор', 'Передать клиенту · 120 кодов'])
+    })
+
+    it('отмечена одна строка — в окне только она, под своим номером; отказ сервера (400) остаётся в окне, данные на месте; повтор прошёл — окно закрыто, в запросе только эта строка', async () => {
+      circulate.mockRejectedValueOnce(Object.assign(new Error('Укажите дату регистрации ДТ'), { status: 400 })).mockResolvedValue(operation)
+      const actor = await at(start())
+      await actor.click(box('Выбрать строку 2'))
+      await actor.click(pageButton('Ввести в оборот'))
+      expect(circulation().getAllByLabelText(/^ТН ВЭД/).map((one) => one.getAttribute('aria-label'))).toEqual(['ТН ВЭД, строка 2'])
+      await circulateOpen(actor, '60 кодов')
+
+      await waitFor(() => expect(circulation().getByRole('alert').textContent).toBe('Укажите дату регистрации ДТ'))
+      // Тоста нет: сообщение одно — в окне.
+      expect(screen.getAllByRole('alert')).toHaveLength(1)
+      const again = () => circulation().getByRole('button', { name: 'Ввести в оборот · 60 кодов' }) as HTMLButtonElement
+      await waitFor(() => expect(again().disabled).toBe(false))
+      expect(['Регистрационный номер ДТ', /^Дата и время решения/, '№ товара в ДТ, строка 2'].map((label) => (circulation().getByLabelText(label) as HTMLInputElement).value))
+        .toEqual(['55403/241226/0012345', '2026-12-24T16:20', '1'])
+
+      await actor.click(again())
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      const request = [30, [{ fileId: 5, sourceRow: 2, count: 60 }], expect.stringMatching(/./), circulated([2])]
+      expect(circulate.mock.calls).toEqual([request, request])
+      expect(screen.queryByRole('alert')).toBeNull()
     })
 
     it('ответ потерян, а шаг прошёл: отмеченная строка ушла дальше — отметка остаётся, кнопки шага нет (а не «все строки»); сняли выбор — кнопки на все строки', async () => {
@@ -971,10 +1034,12 @@ describe('Приёмка импортёра: оборот и передача н
       await actor.click(box('Выбрать строку 3'))
       await actor.click(pageButton('Передать клиенту'))
       importerShipments.mockResolvedValue([three([part(1, { accepted: 120 }), part(2, { clientWaiting: 60 }), part(3, { clientWaiting: 20 })])])
-      await actor.click(confirm('Передать клиенту отмеченные строки?').getByRole('button', { name: 'Передать' }))
+      await handOverOpen(actor, '20 кодов')
 
       expect(await screen.findByText('Сбой')).toBeTruthy()
       await waitFor(() => expect(stage(3)[0]).toBe('Ждёт клиента'))
+      // Передавать отмеченной строке больше нечего: окно закрылось само, ошибка — тостом.
+      expect(screen.queryByRole('dialog')).toBeNull()
       expect([chip(), picked(), box('Выбрать строку 3').checked]).toEqual(['Выбрано: 1 строка', [false, false, true], true])
       expectButtons(['Снять выбор'])
       expect(within(details()).getByRole('status').textContent).toBe('')
@@ -991,8 +1056,8 @@ describe('Приёмка импортёра: оборот и передача н
       expectButtons(['Передать клиенту · 40 кодов', 'Ввести в оборот · 20 кодов'])
       expect([stage(1)[0], rowNote(1)[0], within(lines()).queryByRole('checkbox')]).toEqual(['Введите в оборот', 'ИП Сёмин', null])
       await actor.click(pageButton('Передать клиенту'))
-      await actor.click(confirm('Передать клиенту накладную № 25?').getByRole('button', { name: 'Передать' }))
-      expect(handOver.mock.calls).toEqual([[25, [{ fileId: 5, sourceRow: 1, count: 40 }], expect.stringMatching(/./)]])
+      await handOverOpen(actor, '40 кодов')
+      expect(handOver.mock.calls).toEqual([[25, [{ fileId: 5, sourceRow: 1, count: 40 }], expect.stringMatching(/./), ACT]])
     })
   })
 
@@ -1011,16 +1076,17 @@ describe('Приёмка импортёра: оборот и передача н
     expect(cells()[0][2]).toBe('60 из 100')
   })
 
-  it.each<[string, ImporterShipment, string, string, ImporterShipment, string]>([
-    ['принять', toImporter(25, 'sent', '2026-12-05T08:00:00Z'), 'Принять', 'Принять', inWork(25, [part(1, { accepted: 180 })]), 'Передача принята'],
-    ['ввести в оборот', inWork(25, [part(1, { accepted: 180 })], { undoable: true }), 'Ввести в оборот', 'Ввести в оборот', inWork(25, [part(1, { circulated: 180 })]), 'Коды введены в оборот'],
-    ['передать', inWork(25, [part(1, { circulated: 180 })]), 'Передать клиенту', 'Передать', inWork(25, [part(1, { handed: 180 })]), 'Коды переданы клиенту'],
+  // answer — как ответить на вопрос или заполнить окно шага.
+  it.each<[string, ImporterShipment, string, (actor: ReturnType<typeof userEvent.setup>) => Promise<void>, ImporterShipment, string]>([
+    ['принять', toImporter(25, 'sent', '2026-12-05T08:00:00Z'), 'Принять', (actor) => actor.click(confirm('Принять накладную № 25?').getByRole('button', { name: 'Принять' })), inWork(25, [part(1, { accepted: 180 })]), 'Передача принята'],
+    ['ввести в оборот', inWork(25, [part(1, { accepted: 180 })], { undoable: true }), 'Ввести в оборот', (actor) => circulateOpen(actor, '180 кодов'), inWork(25, [part(1, { circulated: 180 })]), 'Коды введены в оборот'],
+    ['передать', inWork(25, [part(1, { circulated: 180 })]), 'Передать клиенту', (actor) => handOverOpen(actor, '180 кодов'), inWork(25, [part(1, { handed: 180 })]), 'Коды переданы клиенту'],
   ])('%s: накладная остаётся открытой, фокус — на ней (не на следующей кнопке), итог — диктору', async (_, before, label, answer, after, done) => {
     const actor = await at(before)
     expect(within(details()).getByRole('status').textContent).toBe('')
     await actor.click(pageButton(label))
     importerShipments.mockResolvedValue([after])
-    await actor.click(confirm(`${label} накладную № 25?`).getByRole('button', { name: answer }))
+    await answer(actor)
     await waitFor(() => expect(within(details()).getByRole('status').textContent).toBe(done))
     await waitFor(() => expect(document.activeElement).toBe(details()))
     expect(within(details()).queryByRole('button', { name: stepName(label) })).toBeNull()
@@ -1028,7 +1094,7 @@ describe('Приёмка импортёра: оборот и передача н
     expect(address()).toBe('/marking/importer-shipments?id=25')
   })
 
-  it('весь путь накладной — на её странице: принять, ввести в оборот, передать — каждый раз вопрос, запрос по этой накладной и перечитанный список; в таблице она уже «Ждёт клиента»', async () => {
+  it('весь путь накладной — на её странице: принять, ввести в оборот, передать — каждый раз вопрос или окно, запрос по этой накладной и перечитанный список; в таблице она уже «Ждёт клиента»', async () => {
     let own = toImporter(30, 'sent', '2026-12-10T08:00:00Z', { codeCount: 180, items: [item(5, 1, 120), item(5, 2, 60)] })
     const other = inWork(25, [part(7, { accepted: 9, circulated: 9 })])
     importerShipments.mockImplementation(async () => [other, own])
@@ -1042,17 +1108,22 @@ describe('Приёмка импортёра: оборот и передача н
 
     await acceptOpen(actor)
     await next('Ввести в оборот')
-    expect(confirm('Ввести в оборот накладную № 30?').getByText('2 строки, 180 кодов. Отменить ввод в оборот нельзя, приёмку после него — тоже.')).toBeTruthy()
-    await actor.click(confirm('Ввести в оборот накладную № 30?').getByRole('button', { name: 'Ввести в оборот' }))
+    expect(circulation().getByText('Накладная № 30 · 2 строки · 180 кодов')).toBeTruthy()
+    await circulateOpen(actor, '180 кодов')
     await next('Передать клиенту')
-    expect(confirm('Передать клиенту накладную № 30?').getByText('2 строки, 180 кодов. Клиент — «ИП Сёмин». Если ошиблись, клиент может отклонить накладную — коды вернутся к вам. Если вход клиента отключён, коды сразу перейдут в «У клиента», отменить это нельзя.')).toBeTruthy()
-    await actor.click(confirm('Передать клиенту накладную № 30?').getByRole('button', { name: 'Передать' }))
+    expect(handover().getByText('Накладная № 30 · 2 строки · 180 кодов')).toBeTruthy()
+    expect([handover().getByText('ТОО Импорт'), handover().getByText('ИП Сёмин')]).toHaveLength(2)
+    // Не заполнено — что осталось; заполнено — кому уйдут коды и что будет дальше.
+    expect(handover().getByRole('status').textContent).toBe('Осталось заполнить: ИИН/БИН покупателя')
+    fireEvent.change(buyerBin(), { target: { value: '987654321098' } })
+    expect(handover().getByRole('status').textContent).toBe('Клиент — «ИП Сёмин». Если ошиблись, клиент может отклонить накладную — коды вернутся к вам. Если вход клиента отключён, коды сразу перейдут в «У клиента», отменить это нельзя.')
+    await handOverOpen(actor, '180 кодов')
     await waitFor(() => expect(headBadge()).toBe('Ждёт клиента'))
 
     const all = [{ fileId: 5, sourceRow: 1, count: 120 }, { fileId: 5, sourceRow: 2, count: 60 }]
     expect(accept.mock.calls).toEqual([[30, 180]])
-    expect(circulate.mock.calls).toEqual([[30, all, expect.stringMatching(/./)]])
-    expect(handOver.mock.calls).toEqual([[30, all, expect.stringMatching(/./)]])
+    expect(circulate.mock.calls).toEqual([[30, all, expect.stringMatching(/./), circulated([1, 2])]])
+    expect(handOver.mock.calls).toEqual([[30, all, expect.stringMatching(/./), ACT]])
     expect(importerShipments).toHaveBeenCalledTimes(4)
     expectButtons([])
 
@@ -1064,27 +1135,37 @@ describe('Приёмка импортёра: оборот и передача н
   it.each<[string, Partial<BillProgress>]>([['Ввести в оборот', { accepted: 180 }], ['Передать клиенту', { circulated: 180 }]])('«%s»: «Отмена» — ни запроса, ни перечитывания', async (label, where) => {
     const actor = await at(inWork(25, [part(1, where)]))
     await actor.click(pageButton(label))
-    await actor.click(confirm(`${label} накладную № 25?`).getByRole('button', { name: 'Отмена' }))
+    await actor.click(confirm(label).getByRole('button', { name: 'Отмена' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect([circulate, handOver].map((one) => one.mock.calls)).toEqual([[], []])
     expect(importerShipments).toHaveBeenCalledTimes(1)
     expect(pageButton(label).disabled).toBe(false)
   })
 
-  it('пока идёт ввод в оборот — недоступна и «Отменить приёмку»; ошибка — тостом, итога нет, кнопки снова доступны', async () => {
+  it('окно «Ввести в оборот» закрыли (Esc) и открыли снова — введённое на месте', async () => {
+    const actor = await at(inWork(25, [part(1, { accepted: 180 })]))
+    await actor.click(pageButton('Ввести в оборот'))
+    fireEvent.change(circulation().getByLabelText('Регистрационный номер ДТ'), { target: { value: '55403/241226/0012345' } })
+    await actor.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await actor.click(pageButton('Ввести в оборот'))
+    expect(['Регистрационный номер ДТ', 'Код таможенного органа'].map((label) => (circulation().getByLabelText(label) as HTMLInputElement).value)).toEqual(['55403/241226/0012345', '55403'])
+  })
+
+  it('пока идёт ввод в оборот — недоступна и «Отменить приёмку»; ошибка (409) — в окне, а не тостом, итога нет, кнопки снова доступны', async () => {
     let fail = (_: Error) => {}
     circulate.mockReturnValue(new Promise((_, rejectWith) => { fail = rejectWith }))
     const actor = await at(inWork(25, [part(1, { accepted: 180 })], { undoable: true }))
     await actor.click(pageButton('Ввести в оборот'))
-    await actor.click(confirm('Ввести в оборот накладную № 25?').getByRole('button', { name: 'Ввести в оборот' }))
-    const state = () => ['Отменить приёмку', 'Ввести в оборот'].map(pageButton).map((one) => [one.disabled, one.getAttribute('aria-busy')])
+    await circulateOpen(actor, '180 кодов')
+    const state = () => ['Отменить приёмку', 'Ввести в оборот'].map(headButton).map((one) => [one.disabled, one.getAttribute('aria-busy')])
     expect(state()).toEqual([[true, null], [true, 'true']])
 
     await act(async () => fail(Object.assign(new Error('Коды уже введены'), { status: 409 })))
-    expect(await screen.findByText('Коды уже введены')).toBeTruthy()
     await waitFor(() => expect(state()).toEqual([[false, null], [false, null]]))
+    expect(screen.getAllByRole('alert').map((one) => [one.textContent, one.closest('[role="dialog"]') !== null])).toEqual([['Коды уже введены', true]])
     expect(importerShipments).toHaveBeenCalledTimes(2)
-    expect(within(details()).getByRole('status').textContent).toBe('')
+    expect(pageStatus()).toBe('')
   })
 })
 
@@ -1115,12 +1196,28 @@ describe('Приёмка клиента', () => {
     await actor.type(search, 'ли импорт')
     expect(numbers()).toEqual(['13'])
 
+    // Поиск — в адресе: накладная открывается вместе с ним, «Приёмка» вернёт к найденному.
+    const found = new URLSearchParams({ q: 'ли импорт' })
+    expect(address()).toBe(`/marking/acceptance?${found}`)
     await actor.click(within(rowOf(13)).getByRole('link'))
-    expect(address()).toBe('/marking/acceptance?id=13')
+    expect(address()).toBe(`/marking/acceptance?id=13&${found}`)
     expect(kind()).toBe('Импортёр · Ли Импорт (удалён)')
     expect(within(details()).getByText(`Причина: «${REASON}». Коды вернулись импортёру.`)).toBeTruthy()
     expect(within(details()).queryByRole('button')).toBeNull()
-    expect(screen.getByRole('link', { name: 'Приёмка' }).getAttribute('href')).toBe('/marking/acceptance')
+    expect(screen.getByRole('link', { name: 'Приёмка' }).getAttribute('href')).toBe(`/marking/acceptance?${found}`)
+  })
+
+  it('поиск и плашка — в адресе: после обновления страницы те же', async () => {
+    const actor = await openClient()
+    await actor.click(within(table().closest('section') as HTMLElement).getByRole('button', { name: /^Отклонено/ }))
+    await actor.type(screen.getByRole('searchbox', { name: 'Поиск накладных' }), 'ли')
+    expect(address()).toBe('/marking/acceptance?status=rejected&q=%D0%BB%D0%B8')
+    cleanup()
+
+    await openClient(address())
+    expect((screen.getByRole('searchbox', { name: 'Поиск накладных' }) as HTMLInputElement).value).toBe('ли')
+    expect(screen.getByRole('button', { name: /^Отклонено/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(numbers()).toEqual(['13'])
   })
 
   it('плашки: «Ваш ход» — принять, итоги — по статусу накладной; ?status=accepted — «Принято»; шагов импортёра (?status=circulate) нет — «Все»; этап один — «Принято», кнопок в строках нет', async () => {

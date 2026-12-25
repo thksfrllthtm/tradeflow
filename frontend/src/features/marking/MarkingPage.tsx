@@ -27,7 +27,7 @@ import { AskGroup, BY_CALC, CODE_KEYS, count as cellCount, BY_HUMAN, clientStage
 import { MarkingPath, type PathItem } from './MarkingPath'
 import { RuleChoices, SizeLinesEditor } from './RuleEditor'
 import { SizeLine, ruleEdit, fillRule, linesText, openLines, ruleChoices, ruleFillable, sameByRule, textFor } from './ruleFill'
-import { marksReady, orderBadge, orderSteps, pageOrder, pollParsing } from './markingList'
+import { listPath, marksReady, orderBadge, orderSteps, pageOrder, pollParsing } from './markingList'
 import { ClientShipment, clientShipmentsApi } from './clientShipmentsApi'
 import { CargoStockRow, ReturnedCodes, importerShipmentsApi } from './importerShipmentsApi'
 import { ImporterStockRow, importerStockApi } from './importerStockApi'
@@ -67,6 +67,8 @@ type Target = CellRef & { flash?: boolean; move?: boolean; select?: Selection }
 // отмечены не все из списка окошка фильтра; нет — фильтр не по отдельным значениям. manual — поставлен окошком фильтра
 // (не фильтр решения из openGroup).
 type ColFilter = ColumnFilter & { texts?: string[]; manual?: boolean }
+// Фильтров столбцов нет — один и тот же массив: повторная установка не перерисовывает страницу.
+const NO_FILTERS: ColFilter[] = []
 const single = (cell: { index: number; key: string }): Selection => ({ key: cell.key, indexes: [cell.index], anchor: cell.index })
 const sameCell = (a: MarkingCell | undefined, b: MarkingCell | undefined) => a === b || a !== undefined && b !== undefined
   && a.value === b.value && a.status === b.status && a.source === b.source && String(a.options ?? '') === String(b.options ?? '')
@@ -434,8 +436,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Подпись-причина у недоступной «Проверить заново».
   const recheckReason = useId()
   const [filter, setFilter] = useState<RowFilter>('all')
-  // Фильтр столбца (решение или окошко фильтра в заголовке; один столбец) — вместе с фильтром строк.
-  const [colFilter, setColFilter] = useState<ColFilter | null>(null)
+  // Фильтры столбцов (не больше одного на столбец) — вместе с фильтром строк; строка видна, если подходит под все.
+  // Фильтры окошек в заголовках (manual) складываются, как в Excel; фильтр решения (openGroup) — всегда один: он
+  // заменяет остальные, а первый же фильтр окошка заменяет его.
+  const [colFilters, setColFilters] = useState<ColFilter[]>(NO_FILTERS)
+  const manualFilter = colFilters.some((item) => item.manual)
   // Открытое окошко фильтра — ключ столбца; кнопка заголовка, к которой оно привязано.
   const [filterField, setFilterField] = useState<string | null>(null)
   const filterAnchor = useRef<HTMLButtonElement | null>(null)
@@ -472,7 +477,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     // Открытое окошко держит индекс строки: другой мог её удалить.
     if (latest.current && rowsMoved(latest.current.rows, next.rows)) setEditing(null)
     latest.current = next; base.current = next.rows; lost.current = new Set(); setResult(next); setCheck(next.check); setCopied(null); setSavedAt(next.updatedAt)
-    setActive(null); setSelection(null); setPicked(new Set()); setColFilter(null); setFilterField(null); setToast(null); setAskTotal(decisionsIn(next)); setExpanded(new Set())
+    setActive(null); setSelection(null); setPicked(new Set()); setColFilters(NO_FILTERS); setFilterField(null); setToast(null); setAskTotal(decisionsIn(next)); setExpanded(new Set())
     history.current = { past: [], future: [] }
     window.clearTimeout(flashTimer.current); setFlash('')
     // Файл открывается со всеми столбцами; «только с вопросами» — по кнопке в нижней строке.
@@ -827,7 +832,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   function afterAnswer(from: CellRef, wasAsk: boolean) {
     const table = latest.current
     let at = wasAsk && table ? stepAsk(table, from, 1) : null
-    if (at && table && colFilter?.manual) {
+    if (at && table && manualFilter) {
       // ponytail: stepAsk по кругу до видимого — O(вопросов × ячеек); на тысячах вопросов — один проход по видимым строкам.
       const seen = new Set<string>()
       let next: CellRef | null = at
@@ -839,13 +844,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     }
     if (at) {
       // Следующий вопрос в другом столбце — фильтр прежнего решения уже ни к чему.
-      if (!colFilter?.manual && colFilter?.field !== at.key) setColFilter(null)
+      if (!manualFilter && colFilters[0]?.field !== at.key) setColFilters(NO_FILTERS)
       setTarget(at)
       return
     }
     closeEditor()
     // Ответили на последний вопрос — фильтр решения больше ничего не покажет («Показано 0»): снять, как после заполнения.
-    if (wasAsk && !colFilter?.manual) clearColFilter()
+    if (wasAsk && !manualFilter) clearColFilter()
   }
 
   // F8 — следующий вопрос (dir 1), Shift+F8 — предыдущий (stepAsk): ячейка активная, выделена одна, окошко открыто.
@@ -857,13 +862,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Строка target (или его выделения) в свёрнутой накладной — сначала развернуть её.
   // Открыть окошко ячейки target (flash — только подсветить её на FLASH_MS; move — только сделать активной и перевести
   // фокус, с select — ещё и выделить; иначе ячейка ещё и выделена — одна или target.select): строка скрыта фильтром строк — сначала показать все,
-  // скрыта фильтром столбца — снять его, столбец скрыт («С вопросами») — показать все столбцы (эффект повторится после перерисовки).
+  // скрыта фильтрами столбцов — снять те, что её скрывают, столбец скрыт («С вопросами») — показать все столбцы (эффект повторится после перерисовки).
   // Прокрутка — так, чтобы ячейка не осталась под закреплёнными шапкой и столбцами (scroll-padding обёртки). Подсветка, а в строке нет ячейки поля (или поля нет в таблице), — ячейка номера строки.
   useEffect(() => {
     if (!target || !result) return
     const row = result.rows[target.index]
     if (row && !rowMatches(row, filter, remarkRowSet(check?.remarks ?? []))) { setFilter('all'); return }
-    if (row && colFilter && !matchesColumnFilter(row, colFilter)) { setColFilter(null); return }
+    const fits = row ? colFilters.filter((item) => matchesColumnFilter(row, item)) : colFilters
+    if (fits.length < colFilters.length) { setColFilters(fits); return }
     if (cols === 'ask' && !askFields.includes(target.key) && result.fields.some((field) => field.key === target.key)) { setCols('all'); return }
     const need = [target.index, ...target.select?.indexes ?? []]
     if (need.some((index) => folded.has(index))) {
@@ -904,7 +910,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (target.move) { if (target.select) setSelection(target.select); button.focus({ preventScroll: true }); return }
     setSelection(target.select ?? single(at))
     setEditing({ index: target.index, key: target.key, query: target.query })
-  }, [target, result, filter, colFilter, check, cols, askFields, view, closed])
+  }, [target, result, filter, colFilters, check, cols, askFields, view, closed])
 
   // Замер окна строк: высота обёртки, высоты строки и полосы (нет их — прежние) и верхняя линия по прокрутке — с шагом в
   // половину OVERSCAN: прокрутка перерисовывает страницу раз в 10 строк, а запаса сверху и снизу хватает. Те же числа —
@@ -1076,7 +1082,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     try {
       if (!(await flush())) return
       await markingApi.returnFile(fileId)
-      navigate(paths.marking())
+      navigate(listPath())
     } catch (reason) { setError(errorMessage(reason)) }
   }
 
@@ -1116,7 +1122,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     try {
       if (!(await flush())) return
       await markingApi.releaseFile(fileId)
-      navigate(paths.marking())
+      navigate(listPath())
     } catch (reason) { setError(errorMessage(reason)) }
   }
 
@@ -1328,8 +1334,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Что осталось сделать в строке активной ячейки (вкладка «Строка»).
   const todos = result && current ? rowTodos(result, current.index, remarks, (field) => SHORT_TITLES[field.key] ?? field.title) : []
   // Видимые строки и их позиции (описание — у выделения ниже); здесь — потому что от них зависят галочки строк.
-  const visible = (row: MarkingRow, by: RowFilter) => rowMatches(row, by, remarkRows) && (!colFilter || matchesColumnFilter(row, colFilter))
-  const matched = useMemo(() => result ? result.rows.flatMap((row, index) => rowMatches(row, filter, remarkRows) && (!colFilter || matchesColumnFilter(row, colFilter)) ? [index] : []) : [], [result, filter, colFilter, remarkRows])
+  const visible = (row: MarkingRow, by: RowFilter) => rowMatches(row, by, remarkRows) && colFilters.every((item) => matchesColumnFilter(row, item))
+  const matched = useMemo(() => result ? result.rows.flatMap((row, index) => rowMatches(row, filter, remarkRows) && colFilters.every((item) => matchesColumnFilter(row, item)) ? [index] : []) : [], [result, filter, colFilters, remarkRows])
   // Строки свёрнутых накладных: на экране их нет, как скрытых фильтром.
   const folded = useMemo(() => new Set(byBill ? bills.flatMap((bill) => closed.has(bill.id) ? bill.indexes : []) : []), [byBill, bills, closed])
   // Линии таблицы сверху вниз: полоса накладной и её строки; накладная без подходящих фильтрам строк не рисуется.
@@ -1461,45 +1467,60 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (hidden(filterField)) setFilterField(null)
   }
 
-  // Снять фильтр столбца (крестик чипа): выделенными остаются только строки, которые были видны, — скрытые им
-  // выделенные строки не всплывают выделенными.
-  function clearColFilter() {
+  // Снять фильтры столбцов (field — только фильтр этого столбца, крестик его чипа): выделенными остаются только строки,
+  // которые были видны, — скрытые ими выделенные строки не всплывают выделенными. Возвращает оставшиеся фильтры.
+  function clearColFilter(field?: string) {
     if (selection && sel?.indexes.length !== selection.indexes.length) setSelection(sel)
-    setColFilter(null)
+    const left = field === undefined ? NO_FILTERS : colFilters.filter((item) => item.field !== field)
+    setColFilters(left.length > 0 ? left : NO_FILTERS)
+    return left
   }
 
-  // Крестик чипа: после перерисовки фокус — на активную ячейку (скрыта фильтром строк или в свёрнутой накладной — не трогаем).
-  function dropColFilter() {
-    clearColFilter()
+  // Крестик чипа: после перерисовки фокус — на активную ячейку (скрыта фильтром строк, оставшимися фильтрами столбцов
+  // или в свёрнутой накладной — не трогаем: переход к скрытой ячейке снял бы и их).
+  function dropColFilter(field?: string) {
+    const left = clearColFilter(field)
     const row = active && result ? result.rows[active.index] : undefined
-    if (active && row && rowMatches(row, filter, remarkRows) && !folded.has(active.index)) setTarget({ ...active, move: true })
+    if (active && row && rowMatches(row, filter, remarkRows) && left.every((item) => matchesColumnFilter(row, item)) && !folded.has(active.index)) setTarget({ ...active, move: true })
   }
 
-  // «Снять фильтр» в нижней строке: фильтр столбца и фильтр строк. Снят фильтр строк — выделение сжимается до активной
+  // «Снять фильтр» в нижней строке: все фильтры столбцов и фильтр строк. Снят фильтр строк — выделение сжимается до активной
   // ячейки (без фильтров она видна, даже если выпала из прежних после ответа) и фокус переходит на неё.
   function dropFilters() {
     if (filter === 'all') { dropColFilter(); return }
-    setColFilter(null); setFilter('all')
+    setColFilters(NO_FILTERS); setFilter('all')
     const on = active && result?.rows[active.index] ? active : null
     setSelection(on ? single(on) : null)
     if (on && !folded.has(on.index)) setTarget({ ...on, move: true })
   }
 
   // Подпись чипа фильтра столбца (и подсказка с полным текстом).
-  const chipText = result && colFilter ? filterLabel(SHORT_TITLES[colFilter.field] ?? result.fields.find((field) => field.key === colFilter.field)?.title ?? colFilter.field, colFilter) : ''
+  const chipText = (item: ColFilter) => filterLabel(SHORT_TITLES[item.field] ?? result?.fields.find((field) => field.key === item.field)?.title ?? item.field, item)
 
-  // «Показать N и выделить» в окошке фильтра: фильтр столбца (прежний, на любом столбце, заменяется); выделены
-  // подходящие видимые вопросы столбца (вопросов среди них нет — все подходящие видимые ячейки), активная — первая,
-  // прокрутка к ней, окошко ячейки не открывается. Фильтр строк остаётся. Фильтр без условий (все значения, без «только
-  // вопросы» и поиска) не ставится, прежний снимается: иначе он прятал бы строки без ячейки поля.
+  // Фильтры окошек на остальных столбцах (не field): с ними складывается фильтр столбца field. Фильтр решения не в счёт —
+  // фильтр окошка его заменяет.
+  const otherFilters = (field: string) => colFilters.filter((item) => item.manual && item.field !== field)
+  // Строки (индексы в result.rows), видимые по фильтру строк и фильтрам остальных столбцов: по ним окошко фильтра
+  // столбца field строит список значений и считает «Показать N», как в Excel.
+  const filterRows = (table: MarkingResult, field: string) => {
+    const others = otherFilters(field)
+    return table.rows.flatMap((row, index) => rowMatches(row, filter, remarkRows) && others.every((item) => matchesColumnFilter(row, item)) ? [index] : [])
+  }
+
+  // «Показать N и выделить» в окошке фильтра: фильтр столбца — вместе с фильтрами окошек на других столбцах (прежний
+  // фильтр этого столбца и фильтр решения заменяются); выделены подходящие видимые вопросы столбца (вопросов среди них
+  // нет — все подходящие видимые ячейки), активная — первая, прокрутка к ней, окошко ячейки не открывается. Фильтр строк
+  // остаётся. Фильтр без условий (все значения, без «только вопросы» и поиска) не ставится, прежний фильтр этого столбца
+  // снимается: иначе он прятал бы строки без ячейки поля.
   function applyColFilter(next: ColFilter) {
     setFilterField(null)
     if (!result) return
-    const rows = result.rows.flatMap((row, index) => rowMatches(row, filter, remarkRows) && matchesColumnFilter(row, next) ? [index] : [])
+    const rows = filterRows(result, next.field).filter((index) => matchesColumnFilter(result.rows[index], next))
     const asks = rows.filter((index) => result.rows[index].cells[next.field]?.status === 'ask')
     const chosen = asks.length > 0 ? asks : rows
     if (chosen.length === 0) return
-    setColFilter(next.values || next.contains || next.asksOnly ? next : null); setEditing(null)
+    const others = otherFilters(next.field)
+    setColFilters(next.values || next.contains || next.asksOnly ? [...others, next] : others); setEditing(null)
     setTarget({ index: chosen[0], key: next.field, move: true, select: { key: next.field, indexes: chosen, anchor: chosen[0] } })
   }
 
@@ -1606,7 +1627,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     const first = one !== undefined && group.indexes.includes(one) ? one : group.indexes[0]
     const reason = table.rows[first]?.cells[group.field]?.reason
     const byText = !table.fields.some((field) => field.key === group.field && field.rule) && reason !== 'boxes' && reason !== 'sizes'
-    setColFilter(byText ? { field: group.field, by: 'source', values: new Set([sourceKey(group.text)]), asksOnly: true, texts: [group.text] } : null)
+    setColFilters(byText ? [{ field: group.field, by: 'source', values: new Set([sourceKey(group.text)]), asksOnly: true, texts: [group.text] }] : NO_FILTERS)
     if (group.indexes.some((index) => !rowMatches(table.rows[index], filter, remarkRows))) setFilter('all')
     setTarget({ index: first, key: group.field, select: one === undefined ? { key: group.field, indexes: group.indexes, anchor: first } : undefined })
   }
@@ -1633,7 +1654,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     // Окошко закрыть сейчас: следующее решение откроет новое (с подсветкой с чистого листа).
     setEditing(null)
     // Ручной фильтр столбца не трогаем: решение заменило бы его своим.
-    if (colFilter?.manual) { closeEditor(); return }
+    if (manualFilter) { closeEditor(); return }
     // Столбец правила без вопросов (правило ещё не применяли) — дальше заполняют соседние столбцы, посторонний вопрос не открываем.
     if (!was && selField?.rule) { closeEditor(); return }
     // Решение — следующее по порядку вкладки (nextPanelGroup); заполняли не решение — nextGroup, как раньше.
@@ -1641,12 +1662,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     const group = (was && nextPanelGroup(panelItems(current, asked), panelItems(next, left), was)) ??
       nextGroup(left, was ?? { key: '', field: from?.key ?? sel.key }, next.fields.map((field) => field.key))
     if (group) openGroup(group, next)
-    else { setColFilter(null); closeEditor() }
+    else { setColFilters(NO_FILTERS); closeEditor() }
   }
 
   // «Отменить» в тосте: фильтр следующего решения скрыл бы откатанные ячейки — снять его, окошко закрыть.
   function undoFill() {
-    setColFilter(null)
+    setColFilters(NO_FILTERS)
     setEditing(null)
     undo()
   }
@@ -1661,7 +1682,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (changed) editCell(editing.index, editField.key, value)
     if (multi) { closeEditor(); return }
     const after = latest.current
-    if (changed && editField.rule && editCellValue.status === 'ask' && !colFilter?.manual && before && after) {
+    if (changed && editField.rule && editCellValue.status === 'ask' && !manualFilter && before && after) {
       const asked = askGroups(before)
       const was = asked.find((group) => group.field === editing.key && group.indexes.includes(editing.index))
       const group = was && nextPanelGroup(panelItems(before, asked), panelItems(after, askGroups(after)), was)
@@ -1817,7 +1838,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       }
     } catch (reason) {
       if (cargo && (reason as { status?: number }).status === 404) {
-        if (decided) { navigate(paths.marking()); return }
+        if (decided) { navigate(listPath()); return }
         latest.current = null; setResult(null); setLoadState('notFound')
       } else setError(errorMessage(reason))
     }
@@ -2028,7 +2049,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           и главная кнопка этапа. Узко — путь переносится второй строкой. */}
       <header className={stepHead ? 'mk-head mk-head-step' : 'mk-head'}>
         <div className="mk-head-file">
-          <BackLink href={paths.marking()}>Все заказы</BackLink>
+          <BackLink href={listPath()}>Все заказы</BackLink>
           {/* Что это — подписью сверху; название — без расширения Excel (полное имя файла — в подсказке). */}
           <div className="mk-head-title">
             <span className="mk-head-kind">Заказ на маркировку{cargo && result?.clientName && ` · ${result.clientName}`}{user.role === 'supplier' && result?.importerName && ` · импортёр ${result.importerName}`}</span>
@@ -2172,7 +2193,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           {/* mk-pin-article — столбец «Артикул» закреплён рядом с «№» и «Фото» (разделитель — справа от него); mk-has-photo —
               есть столбец «Фото» (закреплён, ширина --mk-photo-w); mk-filtered — строки отфильтрованы (номера строк другим цветом);
               mk-pick — галочки в «№» (не только чтение или есть коды); mk-has-marks — выданы коды: справа закреплены и «Код коробки» с «Кодами». Сетка: выделенные ячейки — aria-selected. */}
-          <table role="grid" aria-label="Строки файла" aria-multiselectable="true" aria-rowcount={lines.length + 1} className={['sheet mk-table', fieldKeys.has('article') && 'mk-pin-article', hasPhotos && 'mk-has-photo', (filter !== 'all' || colFilter) && 'mk-filtered', pickable && 'mk-pick', hasMarks && 'mk-has-marks', (recallBills.size > 0 || cargo && [...toImporter.values()].some((count) => count > 0)) && 'mk-has-recall'].filter(Boolean).join(' ')}>
+          <table role="grid" aria-label="Строки файла" aria-multiselectable="true" aria-rowcount={lines.length + 1} className={['sheet mk-table', fieldKeys.has('article') && 'mk-pin-article', hasPhotos && 'mk-has-photo', (filter !== 'all' || colFilters.length > 0) && 'mk-filtered', pickable && 'mk-pick', hasMarks && 'mk-has-marks', (recallBills.size > 0 || cargo && [...toImporter.values()].some((count) => count > 0)) && 'mk-has-recall'].filter(Boolean).join(' ')}>
             {/* «№», «Фото» (если у файла есть фото) и «Артикул» закреплены слева; справа — «Код коробки» и «Коды» (если
                 выданы коды), «Статус» и «Операции»; скрытые столбцы («С вопросами») не рисуются,
                 перед столбцом, у которого слева скрыты другие, — двойная линия (mk-gap-before). Строки в DOM — только окно:
@@ -2183,7 +2204,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               const short = SHORT_TITLES[field.key]
               // Полное название — подсказкой на тексте заголовка, а не на th: над кнопкой фильтра — только её подсказка.
               const count = askIn.get(field.key)
-              const filtered = colFilter?.field === field.key
+              const filtered = colFilters.some((item) => item.field === field.key)
               // Название, сколько вопросов в столбце, кнопка фильтра (активная — на столбце стоит фильтр).
               // Ширина столбца — не меньше самого длинного текста ячейки во всей таблице (mk-col-size, в символах): окно строк
               // меняет набор строк в DOM, а столбцы при прокрутке не прыгают.
@@ -2411,12 +2432,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
             {hadAsks && askFields.length < result.fields.length && <Button variant="link" size="sm" onClick={() => pickCols(cols === 'ask' ? 'all' : 'ask')}
               data-tip={cols === 'ask' && hiddenAsks > 0 ? `в скрытых столбцах ${hiddenAsks} ${plural(hiddenAsks, 'вопрос', 'вопроса', 'вопросов')}` : undefined}>
               {cols === 'ask' ? `Столбцы: ${askFields.length} с вопросами из ${result.fields.length}` : `Столбцы: все ${result.fields.length}`}</Button>}
-            {/* Фильтр столбца (решение): поле, текст из файла, только вопросы; крестик — снять. */}
-            {colFilter && <span className="chip mk-filter-chip">
-              <span className="mk-filter-chip-text" data-tip={chipText}>{chipText}</span>
-              <IconButton size="xs" tone="ghost" label="Снять фильтр столбца" onClick={dropColFilter}><CloseIcon size={14} /></IconButton>
-            </span>}
-            {(filter !== 'all' || colFilter) && <span className="mk-bottombar-shown">
+            {/* Фильтры столбцов (решение или окошки в заголовках), чип на каждый: поле и условие; крестик — снять этот фильтр. */}
+            {colFilters.map((item) => {
+              const text = chipText(item)
+              return <span key={item.field} className="chip mk-filter-chip">
+                <span className="mk-filter-chip-text" data-tip={text}>{text}</span>
+                <IconButton size="xs" tone="ghost" label="Снять фильтр столбца" onClick={() => dropColFilter(item.field)}><CloseIcon size={14} /></IconButton>
+              </span>
+            })}
+            {(filter !== 'all' || colFilters.length > 0) && <span className="mk-bottombar-shown">
               Показано {matched.length} из {result.rows.length} {plural(result.rows.length, 'строки', 'строк', 'строк')}
               <Button variant="link" onClick={dropFilters}>Снять фильтр</Button>
             </span>}
@@ -2473,10 +2497,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           {showCount && <p className="mk-pop-note">{`Выбор заполнит ${fillCount} ${whereRule ? plural(fillCount, 'строку', 'строки', 'строк') : plural(fillCount, 'ячейку', 'ячейки', 'ячеек')}`}</p>}
         </div>}
       </Popover>)}
-      {/* Окошко фильтра столбца — у кнопки в заголовке; «Показать N» считает строки вместе с фильтром строк. */}
+      {/* Окошко фильтра столбца — у кнопки в заголовке; список и «Показать N» — по строкам, видимым с фильтром строк и
+          фильтрами остальных столбцов. */}
       {!parsing && result && filterInfo && <Popover key={filterInfo.key} anchor={filterAnchor} open onClose={() => setFilterField(null)} role="dialog" label={`Фильтр: ${filterInfo.title}`} className="mk-filter-pop">
-        <ColumnFilterEditor result={result} field={filterInfo} initial={colFilter?.field === filterInfo.key ? colFilter : null}
-          rows={result.rows.flatMap((row, index) => rowMatches(row, filter, remarkRows) ? [index] : [])} onApply={applyColFilter} onCancel={cancelColFilter} />
+        <ColumnFilterEditor result={result} field={filterInfo} initial={colFilters.find((item) => item.field === filterInfo.key) ?? null}
+          rows={filterRows(result, filterInfo.key)} onApply={applyColFilter} onCancel={cancelColFilter} />
       </Popover>}
       {photo && <PhotoLightbox photos={[photo]} startIndex={0} onClose={() => setPhoto('')} />}
       {clientOpen && result && <ClientDialog subtitle={result.fileName} action="Сохранить" current={result.clientId} admin={isAdmin(user)} busy={clientBusy} error={clientError}
@@ -2798,9 +2823,10 @@ function TransferItems({ rows, codes }: { rows: TransferRow[]; codes: number }) 
   </details>
 }
 
-// Передача во вкладке «Передачи»: кому и статус, когда отправлена и решена (столбиком), причина отказа, состав (TransferItems), кнопки в ряд.
+// Передача во вкладке «Передачи»: номер накладной и статус, под ними — кому, когда отправлена и решена (столбиком), причина отказа,
+// состав (TransferItems), кнопки в ряд. Номер — как в полосе таблицы и в файле накладной: у передачи без логистики — номер из «Приёмки» (directId).
 // Решения строк разные (приёмка по строкам) — у каждой строки её статус, у отклонённой — причина; приехало не всё — чего нет, всегда.
-// Логисту (decide) — вместо логистики клиент, номер накладной, «Принять», пока есть ждущие строки, и «Отменить приёмку».
+// Логисту (decide) — вместо логистики клиент, «Принять», пока есть ждущие строки, и «Отменить приёмку».
 // Владельцу, пока отказ не закрыт (resend), — «Отправить снова», пока есть ждущие строки (recall) — «Отозвать накладную».
 // inView — при появлении прокрутить к этой карточке. Накладная импортёра клиенту (ClientShipment) — вместо логистики клиент,
 // накладной-файла у неё нет; отзыв (recall) — целиком. toBill — импортёру: передача без логистики — ссылка на её накладную в «Приёмке».
@@ -2817,13 +2843,13 @@ function TransferCard({ shipment, decide, resend, recall, inView, toBill }: { in
     : state.bySystem ? `Отклонила система: ${state.note.trim()}` : `Причина: «${state.note.trim()}»`
   return <li className="mk-transfer" ref={inView ? scrollToCard : undefined}>
     <div className="mk-transfer-head">
-      {decide ? <p className="mk-transfer-cargo">{shipment.clientName}</p>
-        : toCargo ? <p className="mk-transfer-cargo">{toCargo.cargoName}{toCargo.cargoDeleted && <small> · логистика удалена</small>}</p>
-        : 'clientDeleted' in shipment && <p className="mk-transfer-cargo">{shipment.clientName}{shipment.clientDeleted && <small> · клиент удалён</small>}</p>}
+      <p className="mk-transfer-bill">Накладная № {toCargo?.directId ?? shipment.id}</p>
       <ShipmentBadge status={shipment.status} items={shipment.items} />
     </div>
+    {decide ? <p className="mk-transfer-to">{shipment.clientName}</p>
+      : toCargo ? <p className="mk-transfer-to">{toCargo.cargoName}{toCargo.cargoDeleted && <small> · логистика удалена</small>}</p>
+      : 'clientDeleted' in shipment && <p className="mk-transfer-to">{shipment.clientName}{shipment.clientDeleted && <small> · клиент удалён</small>}</p>}
     <dl className="mk-transfer-time">
-      {decide && <><dt>Накладная</dt><dd>№ {shipment.id}</dd></>}
       <dt>Отправлено</dt><dd>{dateTimeText(shipment.createdAt)}</dd>
       {toCargo?.changedAt && <><dt>Изменено</dt><dd>{dateTimeText(toCargo.changedAt)}</dd></>}
       {decided && <><dt>{shipment.status === 'rejected' ? 'Отклонено' : 'Принято'}</dt><dd>{decided}</dd></>}
@@ -2938,7 +2964,8 @@ type FilterProps = {
   field: MarkingField
   // Фильтр этого столбца, если уже стоит: окошко открывается с его состоянием.
   initial: ColFilter | null
-  // Строки, видимые по фильтру строк (индексы в result.rows), — из них считается «Показать N».
+  // Строки, видимые по фильтру строк и фильтрам остальных столбцов (индексы в result.rows), — из них список значений
+  // и «Показать N».
   rows: number[]
   onApply: (filter: ColFilter) => void
   onCancel: () => void
@@ -2960,6 +2987,9 @@ function ColumnFilterEditor({ result, field, initial, rows, onApply, onCancel }:
   const list = all.filter((option) => (!asksOnly || option.asks > 0) && option.key.includes(sourceKey(query)))
   const isOn = (key: string) => !checked || checked.has(key)
   const on = list.filter((option) => isOn(option.key))
+  // Отмечено всё, что есть в столбце (фильтры других столбцов могли убрать из списка неотмеченное), — условия по
+  // значениям нет, как «(Выделить все)» в Excel.
+  const everyOn = all.every((option) => isOn(option.key))
 
   // Отметить или снять значения keys; отмечены все значения столбца — снова «все» (undefined).
   function toggle(keys: string[], value: boolean) {
@@ -2974,7 +3004,7 @@ function ColumnFilterEditor({ result, field, initial, rows, onApply, onCancel }:
   const contains = query.trim()
   const filter: ColFilter = {
     field: field.key, by, asksOnly, contains: contains || undefined, manual: true,
-    values: checked === undefined && !contains ? undefined : new Set(on.map((option) => option.key)),
+    values: everyOn && !contains ? undefined : new Set(on.map((option) => option.key)),
     texts: on.length < list.length ? on.map((option) => option.text) : undefined,
   }
   const n = rows.filter((index) => matchesColumnFilter(result.rows[index], filter)).length

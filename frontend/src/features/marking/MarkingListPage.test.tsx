@@ -7,6 +7,7 @@ import { Employee, employeesApi } from '@/features/employees/employeesApi'
 import { User } from '@/shared/types/user'
 import { importerShipmentsApi } from './importerShipmentsApi'
 import { MarkingFile, MarkingFileSummary, markingApi } from './markingApi'
+import { listPath } from './markingList'
 import { MarkingListPage } from './MarkingListPage'
 
 // Сеть подменена; шапка с курсами валют не нужна — заглушка.
@@ -344,6 +345,41 @@ describe('MarkingListPage', () => {
 
       expect(nonePressed()).toEqual([])
       expect(bodyRows()).toEqual(all)
+    })
+
+    it('список, плашка и поиск — в адресе: после обновления страницы те же; «Все заказы» из заказа вернёт к ним (listPath)', async () => {
+      files.mockResolvedValue(work())
+      const { user } = await openList(admin, 'коды.xlsx')
+      expect(window.location.search).toBe('')
+      expect(listPath()).toBe('/marking')
+
+      await chooseScope(user, 'Мои заказы')
+      await user.click(chip('Ждут ответа'))
+      await user.type(screen.getByRole('searchbox', { name: 'Поиск заказов' }), 'вопросы')
+      expect(bodyRows()).toEqual(['вопросы.xlsx'])
+      const address = window.location.pathname + window.location.search
+      expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({ scope: 'mine', step: 'Ждут ответа', q: 'вопросы' })
+      expect(listPath()).toBe(address)
+      cleanup()
+
+      // Обновление страницы: тот же адрес, страница собирается заново. Шаг из адреса не снимается, пока список не пришёл.
+      await openList(admin, 'вопросы.xlsx')
+      expect(scopeSelect()?.value).toBe('mine')
+      expect(pressed()).toEqual(['Ждут ответа: 3'])
+      expect((screen.getByRole('searchbox', { name: 'Поиск заказов' }) as HTMLInputElement).value).toBe('вопросы')
+      expect(bodyRows()).toEqual(['вопросы.xlsx'])
+      expect(window.location.pathname + window.location.search).toBe(address)
+    })
+
+    it('шага из адреса в списке нет — фильтр снят и из адреса убран; чужое значение ?scope= — список по умолчанию', async () => {
+      files.mockResolvedValue(work())
+      window.history.replaceState(null, '', `/marking?scope=чужой&step=${encodeURIComponent('Такого шага нет')}`)
+      await openList(admin, 'коды.xlsx')
+
+      expect(scopeSelect()?.value).toBe('all')
+      expect(bodyRows()).toEqual(all)
+      expect(nonePressed()).toEqual([])
+      await vi.waitFor(() => expect(new URLSearchParams(window.location.search).has('step')).toBe(false))
     })
 
     it('ни шагов, ни свободных — «Здесь от вас ничего не нужно» без заголовка и плашек', async () => {
@@ -752,6 +788,19 @@ describe('MarkingListPage', () => {
 
       await user.click(screen.getByRole('button', { name: 'Предыдущая страница' }))
       expect(numbers()[0]).toBe('1')
+    })
+
+    it('страница — в адресе (?page=2): после обновления страницы та же; первая в адрес не пишется', async () => {
+      files.mockResolvedValue(many(30))
+      const { user } = await openList(admin, 'Заказ 30.xlsx')
+      await user.click(screen.getByRole('button', { name: '2' }))
+      expect(window.location.search).toBe('?page=2')
+      cleanup()
+
+      const again = await openList(admin, 'Заказ 5.xlsx')
+      expect(numbers()).toEqual(['26', '27', '28', '29', '30'])
+      await again.user.click(screen.getByRole('button', { name: '1' }))
+      expect(window.location.search).toBe('')
     })
 
     it('поиск — на первую страницу', async () => {

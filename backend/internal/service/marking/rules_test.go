@@ -525,3 +525,24 @@ func TestApplyFileRulesKeepsEdits(t *testing.T) {
 		}
 	})
 }
+
+// Документ правила по тексту ячейки: первый и добавленные, взрослой и детской обуви; пустой текст (документ не задан)
+// и вписанный вручную — nil.
+func TestRulesDocumentByText(t *testing.T) {
+	adult := RuleDocument{Kind: "Декларация", Number: "№ 1", From: "2026-01-02", To: "2027-01-02"}
+	adultMore := RuleDocument{Kind: "Сертификат", Number: "№ 2", To: "2027-01-02"}
+	childMore := RuleDocument{Kind: "Сертификат", Number: "№ 3"}
+	rules := Rules{Adult: RuleProfile{Document: adult}, AdultMore: []RuleProfile{{Document: adultMore}}, ChildMore: []RuleProfile{{Document: childMore}}}
+	for text, want := range map[string]*RuleDocument{
+		"Декларация № 1, 02.01.2026 – 02.01.2027": &adult,
+		"Сертификат № 2, до 02.01.2027":           &adultMore,
+		"Сертификат № 3":                          &childMore,
+		"":                                        nil,
+		"Декларация № 1":                          nil,
+		"Сертификат вручную":                      nil,
+	} {
+		if got := rules.documentByText(text); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %+v, ждали %+v", text, got, want)
+		}
+	}
+}

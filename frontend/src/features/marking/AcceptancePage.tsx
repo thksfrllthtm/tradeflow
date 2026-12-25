@@ -11,14 +11,14 @@ import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { Link } from '@/shared/router/Link'
-import { navigate, parseRoute, paths, useSearch } from '@/shared/router/router'
+import { navigate, pageOf, pageParam, parseRoute, paths, useQueryParams } from '@/shared/router/router'
 import { Role, User } from '@/shared/types/user'
 import { Act, Acting, Action, BillPage, DONE, DecisionBill, DecisionSide } from './BillPage'
 import { clientShipmentsApi } from './clientShipmentsApi'
 import { ImporterStep, NextStep, STAGES, TURNS, TURN_STAGE, billStages, importerStep, nextStep, progressState, stageDetails } from './importerBill'
 import { importerShipmentsApi } from './importerShipmentsApi'
 import { PAGE_SIZE, Pager, Stages, createdText } from './MarkingListPage'
-import { orderMatches } from './markingList'
+import { listPath, orderMatches } from './markingList'
 import { ShipmentStatus, shipmentsApi } from './shipmentsApi'
 import { ShipmentBadge } from './stock/ShipmentBadge'
 import { cargoLabel, importerLabel, reasonText, rowsText } from './stock/stockModel'
@@ -34,8 +34,7 @@ type Status = ShipmentStatus | ImporterStep
 const AFTER: Record<Action, ShipmentStatus | ImporterStep> = { sent: 'accepted', missing: 'accepted', reject: 'rejected', undo: 'sent', circulate: 'handover', handover: 'done' }
 
 // Адрес: ?status=<плашка из statuses>, ?id=<накладная> — её подробности; неверное значение — как без него.
-function readAddress(search: string, statuses: Status[] = []) {
-  const query = new URLSearchParams(search)
+function readAddress(query: URLSearchParams, statuses: Status[] = []) {
   const id = /^\d+$/.test(query.get('id') ?? '') ? Number(query.get('id')) : null
   return { id, status: statuses.find((value) => value === query.get('status')) }
 }
@@ -90,7 +89,7 @@ const SIDES: Partial<Record<Role, Side>> = {
 // Логисту — только подробности накладной, без ?id= — его «Маркировки». Другим ролям страница не открывается (App).
 export function AcceptancePage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const side = SIDES[user.role]
-  const { id } = readAddress(useSearch())
+  const { id } = readAddress(useQueryParams()[0])
   const toOrders = user.role === 'cargo' && id === null
   useEffect(() => {
     // Адрес уже другой — страницу закрывают, переходить незачем.
@@ -107,13 +106,16 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
   const [loadError, setLoadError] = useState('')
   // Ошибка действия, начатого в накладной: ушли в список раньше ответа — тостом здесь (на странице накладной её показывает BillPage).
   const [error, setError] = useState('')
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(1)
   // Что и с какой накладной сейчас идёт: действие начинают на странице накладной, на это время недоступны все её кнопки.
   const [acting, setActing] = useState<Acting>(null)
   // Итог действия диктору в списке — когда ответ пришёл уже после ухода из накладной (на её странице — свой, BillPage).
   const [done, setDone] = useState('')
-  const { id, status } = readAddress(useSearch(), [...steps, ...rest.map(([value]) => value)])
+  // Плашка, поиск (?q=) и страница (?page=) — в адресе: переживают обновление страницы и возврат из накладной (here).
+  const [params, setParams] = useQueryParams()
+  const { id, status } = readAddress(params, [...steps, ...rest.map(([value]) => value)])
+  const query = params.get('q') ?? ''
+  const page = pageOf(params)
+  const here = { status, q: query, page }
 
   // Показывается ответ только последнего запроса; прежний список, пока идёт новый, остаётся.
   const request = useRef(0)
@@ -158,12 +160,12 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
   // Сделана последняя накладная выбранного шага — фильтр снимается сам (как плашка «Ваш ход» в «Маркировках») и сам не
   // возвращается: выбор забывается и в адресе. На странице накладной адрес не трогаем — «Приёмка» вернёт в список.
   const stale = items !== null && id === null && steps.some((step) => step === status) && !turn.some((step) => step === status)
-  useEffect(() => { if (stale) navigate(address(), { replace: true, search: true }) }, [stale])
+  useEffect(() => { if (stale) setParams({ status: '' }) }, [stale])
   const tab = status && !stale ? status : 'all'
   // Нажатая плашка оставляет накладные с этим шагом или итогом, повторное нажатие — снова все.
   const chip = (value: Status | 'all', label: string, total: number, warn = false) => <button key={value} type="button"
     className={`chip-button${warn ? ' warn' : ''}${tab === value ? ' active' : ''}`} aria-pressed={tab === value}
-    onClick={() => { navigate(address({ status: value === 'all' || value === tab ? undefined : value }), { replace: true, search: true }); setPage(1) }}>
+    onClick={() => setParams({ status: value === 'all' || value === tab ? '' : value, page: '' })}>
     {label}{total > 0 && `: ${formatRuNumber(total)}`}</button>
   // Сервер отдаёт новые сверху; те, где ход за получателем, — первыми.
   const visible = [...bills.filter((bill) => turnOf(bill)), ...bills.filter((bill) => !turnOf(bill))]
@@ -183,7 +185,7 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
 
   if (id !== null && items) {
     const bill = items.find((one) => one.id === id)
-    const back = decision ? address({ status }) : paths.marking()
+    const back = decision ? address(here) : listPath()
     return <main className="app-shell directory-shell">
       {header}
       {bill ? <BillPage key={id} bill={bill} kind={bill.direct ? bill.who : [column, bill.who].filter(Boolean).join(' · ')} back={back} decision={decision}
@@ -220,7 +222,7 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
               <span className="mkl-turn-rule" aria-hidden="true" />
               {rest.map(([value, label]) => chip(value, label, count(value)))}
             </div>
-            <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск накладных" placeholder={`${column} или номер накладной`} />
+            <SearchField className="mkl-search" value={query} onChange={(value) => setParams({ q: value, page: '' })} label="Поиск накладных" placeholder={`${column} или номер накладной`} />
           </div>
           <div className="dir-table-wrap">
             <table className={`sheet dir-table tall mkl-table mkl-bills mkl-inbox${importer ? ' mkl-bills-steps' : ''}`} aria-label="Накладные">
@@ -236,7 +238,7 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
               <tbody>
                 {shown.length === 0 ? <EmptyRow colSpan={titles.length + 6}>{bills.length === 0 ? `Передач от ${sender} пока нет` : undefined}</EmptyRow>
                   : shown.map((bill, index) => {
-                    const href = address({ id: bill.id, status })
+                    const href = address({ ...here, id: bill.id })
                     const stages = billStages(bill, importer)
                     const state = progressState(bill.progress ?? [])
                     const step = turnOf(bill)
@@ -265,7 +267,7 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
           </div>
           <div className="mkl-foot">
             <span className="mkl-shown">Показано <b>{shown.length}</b> из {visible.length}</span>
-            <Pager page={current} pages={pages} onPage={setPage} />
+            <Pager page={current} pages={pages} onPage={(next) => setParams({ page: pageParam(next) })} />
           </div>
         </section>}
     </section>

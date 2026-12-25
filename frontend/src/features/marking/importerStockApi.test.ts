@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ImporterOperation, ImporterStockRow, importerStockApi } from './importerStockApi'
+import { CirculationDetails, HandoverDetails, ImporterOperation, ImporterStockRow, importerStockApi } from './importerStockApi'
 
 // Настоящий importerStockApi: сеть подменена — fetch возвращает заготовленный ответ, запрос разбирается из вызова.
 const fetchMock = vi.fn()
@@ -33,6 +33,21 @@ describe('importerStockApi.stock', () => {
     fetchMock.mockResolvedValue(json({}))
     expect(await importerStockApi.stock()).toEqual([])
   })
+})
+
+it('ввод в оборот и передача клиенту: данные окна — в теле запроса полем details', async () => {
+  const details: CirculationDetails = {
+    declaration: { number: '55403/241226/0012345', registeredAt: '2026-12-24', customsCode: '55403', decisionCode: '10', decidedAt: '2026-12-24T16:20', exportCountry: 'CN', packageCode: '' },
+    document: { kind: 'Сертификат', number: 'ЕАЭС KG 417/043.CN.02.12345', issuedAt: '2025-07-10' },
+    goods: [{ fileId: 1, sourceRow: 5, sizes: '36–37', tnved: '6403911100', declarationItem: 1, originCountry: 'CN' }],
+  }
+  const items = [{ fileId: 1, sourceRow: 5, count: 60 }]
+  fetchMock.mockImplementation(async () => json(operation, 201))
+  await importerStockApi.circulate(7, items, 'k1', details)
+  expect(JSON.parse(sent().body as string)).toEqual({ shipmentId: 7, items, requestKey: 'k1', details })
+  const act: HandoverDetails = { sellerBin: '123456789012', operationType: 'Реализация', paperNumber: '', paperDate: '', buyers: [{ clientId: 5, bin: '987654321098' }] }
+  await importerStockApi.handOver(7, items, 'k2', act)
+  expect(JSON.parse(sent().body as string)).toEqual({ shipmentId: 7, items, requestKey: 'k2', details: act })
 })
 
 describe.each([

@@ -45,7 +45,8 @@ var ErrMarkingCargoWaiting = errors.New("marking order has codes waiting for car
 // себе её строки (миграция 000097; nil — не возвращал). Undoable — импортёр может отменить приёмку
 // (markingImporterUndoable), только чтение. RequestKey — ключ запроса создания (nil — без ключа), наружу не отдаётся.
 // Progress — что импортёр сделал с кодами принятой накладной; заполняет только его список (MarkingImporterShipments), в
-// остальных ответах поля нет (nil): логисту клиент импортёра не виден. Direct — без логистики: импортёр передал коды себе сам
+// остальных ответах поля нет (nil): логисту клиент импортёра не виден. ImporterBin — ИИН/БИН продавца из его
+// последнего акта передачи клиенту (markingHandoverBins), тоже только в его списке; актов нет — поля нет. Direct — без логистики: импортёр передал коды себе сам
 // (CreateMarkingDirectShipment), только чтение; CargoName тогда — MarkingNoCargo.
 type MarkingImporterShipment struct {
 	ID                  int64      `json:"id" gorm:"primaryKey"`
@@ -69,13 +70,15 @@ type MarkingImporterShipment struct {
 	Direct              bool       `json:"direct" gorm:"->;-:migration"`
 	RequestKey          *string    `json:"-"`
 
-	Progress []MarkingImporterProgress `json:"progress,omitzero" gorm:"-"`
+	Progress    []MarkingImporterProgress `json:"progress,omitzero" gorm:"-"`
+	ImporterBin string                    `json:"importerBin,omitempty" gorm:"-"`
 }
 
 func (MarkingImporterShipment) TableName() string { return "marking_importer_shipments" }
 
 // MarkingImporterProgress — коды строки sourceRow заказа из одной накладной импортёру по месту, как в
-// MarkingImporterStockRow. ClientName — клиент заказа, кому передавать (имя или email; не указан — "", а не создатель);
+// MarkingImporterStockRow. ClientID, ClientName — клиент заказа, кому передавать (имя или email; не указан — 0 и "", а не
+// создатель); ClientBin — его ИИН/БИН из последнего акта этого импортёра с ним (markingHandoverBins; "" — актов нет);
 // ClientAccepts — накладную ему есть кому принять (как в lockMarkingOrderClients), иначе коды сразу у клиента. Returned —
 // что вернул клиент (nil — не возвращал или кодов строки в обороте в этой накладной нет).
 type MarkingImporterProgress struct {
@@ -86,7 +89,9 @@ type MarkingImporterProgress struct {
 	Circulated    int    `json:"circulated"`
 	ClientWaiting int    `json:"clientWaiting"`
 	Handed        int    `json:"handed"`
+	ClientID      int64  `json:"clientId"`
 	ClientName    string `json:"clientName"`
+	ClientBin     string `json:"clientBin" gorm:"-"`
 	ClientAccepts bool   `json:"clientAccepts"`
 
 	Returned *MarkingReturned `json:"returned" gorm:"-"`
@@ -423,7 +428,7 @@ func (r *Repository) MarkingImporterShipments(ctx context.Context, importerID in
 
 // fillMarkingImporterProgress — Progress накладных shipments импортёра importerID: одним запросом на все принятые, у
 // остальных — пустой. Returned — возврат по этой накладной; возврат по операции, не помнящей накладную, — у всех
-// накладных строки (markingReturnedByClient), из двух — последний.
+// накладных строки (markingReturnedByClient), из двух — последний. Если принятые есть — ещё и ImporterBin всех накладных.
 func (r *Repository) fillMarkingImporterProgress(ctx context.Context, importerID int64, shipments []MarkingImporterShipment) error {
 	var ids []int64
 	index := map[int64]int{}
@@ -443,7 +448,7 @@ func (r *Repository) fillMarkingImporterProgress(ctx context.Context, importerID
 			count(*) FILTER (WHERE c.circulation_id IS NOT NULL AND c.handover_id IS NULL) AS circulated,
 			count(*) FILTER (WHERE k.status = ?) AS client_waiting,
 			count(*) FILTER (WHERE `+markingHanded+`) AS handed,
-			`+markingClientName+`, COALESCE(cl.role = ? AND NOT `+markingNoLogin("cl")+`, false) AS client_accepts
+			COALESCE(cl.id, 0) AS client_id, `+markingClientName+`, COALESCE(cl.role = ? AND NOT `+markingNoLogin("cl")+`, false) AS client_accepts
 		FROM marking_codes c
 		JOIN marking_files f ON f.id = c.file_id
 		LEFT JOIN users cl ON cl.id = f.client_id
@@ -458,7 +463,17 @@ func (r *Repository) fillMarkingImporterProgress(ctx context.Context, importerID
 	if err != nil {
 		return err
 	}
+	bins, err := r.markingHandoverBins(ctx, importerID)
+	if err != nil {
+		return err
+	}
+	for i := range shipments {
+		shipments[i].ImporterBin = bins[0]
+	}
 	for _, row := range rows {
+		if row.ClientID != 0 { // под ключом 0 — продавец
+			row.ClientBin = bins[row.ClientID]
+		}
 		if row.Circulated > 0 {
 			row.Returned = returned[markingReturnedKey{ShipmentID: row.ShipmentID, FileID: row.FileID, SourceRow: row.SourceRow}]
 			byRow := returned[markingReturnedKey{FileID: row.FileID, SourceRow: row.SourceRow}]
@@ -470,6 +485,32 @@ func (r *Repository) fillMarkingImporterProgress(ctx context.Context, importerID
 		shipment.Progress = append(shipment.Progress, row)
 	}
 	return nil
+}
+
+// markingHandoverBins — ИИН/БИН из актов передач импортёра importerID: по id клиента — из последнего акта с ним, под
+// ключом 0 — продавца из последнего акта. Чужие акты не читаются: что ввёл другой импортёр, этому не видно — в том числе
+// удалённый, чьи операции достались ему по наследству (importer_deleted_name). Передачи без акта (details NULL) строк не дают.
+// ponytail: каждый раз читает все передачи импортёра; станет медленно — хранить ИИН/БИН по паре «импортёр — клиент».
+func (r *Repository) markingHandoverBins(ctx context.Context, importerID int64) (map[int64]string, error) {
+	var rows []struct {
+		ClientID int64
+		Bin      string
+	}
+	if err := r.db.WithContext(ctx).Raw(`WITH acts AS (SELECT id, details FROM marking_importer_operations
+			WHERE importer_id = ? AND importer_deleted_name IS NULL AND kind = ?)
+		SELECT DISTINCT ON (client_id) client_id, bin FROM (
+			SELECT id, 0 AS client_id, details->>'sellerBin' AS bin FROM acts
+			UNION ALL
+			SELECT a.id, (b.buyer->>'clientId')::bigint, b.buyer->>'bin' FROM acts a
+			CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(a.details->'buyers') = 'array' THEN a.details->'buyers' ELSE '[]' END) AS b(buyer)
+		) AS bins WHERE bin ~ '^[0-9]{12}$' ORDER BY client_id, id DESC`, importerID, MarkingOperationHandover).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read marking handover bins: %w", err)
+	}
+	bins := make(map[int64]string, len(rows))
+	for _, row := range rows {
+		bins[row.ClientID] = row.Bin
+	}
+	return bins, nil
 }
 
 // MarkingImporterShipment — передача импортёру id; нет — ErrNotFound.

@@ -118,11 +118,11 @@ func TestMarkingListWhoseTurn(t *testing.T) {
 	send(importer, "/api/marking/shipments", shipBody(shipCargo, id, row6), http.StatusCreated)
 	send(cargo, shipmentPath(2, "accept"), "", http.StatusOK)
 	arrived := shipToImporter(t, repo, id, shipImporter, row6)
-	send(importer, circulatePath, operationBody(id, "", row5), http.StatusCreated)
+	send(importer, circulatePath, withDetails(operationBody(id, "", row5)), http.StatusCreated)
 	check("вторая строка ждёт приёмки", importer, turn{Direct: 1, Waiting: 1, Hand: 1, Acts: true})
 	check("логист", cargo, turn{})
 	send(importer, importerShipmentPath(arrived, "accept"), "", http.StatusOK)
-	send(importer, handOverPath, operationBody(id, "", row5), http.StatusCreated)
+	send(importer, handOverPath, withAct(repo, operationBody(id, "", row5)), http.StatusCreated)
 	check("первая у клиента, вторая принята", importer, turn{Direct: 1, Circulate: 1, Acts: true})
 
 	repo.files[id].MarksOpenedAt = nil

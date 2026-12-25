@@ -431,6 +431,8 @@ const popNote = () => document.querySelector('.mk-pop-cell .mk-pop-note')?.textC
 const noFillButton = () => expect(screen.queryByRole('button', { name: /^Заполнить/ })).toBeNull()
 // Чип фильтра столбца в нижней строке (текст без крестика); нет — null.
 const filterChip = () => document.querySelector('.mk-filter-chip')?.textContent ?? null
+// Все чипы фильтров столбцов по порядку (фильтры окошек складываются).
+const filterChips = () => Array.from(document.querySelectorAll('.mk-filter-chip'), (chip) => chip.textContent)
 // Окошко фильтра столбца: кнопка «Фильтр: {полное название}» в заголовке, диалог «Фильтр: …» (портал в <body>).
 // Кнопка столбца с фильтром подписана «Фильтр: … (включён)» — находим обе; filterOn — включён ли.
 const filterButton = (title: string) => within(screen.getByRole('grid'))
@@ -545,6 +547,14 @@ const deferred = () => {
 
 describe('MarkingPage', () => {
   describe('открытие и лист', () => {
+    it('«Все заказы» ведёт в список с тем выбором, с каким из него ушли (адрес списка запомнен)', async () => {
+      sessionStorage.setItem('marking.listSearch', '?scope=all&page=2')
+      try {
+        await openFile()
+        expect(screen.getByRole('link', { name: 'Все заказы' }).getAttribute('href')).toBe('/marking?scope=all&page=2')
+      } finally { sessionStorage.removeItem('marking.listSearch') }
+    })
+
     it('открывает файл по id: таблица с итогом сразу, над заголовком «Заказ на маркировку», заголовок — имя файла без расширения (полное — в подсказке), подзаголовка «лист «…» · N строк» нет', async () => {
       await openFile()
 
@@ -6362,7 +6372,74 @@ describe('MarkingPage', () => {
       expect(shownStatus()).toBe('Показано 2 из 5 строк')
     })
 
-    it('фильтр строк работает вместе: список, числа и «Показать N» — только по видимым строкам; фильтр столбца заменяет прежний на другом столбце', async () => {
+    it('фильтры разных столбцов складываются, как в Excel: окошко — только значения строк, оставшихся после остальных фильтров; чип на каждый, крестик снимает свой, «Снять фильтр» — все', async () => {
+      const { user } = await openFile()
+      // Размеры: всё, кроме «40» (строка 4) — видны строки 2, 3, 5.
+      await openFilter(user, 'Размеры')
+      await user.click(onlyAsksBox())
+      await user.click(valueBox('«40»'))
+      await user.click(showButton())
+      expect(filterChips()).toEqual(['Размеры: значение “36-40”, “36--41”, “38”'])
+
+      // Торговая марка: в списке и числах — только видимые строки (Nike в строках 2, 3; строка 4 скрыта).
+      await openFilter(user, 'Торговая марка')
+      expect(filterItems()).toEqual(['☑ «Nike» (решено) 2', '☑ «Adidas» (решено) 1'])
+      expect(showButton().textContent).toBe('Показать 3 и выделить')
+      await user.click(valueBox('«Adidas»'))
+      expect(showButton().textContent).toBe('Показать 2 и выделить')
+      await user.click(showButton())
+
+      expect(filterChips()).toEqual(['Размеры: значение “36-40”, “36--41”, “38”', 'Торговая марка: значение “Nike”'])
+      expect([filterOn('Размеры'), filterOn('Торговая марка')]).toEqual([true, true])
+      expect(visibleRows().map(([title]) => title)).toEqual(['Строка 2 в файле', 'Строка 3 в файле'])
+      expect(shownStatus()).toBe('Показано 2 из 4 строк')
+      expect(selected()).toEqual(['Торговая марка, строка 1', 'Торговая марка, строка 2'])
+
+      // Окошко «Размеры» теперь считает по строкам Nike (2, 3, 4): «38» (Adidas) в списке нет, «40» по-прежнему снято.
+      await openFilter(user, 'Размеры')
+      expect(filterItems()).toEqual(['☑ «36-40» (решено) 1', '☑ «36--41» 1', '☐ «40» (решено) 1'])
+      await user.click(within(filterDialog()).getByRole('button', { name: 'Отмена' }))
+
+      // Крестик чипа снимает только свой фильтр.
+      const chip = Array.from(document.querySelectorAll<HTMLElement>('.mk-filter-chip')).find((item) => item.textContent?.startsWith('Торговая марка'))
+      await user.click(within(chip as HTMLElement).getByRole('button', { name: 'Снять фильтр столбца' }))
+      expect(filterChips()).toEqual(['Размеры: значение “36-40”, “36--41”, “38”'])
+      expect([filterOn('Размеры'), filterOn('Торговая марка')]).toEqual([true, false])
+      expect(shownStatus()).toBe('Показано 3 из 4 строк')
+
+      // «Снять фильтр» — все фильтры столбцов.
+      await openFilter(user, 'Торговая марка')
+      await user.click(valueBox('«Nike»'))
+      await user.click(showButton())
+      expect(filterChips()).toEqual(['Размеры: значение “36-40”, “36--41”, “38”', 'Торговая марка: значение “Adidas”'])
+      expect(shownStatus()).toBe('Показано 1 из 4 строк')
+      await user.click(clearFilterButton() as HTMLElement)
+      expect(filterChips()).toEqual([])
+      expect([shownStatus(), visibleRows().length]).toEqual([null, 4])
+    })
+
+    it('отмечено всё, что осталось в списке после фильтров других столбцов, — фильтр этого столбца снимается, как «(Выделить все)» в Excel', async () => {
+      const { user } = await openFile()
+      await openFilter(user, 'Размеры')
+      await user.click(onlyAsksBox())
+      await user.click(valueBox('«40»'))
+      await user.click(showButton())
+      await openFilter(user, 'Торговая марка')
+      await user.click(valueBox('«Nike»'))
+      await user.click(showButton())
+      expect(filterChips()).toEqual(['Размеры: значение “36-40”, “36--41”, “38”', 'Торговая марка: значение “Adidas”'])
+
+      // Под Adidas — одна строка 5: в «Размерах» только «38», и он отмечен.
+      await openFilter(user, 'Размеры')
+      expect(filterItems()).toEqual(['☑ «38» (решено) 1'])
+      expect(selectAllBox().checked).toBe(true)
+      await user.click(showButton())
+
+      expect(filterChips()).toEqual(['Торговая марка: значение “Adidas”'])
+      expect(shownStatus()).toBe('Показано 1 из 4 строк')
+    })
+
+    it('фильтр строк работает вместе: список, числа и «Показать N» — только по видимым строкам; фильтр окошка заменяет фильтр решения на другом столбце', async () => {
       const { user } = await openFile()
       await openDecision(user, /^Выберите материал верха:/)
       await user.keyboard('{Escape}')
@@ -11397,6 +11474,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
       // Номер — накладной в «Приёмке», ссылка ведёт на неё.
       expect(await screen.findByRole('button', { name: /^Без логистики, накладная № 11 от / })).toBeTruthy()
       expect(within(sidePanel('Передачи')).getByRole('link', { name: 'Открыть в приёмке' }).getAttribute('href')).toBe('/marking/importer-shipments?id=11')
+      expect(['.mk-transfer-head', '.mk-transfer-to'].map((part) => sidePanel('Передачи').querySelector(part)?.textContent)).toEqual(['Накладная № 11Принято', 'Без логистики'])
       cleanup()
 
       for (const [actor, extra] of [[admin, {}], [importer, { createdBy: 7 }], [importer, { clientId: null, clientName: '' }]] as const) {
@@ -12225,12 +12303,12 @@ describe('MarkingPage: статусы строк и коды маркировк�
         await waitFor(() => expect(cards()).toHaveLength(2))
         const [system, accepted] = cards()
         expect(system.querySelector('.badge')?.textContent).toBe('Отклонено')
-        expect(system.querySelector('.mk-transfer-cargo')?.textContent).toBe('Хоргос · логистика удалена')
+        expect(system.querySelector('.mk-transfer-to')?.textContent).toBe('Хоргос · логистика удалена')
         expect(system.querySelector('.mk-transfer-note')?.textContent).toBe('Отклонила система: Логистика удалена')
         expect(system.querySelector('.mk-transfer-time')?.textContent).toMatch(/^Отправлено.+Отклонено.+/)
         expect(accepted.querySelector('.badge')?.textContent).toBe('Принято')
         // Коды и строки — только этого заказа: позиция заказа 20 не видна.
-        expect(accepted.querySelector('.mk-transfer-head')?.textContent).toBe('Карго ВостокПринято')
+        expect(['.mk-transfer-head', '.mk-transfer-to'].map((part) => accepted.querySelector(part)?.textContent)).toEqual(['Накладная № 4Принято', 'Карго Восток'])
         expect(accepted.querySelector('summary')?.textContent).toBe('1 товар, 2 кода')
         expect(transferLines(accepted)).toEqual(['Сапоги · A-1 · 36-40 · 2'])
         expect(accepted.querySelector('.mk-transfer-note')).toBeNull()
@@ -13339,8 +13417,8 @@ describe('MarkingPage: логистика (cargo)', () => {
       await waitFor(() => expect(cards()).toHaveLength(2))
       const [sent, done] = cards()
 
-      expect(sent.querySelector('.mk-transfer-cargo')?.textContent).toBe('ИП Сёмин')
-      expect(sent.querySelector('.mk-transfer-time')?.textContent).toBe(`Накладная№ 5Отправлено${dateTimeText('2026-12-15T10:00:00Z')}`)
+      expect(['.mk-transfer-bill', '.mk-transfer-to'].map((part) => sent.querySelector(part)?.textContent)).toEqual(['Накладная № 5', 'ИП Сёмин'])
+      expect(sent.querySelector('.mk-transfer-time')?.textContent).toBe(`Отправлено${dateTimeText('2026-12-15T10:00:00Z')}`)
       expect(transferLines(sent)).toHaveLength(2)
       expect(within(sent).getAllByRole('button').map((button) => button.textContent)).toEqual(['Принять'])
       expect(buttonNames(sent)).toEqual(['Принять накладную № 5'])
@@ -14135,7 +14213,7 @@ describe('MarkingPage: логистика (cargo)', () => {
       await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(cards()).toHaveLength(2))
       const times = cards().map((card) => card.querySelector('.mk-transfer-time')?.textContent)
-      expect(times[0]).toBe(`Накладная№ 5Отправлено${dateTimeText('2026-12-15T10:00:00Z')}Изменено${dateTimeText('2026-12-15T12:30:00Z')}`)
+      expect(times[0]).toBe(`Отправлено${dateTimeText('2026-12-15T10:00:00Z')}Изменено${dateTimeText('2026-12-15T12:30:00Z')}`)
       expect(times[1]).not.toContain('Изменено')
     })
   })
@@ -14239,7 +14317,7 @@ describe('MarkingPage: логистика (cargo)', () => {
     await waitFor(() => expect(cards()).toHaveLength(1))
 
     expect(stock).not.toHaveBeenCalled()
-    expect(cards()[0].querySelector('.mk-transfer-cargo')?.textContent).toBe('Карго Восток')
+    expect(cards()[0].querySelector('.mk-transfer-to')?.textContent).toBe('Карго Восток')
     expect(within(cards()[0]).queryAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Отозвать накладную № 5'])
     expect(screen.getByRole('button', { name: 'Отправить строку 2 логистике' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /импортёру$/ })).toBeNull()

@@ -15,8 +15,9 @@ export type MissingRow = { fileId: number; sourceRow: number; boxes: string[] }
 // Где сейчас принятые коды этой накладной по строке заказа: accepted — у импортёра, не в обороте; circulated — в обороте, клиенту
 // не переданы; clientWaiting — переданы и ждут приёмки клиентом; handed — у клиента. clientName — клиент заказа (не указан —
 // пусто), clientAccepts — есть кому принять (нет — переданные коды сразу «У клиента»), returned — что вернул клиент, пока эти
-// коды не переданы снова.
-export type BillProgress = { fileId: number; sourceRow: number; accepted: number; circulated: number; clientWaiting: number; handed: number; clientName: string; clientAccepts: boolean; returned: ReturnedCodes | null }
+// коды не переданы снова. clientId — клиент заказа (не указан — 0), clientBin — его ИИН/БИН из последнего акта этого импортёра
+// (нет — пусто); у старого сервера этих полей нет.
+export type BillProgress = { fileId: number; sourceRow: number; accepted: number; circulated: number; clientWaiting: number; handed: number; clientName: string; clientAccepts: boolean; returned: ReturnedCodes | null; clientId?: number; clientBin?: string }
 export type ImporterShipment = {
   id: number
   status: ShipmentStatus
@@ -31,6 +32,8 @@ export type ImporterShipment = {
   // Импортёр удалён: importerName — сохранённое имя.
   importerName: string
   importerDeleted: boolean
+  // Только импортёру: его ИИН/БИН из его последнего акта передачи; ещё не передавал и у старого сервера — поля нет.
+  importerBin?: string
   codeCount: number
   createdAt: string
   decidedAt: string | null

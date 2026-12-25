@@ -15,21 +15,29 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
-import { navigate, paths } from '@/shared/router/router'
+import { navigate, pageOf, pageParam, parseRoute, paths, useQueryParams, useSearch } from '@/shared/router/router'
 import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/shared/types/user'
 import { CargoOrders } from './CargoOrders'
 import { ClientDialog } from './ClientDialog'
 import { MarkingFileSummary, markingApi } from './markingApi'
-import { OrderScope, OrderStage, STAGE_TITLES, hasStep, orderBadge, orderDraft, orderInScope, orderMatches, orderNotes, orderStages, orderSteps, orderTakeable, pollParsing, scopeCounts, stageDetails, stepStages, turnSteps } from './markingList'
+import { OrderScope, OrderStage, STAGE_TITLES, hasStep, orderBadge, orderDraft, orderInScope, orderMatches, orderNotes, orderStages, orderSteps, orderTakeable, pollParsing, rememberList, scopeCounts, stageDetails, stepStages, turnSteps } from './markingList'
 import '@/shared/styles/drawer.css'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 
 // PAGE_SIZE, createdText, percent и Pager — общие с «Приёмкой» (AcceptancePage), Stages и stageTitle — со списком логиста (CargoOrders).
 export const PAGE_SIZE = 25
+const SCOPES: OrderScope[] = ['mine', 'free', 'all']
 
 // Маркировки: логистике (cargo) — свой список (CargoOrders), остальным — OrdersPage.
 export function MarkingListPage(props: { user: User; onLogout: () => void }) {
+  // Выбор в списке живёт в адресе (useQueryParams); адрес запоминается — «Все заказы» из заказа вернёт сюда же (listPath).
+  // Адрес уже другой (открывают заказ) — это не выбор в списке, запоминать нечего.
+  const search = useSearch()
+  useEffect(() => {
+    const route = parseRoute(window.location.pathname)
+    if (route?.page === 'marking' && route.fileId === null) rememberList(search)
+  }, [search])
   return onlyShipments(props.user) ? <CargoOrders {...props} /> : <OrdersPage {...props} />
 }
 
@@ -42,7 +50,13 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   // Столбец «Импортёр» — ещё и у поставщика (импортёра он выбирает при создании заказа) и клиента: просто название.
   const showImporter = staff || user.role === 'supplier' || user.role === 'client'
   const [items, setItems] = useState<MarkingFileSummary[]>([])
-  const [scope, setScope] = useState<OrderScope>(admin ? 'all' : 'mine')
+  // Чьи заказы (?scope=), плашка «Ваш ход» (?step= — имя шага; пусто — все заказы списка), поиск (?q=) и страница (?page=) —
+  // в адресе: переживают обновление страницы.
+  const [params, setParams] = useQueryParams()
+  const scope: OrderScope = SCOPES.find((value) => value === params.get('scope')) ?? (admin ? 'all' : 'mine')
+  const query = params.get('q') ?? ''
+  const step = params.get('step') ?? ''
+  const page = pageOf(params)
   // Импортеры для выбора у администратора; null — ещё не пришли или запрос упал (тогда просто имя).
   const [importers, setImporters] = useState<Employee[] | null>(null)
   // Заказ, который сейчас берут, закрепляют или освобождают (0 — нет).
@@ -51,10 +65,6 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   // Не пришёл список и ошибка разбора — сообщения под шапкой; ошибка удаления — тостом.
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
-  const [query, setQuery] = useState('')
-  // Выбранная плашка «Ваш ход» (имя шага); пусто — все заказы списка.
-  const [step, setStep] = useState('')
-  const [page, setPage] = useState(1)
   // Имя файла, который сейчас загружается; пусто — загрузки нет.
   const [uploading, setUploading] = useState('')
   const [parseError, setParseError] = useState('')
@@ -105,7 +115,9 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
     try {
       await markingApi.createFile(upload, { clientId, importerId })
       if (!opened.current) return
-      setStep(''); setQuery(''); setPage(1); setScope((was) => was === 'free' ? 'mine' : was)
+      // Список могли сменить, пока файл загружался, — смотрим адрес, а не значение на момент выбора файла.
+      const now = new URLSearchParams(window.location.search).get('scope') ?? ''
+      setParams({ step: '', q: '', page: '', scope: now === 'free' ? 'mine' : now })
       await load()
     } catch (reason) {
       setParseError(errorMessage(reason))
@@ -149,8 +161,10 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const turn = turnSteps(scoped, user)
   // Выбранный шаг — пока он есть в списке: сделан последний заказ с ним — фильтр снимается сам.
   const activeStep = turn.some((item) => item.name === step) ? step : ''
-  // …и сам не возвращается, когда шаг появится снова (другой список, новый заказ): выбор забывается.
-  if (step && !activeStep) setStep('')
+  // …и сам не возвращается, когда шаг появится снова (другой список, новый заказ): выбор забывается и в адресе. Пока список
+  // не пришёл, шаг из адреса не трогаем: после обновления страницы он ещё найдётся.
+  const staleStep = step !== '' && !activeStep && !loading && !loadError
+  useEffect(() => { if (staleStep) setParams({ step: '' }) }, [staleStep])
   // Свободные заказы — тоже ход: плашка открывает их список.
   const freeTurn = staff && scope !== 'free' && scopes.free > 0
   const visible = scoped.filter((item) => (!activeStep || hasStep(item, user, activeStep)) && orderMatches(item, query))
@@ -215,7 +229,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
               {/* Чьи заказы в таблице (поле — только у администратора и импортёра); «Ваш ход» — что в них делать зрителю:
                   слова и цвет те же, что у плашек «Внимание» и жёлтых ячеек этапов, нажатая плашка оставляет в таблице
                   заказы с этим шагом. */}
-              {staff && <select className="mkl-scope" aria-label="Список заказов" value={scope} onChange={(event) => { setScope(event.target.value as OrderScope); setPage(1) }}>
+              {staff && <select className="mkl-scope" aria-label="Список заказов" value={scope} onChange={(event) => setParams({ scope: event.target.value, page: '' })}>
                 <option value="mine">Мои заказы</option>
                 <option value="free">Свободные</option>
                 <option value="all">Все заказы</option>
@@ -225,11 +239,11 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
                 {turn.length === 0 && !freeTurn ? <span className="mkl-turn-none">Здесь от вас ничего не нужно</span> : <>
                   <b>Ваш ход</b>
                   {turn.map((item) => <button key={item.name} type="button" className={item.name === activeStep ? 'chip-button warn active' : 'chip-button warn'} aria-pressed={item.name === activeStep}
-                    onClick={() => { setStep(item.name === activeStep ? '' : item.name); setPage(1) }}>{item.name}: {item.count}</button>)}
-                  {freeTurn && <button type="button" className="chip-button warn" onClick={() => { setScope('free'); setStep(''); setPage(1) }}>Свободные заказы: {scopes.free}</button>}
+                    onClick={() => setParams({ step: item.name === activeStep ? '' : item.name, page: '' })}>{item.name}: {item.count}</button>)}
+                  {freeTurn && <button type="button" className="chip-button warn" onClick={() => setParams({ scope: 'free', step: '', page: '' })}>Свободные заказы: {scopes.free}</button>}
                 </>}
               </div>}
-              <SearchField className="mkl-search" value={query} onChange={(value) => { setQuery(value); setPage(1) }} label="Поиск заказов" placeholder="Клиент или имя файла" />
+              <SearchField className="mkl-search" value={query} onChange={(value) => setParams({ q: value, page: '' })} label="Поиск заказов" placeholder="Клиент или имя файла" />
             </div>
             <div className={loading ? 'dir-table-wrap dir-loading' : 'dir-table-wrap'}>
               <table className={`sheet dir-table tall mkl-table mkl-orders${showImporter && !staff ? ' mkl-importer-text' : ''}`}>
@@ -281,7 +295,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
             </div>
             <div className="mkl-foot">
               <span className="mkl-shown">Показано <b>{shown.length}</b> из {visible.length}</span>
-              <Pager page={current} pages={pages} onPage={setPage} />
+              <Pager page={current} pages={pages} onPage={(next) => setParams({ page: pageParam(next) })} />
             </div>
           </section>
         </>}

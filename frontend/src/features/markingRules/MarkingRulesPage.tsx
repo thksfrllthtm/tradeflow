@@ -10,7 +10,8 @@ import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { formatRuDate } from '@/shared/lib/dates'
 import { errorMessage } from '@/shared/lib/errorMessage'
-import { BeforeNavigate, beforeNavigateEvent, paths } from '@/shared/router/router'
+import { listPath } from '@/features/marking/markingList'
+import { BeforeNavigate, beforeNavigateEvent } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { RuleGroup, RuleProfile, Rules, markingRulesApi } from './markingRulesApi'
 import '@/shared/styles/list-page.css'
@@ -184,7 +185,7 @@ export function MarkingRulesPage({ user, onLogout }: { user: User; onLogout: () 
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="marking" onLogout={onLogout} />
     <section className="directory-page">
-      <PageHead title="Правила маркировок" back={<BackLink href={paths.marking()}>Маркировки</BackLink>}
+      <PageHead title="Правила маркировок" back={<BackLink href={listPath()}>Маркировки</BackLink>}
         actions={<Button className="with-icon" icon={<SaveIcon />} onClick={() => void save()} loading={saving} loadingText="Сохраняем…" disabled={!dirty}>Сохранить</Button>} />
       {error && <Alert onClose={() => setError('')}>{error}</Alert>}
       {notice && <Toast tone="ok" onClose={() => setNotice('')}>{notice}</Toast>}
