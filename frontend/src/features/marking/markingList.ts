@@ -160,14 +160,15 @@ export type Viewer = Pick<User, 'id' | 'role'>
 
 // Поля заказа для orderSteps: строка списка или заказ страницы (ей необязательные поля известны не все: нет — 0 и false).
 type Stepped = Order & Pick<MarkingFileSummary, 'ask' | 'remarks' | 'createdBy' | 'clientId' | 'importerId' | 'marksOpened' | 'clientNoLogin'>
-  & Partial<Pick<MarkingFileSummary, 'importerWaiting' | 'toCirculate' | 'toHand' | 'importerActs' | 'clientWaiting' | 'checked'>>
+  & Partial<Pick<MarkingFileSummary, 'importerWaiting' | 'toCirculate' | 'toHand' | 'importerActs' | 'clientWaiting' | 'checked' | 'editAsked' | 'editOpen' | 'rowsAsked'>>
 
-// Может ли зритель править таблицу (и ответить на вопросы): клиент и поставщик — свой неотправленный, импортёр — свой или
-// взятый и отправленный, прочие — свой, администратор — любой; пока файл обрабатывается (parsing) — никто.
-function canEdit(item: Pick<Stepped, 'createdBy' | 'importerId' | 'sent' | 'parsing'>, { id, role }: Viewer): boolean {
+// Может ли зритель править таблицу (и ответить на вопросы): клиент и поставщик — свой неотправленный, а отправленный —
+// пока в нём есть строки, открытые им для правки (editOpen); импортёр — свой или взятый и отправленный, прочие — свой,
+// администратор — любой; пока файл обрабатывается (parsing) — никто.
+function canEdit(item: Pick<Stepped, 'createdBy' | 'importerId' | 'sent' | 'parsing' | 'editOpen'>, { id, role }: Viewer): boolean {
   if (item.parsing) return false
   const author = item.createdBy === id
-  if (role === 'client' || role === 'supplier') return author && item.sent === 0
+  if (role === 'client' || role === 'supplier') return author && (item.sent === 0 || (item.editOpen ?? 0) > 0)
   return role === 'admin' || author || role === 'importer' && item.importerId === id && item.sent > 0
 }
 
@@ -185,6 +186,13 @@ export function orderSteps(item: Stepped, viewer: Viewer): { label: string; tip?
   const owner = viewer.role === 'client' || viewer.role === 'supplier', edits = canEdit(item, viewer)
   if (edits) steps.push(...orderAttention({ ...item, aiSkipped: false }))
   if (item.createdBy === viewer.id && orderReturned(item)) steps.push({ label: 'Исправьте и отправьте снова' })
+  // Правка после кодов: владельцу — строки, которые ему открыли; тому, кто ведёт заказ (импортёр или администратор), —
+  // просьбы владельца изменить строку и добавить строки.
+  if (owner && item.createdBy === viewer.id && (item.editOpen ?? 0) > 0) steps.push({ label: `Измените строку: ${item.editOpen}` })
+  if (edits && (viewer.role === 'admin' || viewer.role === 'importer')) {
+    if ((item.editAsked ?? 0) > 0) steps.push({ label: `Разрешите правку: ${item.editAsked}` })
+    if ((item.rowsAsked ?? 0) > 0) steps.push({ label: `Просят добавить строки: ${item.rowsAsked}` })
+  }
   // Свой черновик без вопросов и замечаний: осталось проверить таблицу (непроверенную сервер на модерацию не примет) и
   // отправить на модерацию — клиент и поставщик кнопкой заказа, модератор из меню «⋯». Администратор и импортёр свой заказ
   // на модерацию не отправляют: маркировки получают сами.

@@ -44,13 +44,15 @@ var dataURLPrefixes = map[string]string{
 
 var contentTypes = map[string]string{"jpg": "image/jpeg", "png": "image/png"}
 
-// Исходные Excel раздела «Маркировки» лежат в том же бакете под ключом marking/<id файла>-<случайное>.<xlsx|xls>.
-// Это не фото: keyPattern их не пропускает, поэтому /api/photos их не отдаёт, а сборка мусора фото не удаляет.
+// Исходные Excel раздела «Маркировки» и фото строк, добавленных в заказ на сайте, лежат в том же бакете под ключом
+// marking/<id файла>-<случайное>.<xlsx|xls|jpg|png>. Это не фото товаров: keyPattern их не пропускает, поэтому /api/photos их не отдаёт, а сборка мусора фото не удаляет.
 var (
-	markingKeyPattern = regexp.MustCompile(`^marking/[0-9]+-[0-9a-f]{32}\.(xlsx|xls)$`)
+	markingKeyPattern = regexp.MustCompile(`^marking/[0-9]+-[0-9a-f]{32}\.(xlsx|xls|jpg|png)$`)
 	markingTypes      = map[string]string{
 		".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 		".xls":  "application/vnd.ms-excel",
+		".jpg":  contentTypes["jpg"],
+		".png":  contentTypes["png"],
 	}
 )
 
@@ -194,9 +196,9 @@ func IsMarkingKey(key string) bool {
 	return markingKeyPattern.MatchString(key)
 }
 
-// PutMarkingSource сохраняет исходный Excel файла маркировок id (body длиной size байт пишется потоком) и возвращает
+// PutMarkingSource сохраняет исходный Excel файла маркировок id или фото его добавленной строки (body длиной size байт пишется потоком) и возвращает
 // его ключ: marking/<id>-<32 случайных hex>.<расширение fileName> — непредсказуемый. Выключенное хранилище — "" без
-// ошибки; не .xlsx и не .xls — ошибка.
+// ошибки; не .xlsx, .xls, .jpg и .png — ошибка.
 func (s *Store) PutMarkingSource(ctx context.Context, id int64, fileName string, body io.Reader, size int64) (string, error) {
 	if !s.Enabled() {
 		return "", nil
@@ -204,7 +206,7 @@ func (s *Store) PutMarkingSource(ctx context.Context, id int64, fileName string,
 	ext := strings.ToLower(path.Ext(fileName))
 	contentType, ok := markingTypes[ext]
 	if !ok {
-		return "", fmt.Errorf("photo store: not an Excel file %q", fileName)
+		return "", fmt.Errorf("photo store: unsupported marking file %q", fileName)
 	}
 	key := fmt.Sprintf("marking/%d-%s%s", id, hex.EncodeToString(randomBytes(16)), ext)
 	if err := s.backend.put(ctx, key, body, size, contentType); err != nil {
@@ -213,7 +215,7 @@ func (s *Store) PutMarkingSource(ctx context.Context, id int64, fileName string,
 	return key, nil
 }
 
-// MarkingSourceFile — исходный Excel по ключу из PutMarkingSource, скачанный потоком во временный файл (os.TempDir),
+// MarkingSourceFile — исходный Excel (или фото строки) по ключу из PutMarkingSource, скачанный потоком во временный файл (os.TempDir),
 // чтобы не держать весь файл в памяти. release закрывает и удаляет файл — вызывать обязательно, когда source больше не
 // нужен. Нет, ключ чужой или хранилище выключено — ErrNotFound; при ошибке временного файла не остаётся.
 func (s *Store) MarkingSourceFile(ctx context.Context, key string) (source io.ReaderAt, size int64, release func(), err error) {

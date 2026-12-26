@@ -189,7 +189,8 @@ func TestSaveChangesMerge(t *testing.T) {
 
 // Таблица целиком (SaveFile) с правкой строки 2, а во время записи со строки 1 сняли «Получена» и поставили наименование:
 // повтор пишет снятый статус, а не прочитанный раньше; клиент сохраняет и новое наименование. Заказ меняют три раза
-// подряд — ConflictError. Правка самой строки с кодами — ConflictError, ничего не записано: строка закрыта.
+// подряд — ConflictError. Правка самой строки с кодами — ConflictError, ничего не записано: строка закрыта. Маркировки клиенту
+// не открыты — в ответе ему строка «на обработке», без кодов, отметки и коробки, а сохранено всё.
 func TestSaveFileStageRace(t *testing.T) {
 	received := shoeRow(1, nil)
 	received.Stage, received.Marks, received.BoxNo, received.Applied = StageReceived, 10, 7, true
@@ -233,12 +234,19 @@ func TestSaveFileStageRace(t *testing.T) {
 					name = "Ботинки"
 				}
 			}
-			for _, rows := range [][]Row{got, stored} {
-				if row := rows[0]; row.Stage != stage || row.Marks != marks || row.Applied != (races == 0) || row.BoxNo != 7 ||
+			check := func(where string, rows []Row, stage string, marks int, applied bool, boxNo int64) {
+				t.Helper()
+				if row := rows[0]; row.Stage != stage || row.Marks != marks || row.Applied != applied || row.BoxNo != boxNo ||
 					rows[1].Cells["color"].Value != "Белый" || row.Cells[nameField].Value != name {
-					t.Errorf("клиент %v, гонок %d: статус %q, кодов %d, нанесены %v, коробка %d, цвет строки 2 %q, наименование %q", client, races, row.Stage, row.Marks,
+					t.Errorf("%s, клиент %v, гонок %d: статус %q, кодов %d, нанесены %v, коробка %d, цвет строки 2 %q, наименование %q", where, client, races, row.Stage, row.Marks,
 						row.Applied, row.BoxNo, rows[1].Cells["color"].Value, row.Cells[nameField].Value)
 				}
+			}
+			check("сохранено", stored, stage, marks, races == 0, 7)
+			if client {
+				check("ответ", got, StageProcessing, 0, false, 0)
+			} else {
+				check("ответ", got, stage, marks, races == 0, 7)
 			}
 		}
 	}

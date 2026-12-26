@@ -1,10 +1,10 @@
 import { Fragment, KeyboardEvent, MouseEvent, ReactNode, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
-import { Button, IconButton } from '@/shared/components/Button/Button'
+import { Button, FileButton, IconButton } from '@/shared/components/Button/Button'
 import { NOTHING_FOUND_SHORT } from '@/shared/components/EmptyState/EmptyState'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
-import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, CopyIcon, DownloadIcon, EditIcon, ExternalIcon, FilterIcon, InfoIcon, MoreIcon, RedoIcon, SearchIcon, ShieldIcon, BanIcon, BarcodeCheckIcon, BarcodeIcon, BoxIcon, PlayIcon, SaveIcon, TrashIcon, TruckIcon, UndoIcon } from '@/shared/components/icons'
+import { ArrowLeftIcon, ArrowRightIcon, CameraIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, CopyIcon, DownloadIcon, EditIcon, ExternalIcon, FilterIcon, InfoIcon, MoreIcon, PlusIcon, RedoIcon, SearchIcon, ShieldIcon, BanIcon, BarcodeCheckIcon, BarcodeIcon, BoxIcon, PlayIcon, SaveIcon, TrashIcon, TruckIcon, UndoIcon } from '@/shared/components/icons'
 import { Modal } from '@/shared/components/Modal/Modal'
 import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Menu, MenuItem, Popover, usePopover } from '@/shared/components/Popover/Popover'
@@ -23,7 +23,7 @@ import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/sh
 import { AcceptBillDialog } from './AcceptBillDialog'
 import { ClientDialog } from './ClientDialog'
 import { CodePath, MarkingAI, MarkingCell, MarkingCheck, MarkingClient, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingRuleValues, MarkingStage, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, HintLine, RemarkGroup, RowFilter, RowReject, RowStage, applyToRows, askByField, askGroups, cellHelp, cellHint, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, fullSizes, groupRemarks, initialFields, isByRule, isGreenFix, lockedChange, matchesColumnFilter, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, selectOptions, sourceKey, stepAsk, toClipboardText, upperFirst, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
+import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, HintLine, RemarkGroup, RowFilter, RowReject, RowStage, applyToRows, askByField, askGroups, cellHelp, cellHint, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, fullSizes, groupRemarks, initialFields, isByRule, isGreenFix, lockedChange, matchesColumnFilter, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, sameEdit, selectOptions, sourceKey, stepAsk, toClipboardText, upperFirst, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
 import { MarkingPath, type PathItem } from './MarkingPath'
 import { RuleChoices, SizeLinesEditor } from './RuleEditor'
 import { SizeLine, ruleEdit, fillRule, linesText, openLines, ruleChoices, ruleFillable, sameByRule, textFor } from './ruleFill'
@@ -76,7 +76,7 @@ const sameCell = (a: MarkingCell | undefined, b: MarkingCell | undefined) => a =
 const sameCells = (a: MarkingRow, b: MarkingRow) => a.cells === b.cells
   || Object.keys(a.cells).length === Object.keys(b.cells).length && Object.keys(a.cells).every((key) => sameCell(a.cells[key], b.cells[key]))
 const sameRow = (a: MarkingRow, b: MarkingRow) => sameCells(a, b) && (a.stage ?? '') === (b.stage ?? '') && (a.stageNote ?? '') === (b.stageNote ?? '')
-  && (a.marks ?? 0) === (b.marks ?? 0) && (a.boxNo ?? 0) === (b.boxNo ?? 0) && Boolean(a.applied) === Boolean(b.applied) && Boolean(a.locked) === Boolean(b.locked)
+  && (a.marks ?? 0) === (b.marks ?? 0) && (a.boxNo ?? 0) === (b.boxNo ?? 0) && Boolean(a.applied) === Boolean(b.applied) && Boolean(a.locked) === Boolean(b.locked) && sameEdit(a, b)
 const byNo = (rows: MarkingRow[]) => new Map(rows.map((row) => [row.sourceRow, row]))
 // Строки added — на свои места: таблица идёт по номерам строк файла.
 const withRows = (rows: MarkingRow[], added: MarkingRow[]) => added.length === 0 ? rows : [...rows, ...added].sort((a, b) => a.sourceRow - b.sourceRow)
@@ -127,11 +127,12 @@ function applyStep(rows: MarkingRow[], { from, to }: HistoryEntry): MarkingRow[]
 }
 
 // Ячейки столбца с тем же текстом из файла (и скрытые фильтром). У «Наименования» (name) текста из файла нет ни в одной
-// строке — только сама ячейка: иначе вписанное в одну строку разошлось бы по всему столбцу.
+// строке — только сама ячейка: иначе вписанное в одну строку разошлось бы по всему столбцу. У добавленной вручную строки его тоже
+// нет: она сама по себе и к чужим пустым ячейкам не относится.
 const sameIndexes = (table: MarkingResult, cell: { index: number; key: string }) => {
-  if (cell.key === 'name') return [cell.index]
+  if (cell.key === 'name' || table.rows[cell.index]?.added) return [cell.index]
   const text = sourceKey(table.rows[cell.index]?.cells[cell.key]?.source ?? '')
-  return table.rows.flatMap((row, index) => row.cells[cell.key] && sourceKey(row.cells[cell.key].source) === text ? [index] : [])
+  return table.rows.flatMap((row, index) => row.cells[cell.key] && !row.added && sourceKey(row.cells[cell.key].source) === text ? [index] : [])
 }
 // Вкладка боковой панели.
 type Panel = 'ask' | 'row' | 'remarks' | 'transfers'
@@ -150,6 +151,10 @@ const STOCK_FAILED = 'Не удалось загрузить ваши коды: 
 const ACCEPT_FIRST = 'Сначала примите или отклоните все накладные заказа'
 // Почему строку, коды которой ушли логистике, не удалить и её статус не сменить (сервер ответит 409).
 const SHIPPED = 'Коды строки уже отправлены'
+// Почему владельцу отправленного заказа закрыта строка без кодов, пока он правит открытые ему.
+const MODERATED = 'Строка на модерации: менять можно только строки на правке'
+// Самое большое фото строки (сервер больше не примет).
+const PHOTO_LIMIT = 10 * 1024 * 1024
 // Кому открываются маркировки и кому возвращают заказ.
 const WHO = {
   client: { nom: 'Клиент', gen: 'клиента', dat: 'клиенту' },
@@ -203,8 +208,6 @@ function useEvent<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) =
   return useCallback((...args: A) => ref.current(...args), [])
 }
 
-// Решений во вкладке «Вопросы» (пунктов панели) в таблице.
-const decisionsIn = (table: MarkingResult) => countDecisions(panelItems(table, askGroups(table)))
 // Свёрнутая карточка вкладки «Вопросы» показывает столько пунктов.
 const ASK_FOLD = 4
 // Первая буква строчной для середины фразы; аббревиатуры («ПУ — это…») не трогаем.
@@ -213,9 +216,10 @@ const lowerFirst = (text: string) => /^\p{Lu}(?!\p{Lu})/u.test(text) ? text.char
 // Счётчики таблицы — на правку (result) и список замечаний, а не на каждую перерисовку: группы вопросов (askGroups),
 // карточки вкладки «Вопросы» и число решений в них (cards, decisions), вопросы по
 // столбцам (askIn; каждая ячейка-вопрос — ровно в одном решении), вопросы полей сайта, статусы ячеек, строки фильтров
-// (rows) и самый длинный текст ячейки столбца в символах (widths — ширина столбца не зависит от окна строк).
-function tableStats(result: MarkingResult, remarkRows: ReadonlySet<number>) {
-  const askList = askGroups(result)
+// (rows) и самый длинный текст ячейки столбца в символах (widths — ширина столбца не зависит от окна строк). asks — таблица, вопросы
+// которой в счёт (asksOf страницы).
+function tableStats(result: MarkingResult, asks: MarkingResult, remarkRows: ReadonlySet<number>) {
+  const askList = askGroups(asks)
   const askIn = new Map<string, number>()
   for (const group of askList) askIn.set(group.field, (askIn.get(group.field) ?? 0) + group.indexes.length)
   const rule = new Set(result.fields.filter((field) => field.rule).map((field) => field.key))
@@ -223,8 +227,8 @@ function tableStats(result: MarkingResult, remarkRows: ReadonlySet<number>) {
   for (const [key, count] of askIn) if (!rule.has(key)) siteAskCount += count
   const rows = Object.fromEntries(ROW_FILTERS.map((filter) => [filter, 0])) as Record<RowFilter, number>
   const widths = new Map<string, number>()
-  for (const row of result.rows) {
-    for (const filter of ROW_FILTERS) if (rowMatches(row, filter, remarkRows)) rows[filter]++
+  for (const [at, row] of result.rows.entries()) {
+    for (const filter of ROW_FILTERS) if (rowMatches(filter === 'ask' ? asks.rows[at] : row, filter, remarkRows)) rows[filter]++
     for (const key in row.cells) {
       const cell = row.cells[key]
       // Пустая — подсказка «выберите» / «укажите» или прочерк.
@@ -257,7 +261,26 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const foreign = client && result !== null && result.createdBy !== user.id
   // ИИ ещё подбирает значения (файл обрабатывается): до конца заказ всем только для просмотра (сервер отвечает 409).
   const processing = Boolean(result?.parsing)
-  const readOnly = client && Boolean(result?.sent) || foreign || locked || cargo || processing
+  // Свой отправленный заказ клиента или поставщика (sentOwn): изменить строку с кодами и добавить строки он просит у импортёра
+  // (asker). Есть строки, открытые ему для правки (edit 'open'), — страница не «только чтение» (reworking): правит и снова
+  // отправляет на модерацию только их, остальные строки закрыты (locked — и у строк без кодов).
+  const sentOwn = (file: MarkingFile) => client && file.clientOrder && file.sent && file.createdBy === user.id
+  const inRework = (file: MarkingFile) => sentOwn(file) && file.rows.some((row) => row.edit === 'open')
+  const asker = result !== null && !processing && sentOwn(result)
+  const reworking = asker && inRework(result)
+  // Строки, вопросы которых не в счёт: владельцу в правке открытых строк — закрытые, сотруднику — открытые владельцу (edit
+  // 'open'): на них отвечает он.
+  const askless = (table: MarkingFile): (row: MarkingRow) => boolean => inRework(table) ? (row) => Boolean(row.locked) : (row) => !client && row.edit === 'open'
+  // Таблица, вопросы которой в счёт: такие строки — без ячеек (номера строк те же).
+  function asksOf(table: MarkingFile): MarkingFile {
+    const skip = askless(table)
+    return table.rows.some(skip) ? { ...table, rows: table.rows.map((row) => skip(row) ? { ...row, cells: {} } : row) } : table
+  }
+  // Подходит ли строка таблицы table под фильтр строк (rowMatches; «С вопросами» — только вопросы в счёт).
+  const fitsRows = (table: MarkingFile, row: MarkingRow, by: RowFilter, remarkRows: ReadonlySet<number>) => !(by === 'ask' && askless(table)(row)) && rowMatches(row, by, remarkRows)
+  // Решений во вкладке «Вопросы» (пунктов панели) в таблице.
+  const decisionsIn = (table: MarkingFile) => countDecisions(panelItems(table, askGroups(asksOf(table))))
+  const readOnly = client && Boolean(result?.sent) && !reworking || foreign || locked || cargo || processing
   // Клиент заказа, который создал сотрудник, сам войти не может (clientNoLogin): открытые маркировки наносит и отправляет за
   // него сотрудник — администратор или автор заказа. Импортёр, который чужой заказ только ведёт (обрабатывает), с кодами в нём не
   // действует: не наносит, не отправляет, вкладки «Передачи» у него нет (сервер отвечает 403). В заказе, который импортёр создал
@@ -276,6 +299,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const unlockHow = `${client ? 'Попросите импортёра снять' : 'Сначала снимите'} статус «Получена»`
   const codesNote = `коды уже выданы, поэтому строка не меняется. ${unlockHow}`
   const noDelete = `Коды уже выданы: строку не удалить. ${unlockHow}`
+  // Строка закрыта не кодами, а модерацией (только пока владелец правит открытые ему строки).
+  const moderated = (row: MarkingRow) => reworking && Boolean(row.locked) && !row.marks
+  const noDeleteOf = (row: MarkingRow) => shippedRows.has(row.sourceRow) ? SHIPPED : moderated(row) ? MODERATED : noDelete
   // Значения списков полей добавляют, переименовывают и удаляют в окошке ячейки импортер и администратор.
   const manageLists = importer || isAdmin(user)
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'notFound' | 'error'>('loading')
@@ -295,6 +321,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [staging, setStaging] = useState<'rows' | 'all' | null>(null)
   // Окошко причины для «Отклонена…» и окошко кодов строки (index — номер в result.rows).
   const [rejecting, setRejecting] = useState(false)
+  // Окошко причины «Отказать»: в правке строки (номер строки файла) или в добавлении строк ('rows').
+  const [refusing, setRefusing] = useState<number | 'rows' | null>(null)
   const [marksOf, setMarksOf] = useState<{ index: number; sourceRow: number } | null>(null)
   // Окно «Отправить логистике» (строки и сколько их кодов уйдёт) и отметка «Коды нанесены», которая идёт сейчас
   // (номер строки файла, 'picked' — отмеченные строки или 'all' — все строки заказа, кнопка шапки одна; пока идёт — кнопки отметки недоступны у всех строк).
@@ -422,6 +450,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const rowsPop = usePopover()
   // Меню «Статус» у выбранных строк.
   const stagePop = usePopover()
+  // «+» в шапке «Операций» у владельца отправленного заказа: сколько строк попросить.
+  const addPop = usePopover()
   const confirm = useConfirm()
   // Подсвеченная ячейка (`${index}|${key}`) после перехода из замечания; снимается через FLASH_MS.
   const [flash, setFlash] = useState('')
@@ -483,8 +513,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     history.current = { past: [], future: [] }
     window.clearTimeout(flashTimer.current); setFlash('')
     // Файл открывается со всеми столбцами; «только с вопросами» — по кнопке в нижней строке.
-    const nextFields = initialFields(next)
-    const asked = askByField(next).length > 0
+    const nextFields = initialFields(asksOf(next))
+    const asked = askByField(asksOf(next)).length > 0
     setAskFields(nextFields); setHadAsks(asked)
     if (!keepCols) setCols('all')
     else if (!asked || nextFields.length >= next.fields.length) setCols('all')
@@ -519,6 +549,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [photos, setPhotos] = useState<Record<string, string>>({})
   const [photosLoading, setPhotosLoading] = useState(true)
   const [photo, setPhoto] = useState('')
+  // Идёт загрузка фото добавленной строки (номер строки файла).
+  const [uploading, setUploading] = useState<number | null>(null)
   const sheet = result ? result.sheet : null
   useEffect(() => {
     setPhotos({}); setPhotosLoading(true)
@@ -527,7 +559,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     markingApi.photos(fileId).then((next) => { if (current) setPhotos(next) }, () => {}).finally(() => { if (current) setPhotosLoading(false) })
     return () => { current = false }
   }, [fileId, sheet])
-  const hasPhotos = Object.keys(photos).length > 0
+  const hasPhotos = Object.keys(photos).length > 0 || Boolean(result?.rows.some((row) => row.added))
+  // Фото добавленной строки (в Excel её нет) загружает тот, кто сейчас может править строку.
+  const photoEdit = (row: MarkingRow) => Boolean(row.added) && !readOnly && !row.locked
 
   // Отправить несохранённое сейчас и дождаться ответа; true — на сервере всё, что есть в таблице.
   function flush(): Promise<boolean> {
@@ -550,8 +584,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           if (current && current.sheet === body.sheet) {
             const was = marksReady(current, base.current)
             base.current = saved?.rows?.length ? saved.rows : body.rows
-            // Удалили последнюю строку без решения или последнюю с маркировкой, вернули строку отменой — сервер открыл или закрыл
-            // маркировки, а в этом ответе этого нет. Готовность прежняя — не читаем: у открытого заказа, чьего клиента удалили,
+            // Удалили последнюю строку без решения — сервер открыл маркировки клиенту (закрывает он их, только когда кодов в заказе не
+            // осталось вовсе), а в этом ответе этого нет. Готовность прежняя — не читаем: у открытого заказа, чьего клиента удалили,
             // она не сошлась бы с marksOpenedAt после каждого сохранения.
             const ready = marksReady(current, base.current)
             if (!client && !cargo && ready !== was && ready !== (current.marksOpenedAt !== null)) void syncOpened()
@@ -668,7 +702,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Действие меняет или удаляет строку с выданными кодами — не выполняется целиком: ошибка и true.
   function blockedByCodes(next: MarkingFile): boolean {
     const at = latest.current ? lockedChange(latest.current.rows, next.rows) : -1
-    if (at >= 0) setError(`Строка ${at + 1}: ${codesNote}`)
+    if (at >= 0) setError(moderated(latest.current!.rows[at]) ? MODERATED.replace('Строка', `Строка ${at + 1}`) : `Строка ${at + 1}: ${codesNote}`)
     return at >= 0
   }
 
@@ -742,15 +776,25 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { setError(errorMessage(reason)) } finally { setApplying(false) }
   }
 
-  // Статус строк (сотрудник): rows — выбранные галочками (sourceRow) или all — «Отправить на получение маркировки». Как
-  // «Заполнить по правилу»: дослать правки, ответ — файл целиком (выбор строк и история отмен сбрасываются).
-  async function setStage(body: { rows?: number[]; all?: boolean; stage: MarkingStage | ''; note?: string }) {
-    setStaging(body.all ? 'all' : 'rows'); setError(''); setEditing(null)
+  // Статус строк, просьбы изменить и добавить строки и ответы на них. Как «Заполнить по правилу»: дослать правки, ответ — файл
+  // целиком (выбор строк и история отмен сбрасываются). true — получилось.
+  async function runOrder(action: () => Promise<MarkingFile>, what: 'rows' | 'all' = 'rows'): Promise<boolean> {
+    setStaging(what); setError(''); setEditing(null)
     try {
-      if (!(await flush())) return
-      const next = await markingApi.setStages(fileId, body)
-      show(next, true); setSave({ state: 'idle' })
-    } catch (reason) { setError(errorMessage(reason)) } finally { setStaging(null) }
+      if (!(await flush())) return false
+      show(await action(), true); setSave({ state: 'idle' })
+      return true
+    } catch (reason) { setError(errorMessage(reason)); return false } finally { setStaging(null) }
+  }
+  // Статус строк (сотрудник): rows — выбранные галочками (sourceRow) или all — «Отправить на получение маркировки».
+  const setStage = (body: { rows?: number[]; all?: boolean; stage: MarkingStage | ''; note?: string }) => runOrder(() => markingApi.setStages(fileId, body), body.all ? 'all' : 'rows')
+
+  // «+» у того, кто правит заказ сам: пустая строка в конце таблицы, переход к ней.
+  async function addRow() {
+    if (!(await runOrder(() => markingApi.addRow(fileId)))) return
+    const index = (latest.current?.rows.length ?? 0) - 1
+    const key = latest.current?.fields.find((field) => latest.current?.rows[index]?.cells[field.key])?.key
+    if (key) setTarget({ index, key, move: true })
   }
 
   // Статус отмеченных строк («Статус» в шапке), кроме «Получена» (у получивших коды она ничего не меняет): есть коды — они сотрутся,
@@ -829,14 +873,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // вопросов не осталось — как без фильтра, а после последнего вопроса ручной фильтр не снимается.
   function afterAnswer(from: CellRef, wasAsk: boolean) {
     const table = latest.current
-    let at = wasAsk && table ? stepAsk(table, from, 1) : null
-    if (at && table && manualFilter) {
+    const asks = table && asksOf(table)
+    let at = wasAsk && asks ? stepAsk(asks, from, 1) : null
+    if (at && table && asks && manualFilter) {
       // ponytail: stepAsk по кругу до видимого — O(вопросов × ячеек); на тысячах вопросов — один проход по видимым строкам.
       const seen = new Set<string>()
       let next: CellRef | null = at
       while (next && !visible(table.rows[next.index], filter) && !seen.has(`${next.index}|${next.key}`)) {
         seen.add(`${next.index}|${next.key}`)
-        next = stepAsk(table, next, 1)
+        next = stepAsk(asks, next, 1)
       }
       if (next && visible(table.rows[next.index], filter)) at = next
     }
@@ -853,7 +898,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // F8 — следующий вопрос (dir 1), Shift+F8 — предыдущий (stepAsk): ячейка активная, выделена одна, окошко открыто.
   function stepQuestion(dir: 1 | -1) {
-    const at = result ? stepAsk(result, active, dir) : null
+    const at = result ? stepAsk(asksOf(result), active, dir) : null
     if (at) setTarget(at)
   }
 
@@ -865,7 +910,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   useEffect(() => {
     if (!target || !result) return
     const row = result.rows[target.index]
-    if (row && !rowMatches(row, filter, remarkRowSet(check?.remarks ?? []))) { setFilter('all'); return }
+    if (row && !fitsRows(result, row, filter, remarkRowSet(check?.remarks ?? []))) { setFilter('all'); return }
     const fits = row ? colFilters.filter((item) => matchesColumnFilter(row, item)) : colFilters
     if (fits.length < colFilters.length) { setColFilters(fits); return }
     if (cols === 'ask' && !askFields.includes(target.key) && result.fields.some((field) => field.key === target.key)) { setCols('all'); return }
@@ -1004,16 +1049,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     } catch (reason) { if (run === checkRun.current) setError(errorMessage(reason)) } finally { if (run === checkRun.current) setChecking(false) }
   }
 
-  // Замечания indexes (индексы в check.remarks) разобраны, next — таблица после этого (та же — «оставить как есть»).
+  // Замечания indexes (индексы в remarks — тех, что во вкладке) разобраны, next — таблица после этого (та же — «оставить как есть»).
   // Выбор по замечанию — только в его строках и только в этой таблице.
   // Одно действие — один change: вместе с таблицей сохраняется новый список неразобранных, отмена вернёт оба.
   // focus — куда перевести фокус после перерисовки (индекс разобранной группы или заголовок карточки).
   function resolveRemarks(indexes: number[], next: MarkingFile, focus: number | 'head') {
     if (!check || readOnly || submitting) return
-    const drop = new Set(indexes)
-    const remarks = check.remarks.filter((_, at) => !drop.has(at))
-    if (!change(next, remarks)) return
-    setCheck({ ...check, remarks, resolved: true })
+    const drop = new Set(indexes.map((at) => remarks[at]))
+    const left = check.remarks.filter((remark) => !drop.has(remark))
+    if (!change(next, left)) return
+    setCheck({ ...check, remarks: left, resolved: true })
     focusAfter.current = focus
   }
 
@@ -1021,7 +1066,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   function acceptRemarks(groups: RemarkGroup[], focus: number | 'head') {
     if (!latest.current) return
     let next = latest.current
-    for (const group of groups) if (group.suggestion) next = applyToRows(next, group.field, group.rows, group.suggestion)
+    for (const group of groups) if (group.suggestion) next = applyToRows(next, group.field, openRows(group.rows), group.suggestion)
     resolveRemarks(groups.flatMap((group) => group.indexes), next, focus)
   }
 
@@ -1035,7 +1080,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     const picked = value.trim()
     if (picked === group.value.trim()) { keepRemark(group, at); return }
     if (!latest.current || !picked) return
-    resolveRemarks(group.indexes, applyToRows(latest.current, group.field, group.rows, picked), at)
+    resolveRemarks(group.indexes, applyToRows(latest.current, group.field, openRows(group.rows), picked), at)
   }
 
   // «Отправить на модерацию»: сервер проверяет сохранённую таблицу — сначала дослать правки. Отправлено — у клиента
@@ -1046,6 +1091,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     try {
       if (!(await flush())) return
       await markingApi.submitFile(fileId)
+      // Ушли только строки на правке: что с ними и с остальными теперь — в файле с сервера.
+      if (reworking) {
+        const next = await markingApi.file(fileId).catch(() => null)
+        if (next) { setEditing(null); show(next, true) }
+        else setError('Строки отправлены на модерацию, но заказ не загрузился: обновите страницу')
+        return
+      }
       const current = latest.current
       // Как на сервере: повторная отправка снимает отклонение строк (статус и причину) — они снова без решения.
       const sent = current && { ...current, sent: true, free: current.free || client && current.returnedAt === null && current.importerId === null,
@@ -1132,11 +1184,19 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     : result.returnedAt !== null ? '' : result.clientOrder ? `Заказ у ${author.gen}: только просмотр` : 'Заказ ведёт другой сотрудник: только просмотр'
 
   const status = loadState === 'loading' ? 'Загружаем…' : estimating ? 'Смотрим фото…' : naming ? 'Ставим наименования…' : parsing ? 'Разбираем файл…' : ''
-  const remarks = check?.remarks ?? NO_REMARKS
+  // Замечания про эти строки не в счёт (как вопросы, askless): владельцу в правке — про закрытые (про них он ничего не сделает),
+  // сотруднику — про строки на правке у владельца (разбирает их он, без этого на модерацию не отправить).
+  const closedRows = useMemo(() => {
+    const rows = result ? result.rows.filter(askless(result)).map((row) => row.sourceRow) : []
+    return rows.length > 0 ? new Set(rows) : null
+  }, [result, reworking])
+  const openRows = (rows: number[]) => closedRows ? rows.filter((row) => !closedRows.has(row)) : rows
+  const allRemarks = check?.remarks ?? NO_REMARKS
+  const remarks = useMemo(() => closedRows ? allRemarks.filter(({ rows }) => rows.length === 0 || rows.some((row) => !closedRows.has(row))) : allRemarks, [allRemarks, closedRows])
   const remarkRows = useMemo(() => remarkRowSet(remarks), [remarks])
   const cellRemarks = useMemo(() => remarkCells(remarks), [remarks])
   // Счётчики — один раз на правку (tableStats), а не на каждый щелчок и прокрутку.
-  const stats = useMemo(() => result ? tableStats(result, remarkRows) : null, [result, remarkRows])
+  const stats = useMemo(() => result ? tableStats(result, asksOf(result), remarkRows) : null, [result, remarkRows])
   const counts = stats?.counts ?? null
   // «Проверить» и «Отправить на модерацию» держат только вопросы полей сайта: поля правила маркировок (rule) на сайт не
   // идут (а, например, документа для детской обуви в правиле нет). Решения, вкладка и F8 — по всем вопросам.
@@ -1170,7 +1230,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // codeTurn — нанести и отправить коды сейчас должен именно этот человек (те же шаги называет «Ваш ход» в списке заказов).
   const { badge, codeTurn } = useMemo(() => {
     if (!result) return { badge: null, codeTurn: false }
-    const order = { ...pageOrder(result.rows, result.sent, returnedAt, remarks.length), parsing: result.parsing }
+    const order = { ...pageOrder(asksOf(result).rows, result.sent, returnedAt, remarks.length), parsing: result.parsing }
     // Коды строки ушли логистике целиком — нанесены и без отметки (отправлены, когда её ещё не было); так же считает список.
     const gone = (row: MarkingRow) => (row.marks ?? 0) > 0 && (result.codePath[row.sourceRow]?.shipped ?? 0) >= (row.marks ?? 0)
     const steps = orderSteps({
@@ -1181,17 +1241,18 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       // ponytail: шагов импортёра из «Приёмки» страница заказа не знает — плашка в шапке их не учитывает; понадобится — отдавать их в файле с сервера
       // Ждущие приёмки у другого получателя (otherWaiting) — не ход клиента заказа.
       clientWaiting: result.rows.filter(({ sourceRow }) => (result.codePath[sourceRow]?.clientWaiting ?? 0) - (result.codePath[sourceRow]?.otherWaiting ?? 0) > 0).length,
+      editAsked: result.rows.filter((row) => row.edit === 'asked').length, editOpen: result.rows.filter((row) => row.edit === 'open').length, rowsAsked: result.rowsAsked,
     }, user)
     return { badge: orderBadge(order, foreign, steps.length === 0), codeTurn: steps.some((step) => step.stage === 4 || step.stage === 5) }
   }, [result, returnedAt, remarks, foreign, user])
   // Сотрудник после проверки: «Наименование» (строки с пустым; столбца нет — старый сервер — не в счёт, как и строка с
-  // кодами: она закрыта, вписать в неё нельзя, и сервер её тоже не считает), затем «Заполнить по
+  // кодами: она закрыта, вписать в неё нельзя, и строка на правке у владельца; сервер их тоже не считает), затем «Заполнить по
   // правилу» (rulesApplied) и вопросы столбцов правила (ruleAsks). Фото пустых строк: пока превью грузятся — считаем, что
   // фото есть (кнопка не мигает «Вписать» → «Поставить»); доступность — как у «Оценить по фото».
   const rulesApplied = result?.rulesApplied ?? true
   const ruleAsks = askList.reduce((n, group) => n + group.indexes.length, 0) - siteAskCount
   const emptyNames = useMemo(() => !client && result?.fields.some((field) => field.key === 'name')
-    ? result.rows.flatMap((row, index) => blankName(row) && !row.locked ? [index] : []) : [], [result, client])
+    ? result.rows.flatMap((row, index) => blankName(row) && !row.locked && row.edit !== 'open' ? [index] : []) : [], [result, client])
   const namesDone = rulesApplied && emptyNames.length === 0
   const namePhotos = !namesTried && Boolean(result?.hasSource && result.photoKinds) && emptyNames.some((index) => photosLoading || Boolean(photos[result?.rows[index].sourceRow ?? '']))
   const staffStep = client || !submitReady ? '' : emptyNames.length > 0 ? (namePhotos ? 'photos' : 'names') : !rulesApplied ? 'rules' : ''
@@ -1244,9 +1305,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const moreRelease = importer && result !== null && result.importerId === user.id && result.createdBy !== user.id
   const moreAny = !processing && (morePhoto || moreCheck || moreSubmit || moreCopy || moreReturn || moreRelease)
   // Статусы строк ставят администратор и импортер, который ведёт заказ (свой — и до отправки); права проверяет сервер,
-  // здесь — только показ. «Отправить на получение маркировки» — пока есть строка без кодов и не отклонённая.
+  // здесь — только показ. «Отправить на получение маркировки» — пока есть строка без кодов и не отклонённая (строку, открытую
+  // владельцу для правки, он ещё не отправил — не в счёт). Они же отвечают на просьбы владельца изменить и добавить строки.
   const stageable = !client && !readOnly && user.role !== 'moderator' && Boolean(result && (result.sent || result.createdBy === user.id))
-  const sendable = stageable && Boolean(result?.rows.some((row) => row.stage !== 'received' && row.stage !== 'rejected'))
+  const sendable = stageable && Boolean(result?.rows.some((row) => row.stage !== 'received' && row.stage !== 'rejected' && row.edit !== 'open'))
+  // Правка строки с кодами в «Операциях»: владелец отправленного заказа просит (owner), сотрудник отвечает или меняет сам (staff);
+  // editBlock — почему попросить или изменить нельзя.
+  const editBy = asker ? 'owner' : stageable ? 'staff' : undefined
+  const editBlock = (row: MarkingRow) => shippedRows.has(row.sourceRow) || (result?.codePath[row.sourceRow]?.shipped ?? 0) > 0 ? SHIPPED
+    : asker && row.applied ? 'Сначала снимите отметку „Коды нанесены“' : undefined
+  const rowsAsked = result?.rowsAsked ?? 0
   // Импортёр: его коды и накладные клиенту — только у заказа с кодами. Кодов у него нет — на странице ничего не меняется.
   const needMine = importer && hasMarks
   useEffect(() => {
@@ -1334,8 +1402,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Что осталось сделать в строке активной ячейки (вкладка «Строка»).
   const todos = result && current ? rowTodos(result, current.index, remarks, (field) => SHORT_TITLES[field.key] ?? field.title) : []
   // Видимые строки и их позиции (описание — у выделения ниже); здесь — потому что от них зависят галочки строк.
-  const visible = (row: MarkingRow, by: RowFilter) => rowMatches(row, by, remarkRows) && colFilters.every((item) => matchesColumnFilter(row, item))
-  const matched = useMemo(() => result ? result.rows.flatMap((row, index) => rowMatches(row, filter, remarkRows) && colFilters.every((item) => matchesColumnFilter(row, item)) ? [index] : []) : [], [result, filter, colFilters, remarkRows])
+  const visible = (row: MarkingRow, by: RowFilter) => result !== null && fitsRows(result, row, by, remarkRows) && colFilters.every((item) => matchesColumnFilter(row, item))
+  const matched = useMemo(() => result ? result.rows.flatMap((row, index) => fitsRows(result, row, filter, remarkRows) && colFilters.every((item) => matchesColumnFilter(row, item)) ? [index] : []) : [], [result, filter, colFilters, remarkRows])
   // Строки свёрнутых накладных: на экране их нет, как скрытых фильтром.
   const folded = useMemo(() => new Set(byBill ? bills.flatMap((bill) => closed.has(bill.id) ? bill.indexes : []) : []), [byBill, bills, closed])
   // Линии таблицы сверху вниз: полоса накладной и её строки; накладная без подходящих фильтрам строк не рисуется.
@@ -1365,12 +1433,12 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Статус выбранных строк: сколько кодов сотрётся и чем это кончится; коды хоть одной строки уже у логистики — не сменить.
   const pickedCodes = result ? pickedMarked.reduce((sum, index) => sum + (result.rows[index].marks ?? 0), 0) : 0
   const eraseNote = 'Коды сотрутся, новая выдача даст другие. Отметка «нанесены» снимется.'
-  // Строки останутся без решения — сервер закроет открытый заказ. С «Отклонена…» решение есть — заказ остаётся открытым, пока в
-  // нём есть хоть одна «Получена»: отклонили последние — маркировок нет, и сервер его закроет (окно об этом не говорит).
-  const closeNote = result?.marksOpenedAt ? ` Весь заказ закроется для ${viewer === WHO.author ? 'автора заказа' : viewer.gen}, пока у каждой строки снова не будет маркировки или отказа.` : ''
+  // Открытый клиенту заказ сервер закроет, только если кодов в нём не останется вовсе: стираются коды всех строк, где они есть. Окно
+  // причины у «Отклонена…» об этом не говорит.
+  const closeNote = result?.marksOpenedAt && pickedMarked.length === coded.length ? ` Других кодов в заказе нет: он закроется для ${viewer === WHO.author ? 'автора заказа' : viewer.gen}, пока у каждой строки снова не будет маркировки или отказа.` : ''
   const pickedShipped = result !== null && pickedIndexes.some((index) => shippedRows.has(result.rows[index].sourceRow))
   // Строка с кодами закрыта: среди выбранных есть такая — «Удалить» недоступна; есть в заказе — лист не сменить.
-  const pickedLocked = result !== null && pickedIndexes.some((index) => result.rows[index].locked)
+  const pickedLocked = result ? pickedIndexes.map((index) => result.rows[index]).find((row) => row.locked) : undefined
   const sheetLock = result?.rows.some((row) => row.locked) ? `Коды уже выданы: лист не сменить. ${unlockHow}` : undefined
   // Логист: выбранные строки, у которых есть его коды, ещё не отправленные импортёру.
   const pickedToImporter = result && cargo ? pickedMarked.filter((index) => (atCargo.get(result.rows[index].sourceRow) ?? 0) > 0) : []
@@ -1417,9 +1485,11 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // правила текста из файла нет — вместо него строки, которым подходит тот же ответ (sameByRule).
   // Выбранный — тот, чей набор строк точно совпадает с выделением в столбце окошка.
   const whereRule = Boolean(editing && result?.fields.some((field) => field.key === editing.key && field.rule))
-  const ruleSame = whereRule && result && editing ? sameByRule(result, editing) : null
-  const whereSame = !result || !editing ? [] : whereRule ? ruleSame?.indexes ?? [] : sameIndexes(result, editing)
-  const whereAll = result && editing ? result.rows.flatMap((row, index) => row.cells[editing.key] ? [index] : []) : []
+  const ruleSame = whereRule && result && editing ? sameByRule(asksOf(result), editing) : null
+  // Строка, вопросы которой не в счёт (сотрудник правит строку владельца), — ответ только в неё.
+  const whereOne = !result || !editing || !editRow || askless(result)(editRow)
+  const whereSame = whereOne ? [] : whereRule ? ruleSame?.indexes ?? [] : sameIndexes(asksOf(result), editing)
+  const whereAll = !whereOne ? asksOf(result).rows.flatMap((row, index) => row.cells[editing.key] ? [index] : []) : []
   const where = editing ? [
     { value: 'one', label: whereRule ? 'Эта строка' : 'Эта ячейка', indexes: [editing.index] },
     ...whereSame.length > 1 ? [{ value: 'same', label: `${ruleSame?.label ?? 'С таким текстом'} · ${whereSame.length}`, indexes: whereSame }] : [],
@@ -1484,7 +1554,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   function dropColFilter(field?: string) {
     const left = clearColFilter(field)
     const row = active && result ? result.rows[active.index] : undefined
-    if (active && row && rowMatches(row, filter, remarkRows) && left.every((item) => matchesColumnFilter(row, item)) && !folded.has(active.index)) setTarget({ ...active, move: true })
+    if (active && row && result && fitsRows(result, row, filter, remarkRows) && left.every((item) => matchesColumnFilter(row, item)) && !folded.has(active.index)) setTarget({ ...active, move: true })
   }
 
   // «Снять фильтр» в нижней строке: все фильтры столбцов и фильтр строк. Снят фильтр строк — выделение сжимается до активной
@@ -1505,9 +1575,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const otherFilters = (field: string) => colFilters.filter((item) => item.manual && item.field !== field)
   // Строки (индексы в result.rows), видимые по фильтру строк и фильтрам остальных столбцов: по ним окошко фильтра
   // столбца field строит список значений и считает «Показать N», как в Excel.
-  const filterRows = (table: MarkingResult, field: string) => {
+  const filterRows = (table: MarkingFile, field: string) => {
     const others = otherFilters(field)
-    return table.rows.flatMap((row, index) => rowMatches(row, filter, remarkRows) && others.every((item) => matchesColumnFilter(row, item)) ? [index] : [])
+    return table.rows.flatMap((row, index) => fitsRows(table, row, filter, remarkRows) && others.every((item) => matchesColumnFilter(row, item)) ? [index] : [])
   }
 
   // «Показать N и выделить» в окошке фильтра: фильтр столбца — вместе с фильтрами окошек на других столбцах (прежний
@@ -1623,15 +1693,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   }
 
   // Открыть решение (table — таблица, в которой оно найдено): фильтр столбца на его текст из файла (только вопросы);
-  // у поля правила и вопроса количеств фильтра по тексту нет — прежний снимается, иначе ячейки решения были бы скрыты.
+  // у поля правила, вопроса количеств и добавленной вручную строки фильтра по тексту нет — прежний снимается, иначе ячейки решения были бы скрыты.
   // Фильтр строк скрывает ячейки решения — «Все». Выделены все ячейки решения, активная — первая, окошко открыто; one —
   // отвечали одной ячейке в строке one: выделена только одна, эта же строка, если она в решении.
-  function openGroup(group: AskGroup, table: MarkingResult, one?: number) {
+  function openGroup(group: AskGroup, table: MarkingFile, one?: number) {
     const first = one !== undefined && group.indexes.includes(one) ? one : group.indexes[0]
     const reason = table.rows[first]?.cells[group.field]?.reason
-    const byText = !table.fields.some((field) => field.key === group.field && field.rule) && reason !== 'boxes' && reason !== 'sizes'
+    const byText = !table.rows[first]?.added && !table.fields.some((field) => field.key === group.field && field.rule) && reason !== 'boxes' && reason !== 'sizes'
     setColFilters(byText ? [{ field: group.field, by: 'source', values: new Set([sourceKey(group.text)]), asksOnly: true, texts: [group.text] }] : NO_FILTERS)
-    if (group.indexes.some((index) => !rowMatches(table.rows[index], filter, remarkRows))) setFilter('all')
+    if (group.indexes.some((index) => !fitsRows(table, table.rows[index], filter, remarkRows))) setFilter('all')
     setTarget({ index: first, key: group.field, select: one === undefined ? { key: group.field, indexes: group.indexes, anchor: first } : undefined })
   }
 
@@ -1650,7 +1720,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (!sel) return
     if (filled === 0) { closeEditor(); return }
     const from = editing ?? active
-    const asked = askGroups(current)
+    const asked = askGroups(asksOf(current))
     const was = from ? asked.find((group) => group.field === from.key && group.indexes.includes(from.index)) : undefined
     if (!change(next)) { closeEditor(); return }
     setToast({ id: Date.now(), filled })
@@ -1661,7 +1731,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     // Столбец правила без вопросов (правило ещё не применяли) — дальше заполняют соседние столбцы, посторонний вопрос не открываем.
     if (!was && selField?.rule) { closeEditor(); return }
     // Решение — следующее по порядку вкладки (nextPanelGroup); заполняли не решение — nextGroup, как раньше.
-    const left = askGroups(next)
+    const left = askGroups(asksOf(next))
     const group = (was && nextPanelGroup(panelItems(current, asked), panelItems(next, left), was)) ??
       nextGroup(left, was ?? { key: '', field: from?.key ?? sel.key }, next.fields.map((field) => field.key))
     if (group) openGroup(group, next)
@@ -1686,9 +1756,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     if (multi) { closeEditor(); return }
     const after = latest.current
     if (changed && editField.rule && editCellValue.status === 'ask' && !manualFilter && before && after) {
-      const asked = askGroups(before)
+      const asked = askGroups(asksOf(before))
       const was = asked.find((group) => group.field === editing.key && group.indexes.includes(editing.index))
-      const group = was && nextPanelGroup(panelItems(before, asked), panelItems(after, askGroups(after)), was)
+      const group = was && nextPanelGroup(panelItems(before, asked), panelItems(after, askGroups(asksOf(after))), was)
       if (group) { openGroup(group, after, editing.index); return }
     }
     afterAnswer(editing, editCellValue.status === 'ask')
@@ -1706,6 +1776,31 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Обработчики строк — стабильные ссылки: строки (memo) не перерисовываются от каждой перерисовки страницы.
   const onCellClick = useEvent(clickCell)
   const onRowPhoto = useCallback((sourceRow: number) => setPhoto(markingApi.photoUrl(fileId, sourceRow)), [fileId])
+  // Фото добавленной строки: после загрузки — превью заново.
+  const onRowUpload = useEvent(async (sourceRow: number, photo: File) => {
+    if (photo.size > PHOTO_LIMIT) { setError('Фото больше 10 МБ'); return }
+    setUploading(sourceRow); setError('')
+    try {
+      await markingApi.uploadRowPhoto(fileId, sourceRow, photo)
+      // По новому фото «Поставить наименования» снова может сработать.
+      setNamesTried(false)
+      setPhotos(await markingApi.photos(fileId))
+    } catch (reason) { setError(errorMessage(reason)) } finally { setUploading(null) }
+  })
+  // Правка строки с кодами: просьба владельца (ask, cancel), ответ сотрудника (allow, refuse — с причиной), правка без
+  // просьбы (change — снять статус «Получена») и разрешение назад (close — владелец бросил открытую строку).
+  const onRowEdit = useEvent(async (sourceRow: number, what: RowEditAction) => {
+    if (what === 'refuse') { setRefusing(sourceRow); return }
+    if (what !== 'cancel' && !(await confirm({
+      ask: { title: 'Попросить импортёра разрешить изменить строку?', text: 'После разрешения её коды сотрутся, новые выдадут после проверки.', action: 'Попросить' },
+      allow: { title: 'Разрешить изменить строку?', text: 'Её коды сотрутся.', action: 'Разрешить', danger: true },
+      change: { title: 'Изменить строку?', text: 'Её коды сотрутся, после правки их нужно выдать заново.', action: 'Изменить', danger: true },
+      close: { title: 'Закрыть правку строки?', text: 'Владелец больше не сможет её менять: строка вернётся на модерацию как есть.', action: 'Закрыть правку', danger: true },
+    }[what]))) return
+    if (what === 'change') void setStage({ rows: [sourceRow], stage: '' })
+    else void runOrder(() => what === 'ask' ? markingApi.askRowEdit(fileId, sourceRow) : what === 'cancel' ? markingApi.cancelRowEdit(fileId, sourceRow)
+      : what === 'close' ? markingApi.closeRowEdit(fileId, sourceRow) : markingApi.decideRowEdit(fileId, sourceRow, true))
+  })
   const onRowMarks = useCallback((index: number, sourceRow: number) => setMarksOf({ index, sourceRow }), [])
   const onRowClient = useCallback(() => { setClientError(''); setClientOpen(true) }, [])
   // Выбран клиент заказа: правка таблицы не нужна, в буфере мог остаться прежний — инструкция по вставке снимается.
@@ -1890,11 +1985,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   // Удалить строки (drop — номера строк файла) — после подтверждения (title), одной правкой (отмена вернёт и строки, и
   // замечания); удалённые снимаются с отметки. Из замечаний проверки уходят удалённые строки; замечание без оставшихся
   // строк уходит целиком, без строк — остаётся. Статус строки сервер удаляет с ней при сохранении: отмена вернёт
-  // строку уже без него — об этом в подтверждении. Строку с кодами не удалить (blockedByCodes). Удалили — true.
+  // строку уже без него — об этом в подтверждении. Строку с кодами не удалить (blockedByCodes). В отправленном заказе (reworking)
+  // удаление не отменить: вернуть строку — это добавить её, а на это нужно разрешение. Удалили — true.
   async function deleteRows(drop: ReadonlySet<number>, title: string) {
     if (!result || drop.size === 0) return false
     const staged = result.rows.some((row) => drop.has(row.sourceRow) && Boolean(row.stage))
-    const text = staged
+    // Не отменить и удаление строки с пометками сервера — добавленной (added) или с просьбой либо разрешением правки (edit):
+    // вернувшаяся строка для сервера новая, без них (и без загруженного фото). История тогда очищается целиком: в прежних
+    // её шагах удалённая строка ещё есть, отмена любого из них вернула бы её.
+    const final = reworking || result.rows.some((row) => drop.has(row.sourceRow) && Boolean(row.added || row.edit))
+    const text = final ? 'Строка уйдёт из этого заказа, вернуть её будет нельзя. В исходном Excel и на m-ark.asia ничего не изменится.' : staged
       ? 'Строки уйдут из этого заказа вместе со статусами. «Отменить правку» (Ctrl+Z) вернёт сами строки, но без статуса. В исходном Excel и на m-ark.asia ничего не изменится.'
       : 'Строки уйдут из этого заказа. В исходном Excel и на m-ark.asia ничего не изменится. Вернуть их можно кнопкой «Отменить правку» (Ctrl+Z).'
     if (!(await confirm({ title, text, action: 'Удалить', danger: true }))) return false
@@ -1908,7 +2008,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
       const left = remark.rows.filter((row) => !drop.has(row))
       return left.length === 0 ? [] : [left.length === remark.rows.length ? remark : { ...remark, rows: left }]
     })
-    if (!change(next, remarks)) return false
+    if (!change(next, remarks, !final)) return false
+    if (final) history.current = { past: [], future: [] }
     dropRowRefs(); setPicked((prev) => new Set([...prev].filter((row) => !drop.has(row))))
     if (remarks) setCheck((prev) => prev && { ...prev, remarks })
     return true
@@ -2123,8 +2224,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 </Menu>
               </>}
               {!readOnly && pickedIndexes.length > 0 && <Button variant="secondary" className="danger" icon={<TrashIcon size={16} />} onClick={() => void deletePicked()}
-                disabled={delBusy || pickedLocked || pickedIndexes.length === result.rows.length}
-                data-tip={pickedShipped ? SHIPPED : pickedLocked ? noDelete : pickedIndexes.length === result.rows.length ? 'В заказе должна остаться хотя бы одна строка' : undefined}>Удалить</Button>}
+                disabled={delBusy || pickedLocked !== undefined || pickedIndexes.length === result.rows.length}
+                data-tip={pickedShipped ? SHIPPED : pickedLocked ? noDeleteOf(pickedLocked) : pickedIndexes.length === result.rows.length ? 'В заказе должна остаться хотя бы одна строка' : undefined}>Удалить</Button>}
               {codeButtons}
             </div> : codeButtons}
             {(!selecting || stageBusy) && <>{!readOnly && !codeStep && staffDone && !pastPrep && <Button variant="secondary" icon={<CopyIcon />} onClick={() => void copy()} disabled={parsing || unsaved}
@@ -2153,6 +2254,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         : (foreign ? stageNote.tone === 'warn' : stageNote.tone !== 'ok') && <Alert tone={stageNote.tone}>{stageNote.text}</Alert>)}
       {lockNote && <Alert tone={result?.free ? 'warn' : 'info'} action={result?.free && <Button variant="secondary" size="sm" icon={<PlayIcon size={14} />} loading={taking} onClick={() => void take()}>Взять в работу</Button>}>{lockNote}</Alert>}
       {result && returnedAt !== null && !result.sent && !lockNote && <Alert tone="warn">Заказ возвращён на доработку</Alert>}
+      {/* Просьба владельца отправленного заказа добавить строки: тому, кто ставит статусы строк, — ответить, владельцу — отозвать или
+          закрыть сообщение об отказе. */}
+      {stageable && rowsAsked > 0 && <Alert tone="warn" action={<>
+        <Button variant="secondary" size="sm" icon={<CheckIcon size={14} />} disabled={delBusy} onClick={() => void runOrder(() => markingApi.decideRows(fileId, true))}>Разрешить</Button>
+        <Button variant="secondary" size="sm" icon={<CloseIcon size={14} />} disabled={delBusy} onClick={() => setRefusing('rows')}>Отказать</Button>
+      </>}>Владелец заказа просит добавить строк: {rowsAsked}</Alert>}
+      {asker && rowsAsked > 0 && <Alert tone="info" action={<Button variant="secondary" size="sm" icon={<UndoIcon size={14} />} disabled={delBusy} onClick={() => void runOrder(() => markingApi.cancelRows(fileId))}>Отменить просьбу</Button>}>Вы попросили добавить строк: {rowsAsked}. Ждём ответа импортёра</Alert>}
+      {asker && rowsAsked === 0 && result.rowsNote && <Alert tone="warn" action={<Button variant="secondary" size="sm" disabled={delBusy} onClick={() => void runOrder(() => markingApi.cancelRows(fileId))}>Понятно</Button>}>Импортёр отказал добавить строки: {result.rowsNote}</Alert>}
+      {/* Отказ в правке строки — тоже плашкой: в статусе строки он только подсказкой, владелец его не заметит. */}
+      {asker && result.rows.map((row, index) => row.edit === 'refused' && <Alert key={row.sourceRow} tone="warn" action={<Button variant="secondary" size="sm" disabled={delBusy} onClick={() => void runOrder(() => markingApi.cancelRowEdit(fileId, row.sourceRow))}>Понятно</Button>}>Импортёр отказал изменить строку {index + 1}: {row.editNote}</Alert>)}
       {loadState === 'notFound' && <Alert>Файл не найден: его удалили или ссылка неверная. Вернитесь к списку файлов.</Alert>}
       {error && <Alert onClose={loadState === 'error' ? undefined : () => setError('')}>{error}</Alert>}
       {/* Сбой ИИ при разборе — пока на вопросы не ответили (сервер присылает его до первой проверки). */}
@@ -2196,7 +2307,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           {/* mk-pin-article — столбец «Артикул» закреплён рядом с «№» и «Фото» (разделитель — справа от него); mk-has-photo —
               есть столбец «Фото» (закреплён, ширина --mk-photo-w); mk-filtered — строки отфильтрованы (номера строк другим цветом);
               mk-pick — галочки в «№» (не только чтение или есть коды); mk-has-marks — выданы коды: справа закреплены и «Код коробки» с «Кодами». Сетка: выделенные ячейки — aria-selected. */}
-          <table role="grid" aria-label="Строки файла" aria-multiselectable="true" aria-rowcount={lines.length + 1} className={['sheet mk-table', fieldKeys.has('article') && 'mk-pin-article', hasPhotos && 'mk-has-photo', (filter !== 'all' || colFilters.length > 0) && 'mk-filtered', pickable && 'mk-pick', hasMarks && 'mk-has-marks', (recallBills.size > 0 || cargo && [...toImporter.values()].some((count) => count > 0)) && 'mk-has-recall'].filter(Boolean).join(' ')}>
+          <table role="grid" aria-label="Строки файла" aria-multiselectable="true" aria-rowcount={lines.length + 1} className={['sheet mk-table', fieldKeys.has('article') && 'mk-pin-article', hasPhotos && 'mk-has-photo', (filter !== 'all' || colFilters.length > 0) && 'mk-filtered', pickable && 'mk-pick', hasMarks && 'mk-has-marks', (recallBills.size > 0 || cargo && [...toImporter.values()].some((count) => count > 0)) && 'mk-has-recall', owner && editBy && hasMarks && 'mk-has-edit', result.rows.some(photoEdit) && 'mk-photo-edit'].filter(Boolean).join(' ')}>
             {/* «№», «Фото» (если у файла есть фото) и «Артикул» закреплены слева; справа — «Код коробки» и «Коды» (если
                 выданы коды), «Статус» и «Операции»; скрытые столбцы («С вопросами») не рисуются,
                 перед столбцом, у которого слева скрыты другие, — двойная линия (mk-gap-before). Строки в DOM — только окно:
@@ -2222,7 +2333,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                     onClick={(event) => { filterAnchor.current = event.currentTarget; setFilterField((open) => open === field.key ? null : field.key) }}><FilterIcon size={14} /></IconButton>
                 </div>
               </th></Fragment>
-            })}{hasMarks && <><th className="mk-box">Код коробки</th><th className="mk-marks">Коды</th></>}<th className="mk-stage">Статус</th><th className="mk-ops">Операции</th></tr></thead>
+            })}{hasMarks && <><th className="mk-box">Код коробки</th><th className="mk-marks">Коды</th></>}<th className="mk-stage">Статус</th><th className="mk-ops" aria-label="Операции">{asker || !readOnly ? <div className="mk-th-box">
+              {/* Правит заказ сам — новая строка сразу; владелец отправленного заказа — просьба, сколько строк добавить. */}
+              <span className="mk-th">Операции</span>
+              {asker ? <IconButton ref={addPop.anchor} size="xs" tone="ghost" label="Добавить строку" tooltip={rowsAsked > 0 ? 'Просьба уже отправлена' : undefined} disabled={delBusy || rowsAsked > 0}
+                aria-haspopup="dialog" aria-expanded={addPop.open} onClick={addPop.toggle}><PlusIcon size={14} /></IconButton>
+                : <IconButton size="xs" tone="ghost" label="Добавить строку" disabled={delBusy} onClick={() => void addRow()}><PlusIcon size={14} /></IconButton>}
+            </div> : 'Операции'}</th></tr></thead>
             {/* Фильтр прячет строки, но индекс — исходный в result.rows (номер «Строка», окошко, data-cell). Рисуются только
                 строки окна (drawn), между ними и по краям — распорки; строка — SheetRow в memo со своим срезом состояния; над
                 строками накладной — её полоса. */}
@@ -2238,13 +2355,14 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               return <Fragment key={index}>
                 {gap}
                 <SheetRow row={result.rows[index]} index={index} pos={pos} fields={fields} gaps={gaps} hasPhotos={hasPhotos} clientName={rowClient} onClient={canPickClient ? onRowClient : undefined}
-                  photo={photos[result.rows[index].sourceRow]} remarks={cellRemarks}
+                  photo={photos[result.rows[index].sourceRow]} onUpload={photoEdit(result.rows[index]) ? onRowUpload : undefined} uploading={uploading === result.rows[index].sourceRow} remarks={cellRemarks}
                   flash={flash === `${index}` || flash.startsWith(`${index}|`) ? flash : ''}
                   activeKey={own(active)} openKey={own(editing)} selKey={sel && selected.has(index) ? sel.key : null}
                   tabKey={tabAt && Number(tabAt[0]) === index ? tabAt[1] : null} onCell={onCellClick} onPhoto={onRowPhoto}
                   picked={pickable && picked.has(result.rows[index].sourceRow)} onPick={pickable ? onRowPick : undefined}
                   sent={result.sent} remarkRows={remarkRows} path={result.codePath[result.rows[index].sourceRow]} reject={rejects?.get(result.rows[index].sourceRow)} hasMarks={hasMarks} onMarks={onRowMarks}
-                  onDelete={readOnly ? undefined : onRowDelete} delBusy={delBusy} onlyRow={onlyRow} noDelete={shippedRows.has(result.rows[index].sourceRow) ? SHIPPED : noDelete}
+                  onDelete={readOnly ? undefined : onRowDelete} delBusy={delBusy} onlyRow={onlyRow} noDelete={noDeleteOf(result.rows[index])}
+                  editBy={editBy} editBlock={editBlock(result.rows[index])} onEdit={onRowEdit}
                   fileId={fileId} owner={owner} direct={importer} applyingRow={applyingRow} onApply={onRowApply} onSend={onRowSend}
                   recallBill={recallBills.get(result.rows[index].sourceRow)} recalling={recalling} onRecall={onRowRecall}
                   cargo={cargo} waiting={waiting.has(result.rows[index].sourceRow)} orderWaits={orderWaits} atCargo={atCargo.get(result.rows[index].sourceRow) ?? 0}
@@ -2327,7 +2445,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           {/* Строка активной ячейки: фото, наименование, все поля с тем, откуда значение. */}
           {panel === 'row' && <div className="mk-side-body" role="tabpanel" aria-label="Строка">
             {!current || !activeRow ? <p className="mk-side-empty">Выберите ячейку в таблице</p> : <>
-              <p className="mk-side-title">Строка {current.index + 1}<small> · в файле {activeRow.sourceRow}</small></p>
+              <p className="mk-side-title">Строка {current.index + 1}<small> · {activeRow.added ? 'добавлена вручную' : `в файле ${activeRow.sourceRow}`}</small></p>
               {photos[activeRow.sourceRow] && <button type="button" className="mk-side-photo" aria-label={`Открыть фото строки ${current.index + 1}`}
                 onClick={() => setPhoto(markingApi.photoUrl(fileId, activeRow.sourceRow))}><img src={photos[activeRow.sourceRow]} alt="" /></button>}
               {(activeRow.cells.kind?.source.trim() || activeRow.cells.usage?.source.trim()) && <p className="mk-side-name">{activeRow.cells.kind?.source.trim() || activeRow.cells.usage?.source}</p>}
@@ -2336,7 +2454,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
               {/* Что не сделано в строке: щелчок открывает окошко ячейки (как F8); только чтение — просто текст; логисту и пока файл обрабатывается — нет. */}
               {!asksTab ? null : todos.length === 0 ? <div className="mk-check-ok"><span><CheckIcon size={16} />В этой строке всё заполнено</span></div> : <div className="mk-row-todo">
                 <p>В этой строке осталось сделать: <b>{todos.length}</b></p>
-                <ul>{todos.map((todo, at) => <li key={at}>{readOnly ? todo.text
+                <ul>{todos.map((todo, at) => <li key={at}>{readOnly || reworking && activeRow.locked ? todo.text
                   : <Button variant="link" onClick={() => setTarget({ index: current.index, key: todo.field })}>{todo.text}</Button>}</li>)}</ul>
               </div>}
               <dl className="mk-row-fields">{result.fields.map((field) => {
@@ -2344,7 +2462,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 if (!cell) return null
                 return <Fragment key={field.key}>
                   <dt>{SHORT_TITLES[field.key] ?? field.title}</dt>
-                  <dd className={field.key === current.key ? 'active' : undefined}><span>{cell.value || <span className="dir-none">—</span>}</span><small>{cellOrigin(cell)}</small></dd>
+                  <dd className={field.key === current.key ? 'active' : undefined}><span>{cell.value || <span className="dir-none">—</span>}</span><small>{cellOrigin(cell, activeRow.added)}</small></dd>
                 </Fragment>
               })}</dl>
             </>}
@@ -2459,7 +2577,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
                 «Возвращён на доработку»; «На модерации» и «Маркировки получены» — по этапам) и до отправки — сохранение. Логисту
                 ни того, ни другого: заказ он не ведёт и не правит. */}
             {!cargo && badge && badge.tone !== 'info' && badge.tone !== 'ok' && <span className={badge.tone ? `badge ${badge.tone}` : 'badge mk-draft'}>{badge.label}</span>}
-            {!result.sent && !cargo && !foreign && <span className={save.state === 'error' ? 'mk-save error' : 'mk-save'} aria-live="polite">
+            {(!result.sent || reworking) && !cargo && !foreign && <span className={save.state === 'error' ? 'mk-save error' : 'mk-save'} aria-live="polite">
               {save.state === 'saving' ? 'Сохраняем…' : save.state === 'error' ? 'Не сохранено' : savedAt ? <><CheckIcon size={14} />{savedAtText(savedAt)}</> : ''}
             </span>}
           </span>
@@ -2473,15 +2591,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           задаёт выделение: выбор значения в окошке сразу заполняет все выделенные этого столбца. Вверху, под шапкой, —
           откуда значение (FxSource); только просмотр — окошко без правки: шапка и откуда значение. Строка с кодами закрыта
           целиком — у любой её ячейки такое же окошко и причина. Вопрос (ask) у строки с кодами — обычное окошко: подтвердить
-          то же значение можно, другое остановит blockedByCodes. */}
-      {!parsing && result && editing && editRow && editField && editCellValue && (readOnly || editRow.locked && editCellValue.status !== 'ask' ? <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell mk-pop-view">
+          то же значение можно, другое остановит blockedByCodes; владельцу, пока он правит открытые ему строки, закрытые — только просмотр. */}
+      {!parsing && result && editing && editRow && editField && editCellValue && (readOnly || editRow.locked && (reworking || editCellValue.status !== 'ask') ? <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell mk-pop-view">
         <p className="mk-pop-head"><b>{editField.title}</b><span>строка {editing.index + 1}</span></p>
-        <FxSource field={editField} cell={editCellValue} sourceRow={editRow.sourceRow} linked={linkedSources(result, editRow, editField.key)}
+        <FxSource field={editField} cell={editCellValue} sourceRow={editRow.sourceRow} added={editRow.added} linked={linkedSources(result, editRow, editField.key)}
           qty={QTY_KEYS.includes(editField.key) ? qtyCheck(editRow) : null} />
-        {!readOnly && <p className="mk-pop-note">{upperFirst(codesNote)}</p>}
+        {!readOnly && <p className="mk-pop-note">{moderated(editRow) ? MODERATED : upperFirst(codesNote)}</p>}
       </Popover> : <Popover key={`${editing.index}|${editing.key}`} anchor={anchor} open onClose={() => setEditing(null)} role="dialog" label={editField.title} className="mk-pop mk-pop-cell">
         <CellEditor field={editField} rows={`строка ${editing.index + 1}`} cell={editCellValue} row={editRow} many={fillMany} initialQuery={editing.query}
-          source={<FxSource field={editField} cell={editCellValue} sourceRow={editRow.sourceRow} linked={linkedSources(result, editRow, editField.key)}
+          source={<FxSource field={editField} cell={editCellValue} sourceRow={editRow.sourceRow} added={editRow.added} linked={linkedSources(result, editRow, editField.key)}
             qty={QTY_KEYS.includes(editField.key) ? qtyCheck(editRow) : null} />}
           rule={editField.rule ? {
             values: result.rule,
@@ -2513,6 +2631,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         <ColumnFilterEditor result={result} field={filterInfo} initial={colFilters.find((item) => item.field === filterInfo.key) ?? null}
           rows={filterRows(result, filterInfo.key)} onApply={applyColFilter} onCancel={cancelColFilter} />
       </Popover>}
+      {!parsing && result && asker && <Popover anchor={addPop.anchor} open={addPop.open} onClose={addPop.close} align="end" width={260} role="dialog" label="Добавить строки" className="mk-pop">
+        <AskRows onAsk={(count) => { addPop.close(); void runOrder(() => markingApi.askRows(fileId, count)) }} />
+      </Popover>}
       {photo && <PhotoLightbox photos={[photo]} startIndex={0} onClose={() => setPhoto('')} />}
       {clientOpen && result && <ClientDialog subtitle={result.fileName} action="Сохранить" current={result.clientId} admin={isAdmin(user)} busy={clientBusy} error={clientError}
         note={!result.clientOrder && marksReady({ ...result, clientId: 0 }, result.rows) ? 'Заказ сразу откроется клиенту, сменить его потом будет нельзя' : undefined}
@@ -2523,9 +2644,15 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         onClose={(reason) => { setAccepting(null); if (reason) setError(reason) }} />}
       {rejecting && <RejectDialog title={`Отклонить строк: ${pickedIndexes.length}`} text={pickedCodes > 0 ? `У строк ${codesText(pickedCodes)}. ${eraseNote}` : undefined} onCancel={() => setRejecting(false)}
         onReject={(note) => { setRejecting(false); void setStage({ rows: pickedRows(), stage: 'rejected', note }) }} />}
+      {refusing !== null && <RejectDialog title={refusing === 'rows' ? 'Отказать в добавлении строк' : 'Отказать в правке'} action="Отказать" onCancel={() => setRefusing(null)}
+        onReject={(note) => { setRefusing(null); void runOrder(() => refusing === 'rows' ? markingApi.decideRows(fileId, false, note) : markingApi.decideRowEdit(fileId, refusing, false, note)) }} />}
     </section>
   </main>
 }
+
+// Кнопки правки строки с кодами: владелец просит и отзывает просьбу, сотрудник разрешает, отказывает, меняет без просьбы
+// или забирает разрешение у строки на правке (close).
+type RowEditAction = 'ask' | 'cancel' | 'allow' | 'refuse' | 'change' | 'close'
 
 type SheetRowProps = {
   row: MarkingRow
@@ -2537,6 +2664,9 @@ type SheetRowProps = {
   gaps: ReadonlySet<string>
   hasPhotos: boolean
   photo?: string
+  // Добавленная строка, которую можно править: загрузить или заменить фото (нет — только показ); uploading — идёт загрузка.
+  onUpload?: (sourceRow: number, photo: File) => void | Promise<void>
+  uploading: boolean
   // Клиент заказа — столбец «Клиент» ('' — не указан); нет — столбца нет. onClient — ячейка открывает выбор клиента, один
   // на весь заказ (нет — только чтение).
   clientName?: string
@@ -2572,6 +2702,11 @@ type SheetRowProps = {
   delBusy: boolean
   onlyRow: boolean
   noDelete: string
+  // Правка строки с кодами: кто смотрит (owner — владелец отправленного заказа, staff — ставит статусы строк; нет — кнопок нет),
+  // editBlock — почему попросить или изменить нельзя.
+  editBy?: 'owner' | 'staff'
+  editBlock?: string
+  onEdit: (sourceRow: number, what: RowEditAction) => void | Promise<void>
   // «Операции», строка с кодами — значки без подписей (подсказка при наведении): «Скачать» (зелёный лист Excel) всем;
   // владельцу заказа (owner) — ещё флажок «Нанести» (onApply; нанесено — зелёный квадрат с галочкой; applyingRow — строка
   // либо 'picked' — выбранные, 'all' — кнопка шапки, отметка которых идёт сейчас, пока идёт — отметка недоступна у всех) и грузовик «Отправить»
@@ -2633,12 +2768,12 @@ function cargoStage(row: MarkingRow, sent: boolean, path: CodePath | undefined, 
     if (toImporter === 0) return { label: 'Принято', tone: 'ok' }
     return toImporter < path.shipped ? { label: `Отправлено импортёру ${toImporter}/${path.shipped}`, tone: 'info' } : { label: 'Отправлено импортёру', tone: 'ok' }
   }
-  return rowStage({ ...row, marks: path.shipped }, sent, undefined, path)
+  return rowStage({ ...row, marks: path.shipped, edit: undefined }, sent, undefined, path)
 }
 
 // Строка таблицы: перерисовывается, только когда меняется её строка или её срез активной ячейки, выделения и подсветки.
-const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, clientName, onClient, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, path, reject, hasMarks, onMarks, onDelete, delBusy, onlyRow, noDelete, fileId, owner, direct, applyingRow, onApply, onSend, recallBill, recalling, onRecall, cargo, waiting, orderWaits, atCargo, toImporter, cargoData, stockFailed, returned, mine }: SheetRowProps) {
-  const stage = cargo ? cargoStage(row, sent, path, waiting, toImporter, cargoData, returned) : importerStage(rowStage(row, sent, remarkRows, path, reject), mine)
+const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhotos, photo, onUpload, uploading, clientName, onClient, remarks, flash, activeKey, openKey, selKey, tabKey, onCell, onPhoto, picked, onPick, sent, remarkRows, path, reject, hasMarks, onMarks, onDelete, delBusy, onlyRow, noDelete, editBy, editBlock, onEdit, fileId, owner, direct, applyingRow, onApply, onSend, recallBill, recalling, onRecall, cargo, waiting, orderWaits, atCargo, toImporter, cargoData, stockFailed, returned, mine }: SheetRowProps) {
+  const stage = cargo ? cargoStage(row, sent, path, waiting, toImporter, cargoData, returned) : importerStage(rowStage(row, sent, remarkRows, path, reject, editBy === 'owner'), mine)
   // Логисту — только его коды строки (строку могут поделить между логистами).
   const marks = cargo ? path?.shipped ?? 0 : row.marks ?? 0
   // Код коробки — номер строки (boxNo) и число коробок в 3 знака: 15271-002; нет номера, кодов или коробок — прочерк.
@@ -2651,6 +2786,19 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
   const sendBlock = shipped >= marks ? 'Коды строки уже отправлены' : !applied ? 'Сначала нанесите коды' : undefined
   // Сервер отметку у отправленной строки тоже не снимет (409) — кнопка недоступна сразу.
   const unapplyBlock = applied && shipped > 0 ? 'Коды строки уже отправлены: отметку не снять' : undefined
+  const editButton = (what: RowEditAction, label: string, icon: ReactNode, block?: string) => <IconButton size="xs" tone="ghost" tabIndex={-1} label={label} tooltip={block}
+    disabled={delBusy || block !== undefined} onClick={() => void onEdit(row.sourceRow, what)}>{icon}</IconButton>
+  const asked = row.edit === 'asked'
+  const editButtons = !editBy ? null
+    : row.edit === 'open' ? editBy === 'staff' && editButton('close', `Закрыть правку строки ${index + 1}`, <BanIcon size={14} />)
+    : !asked && marks === 0 ? null
+    : asked && editBy === 'staff' ? <>
+      {editButton('allow', `Разрешить изменить строку ${index + 1}`, <CheckIcon size={14} />)}
+      {editButton('refuse', `Отказать в правке строки ${index + 1}`, <CloseIcon size={14} />)}
+    </>
+    : asked ? editButton('cancel', `Отменить просьбу изменить строку ${index + 1}`, <UndoIcon size={14} />)
+    : editBy === 'staff' ? editButton('change', `Изменить строку ${index + 1}`, <EditIcon size={14} />, editBlock)
+    : editButton('ask', `Попросить изменить строку ${index + 1}`, <EditIcon size={14} />, editBlock)
   // Коды строки — кнопкой-ссылкой (окошко со списком); без кодов — прочерк. Не ячейки сетки: выделение сюда не ходит.
   const marksCell = hasMarks && <>
     <td className="mk-box">{boxCode ?? <span className="dir-none" aria-hidden="true">—</span>}</td>
@@ -2660,10 +2808,13 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
       : <span className="dir-none" aria-hidden="true">—</span>}</td>
   </>
   return <tr aria-rowindex={pos + 2} className={picked ? 'mk-picked' : undefined}>
-    <td className={flash === `${index}` ? 'mk-row-no mk-flash' : 'mk-row-no'} data-row={index} title={`Строка ${row.sourceRow} в файле`}>
+    <td className={flash === `${index}` ? 'mk-row-no mk-flash' : 'mk-row-no'} data-row={index} title={row.added ? 'Добавлена вручную' : `Строка ${row.sourceRow} в файле`}>
       {onPick && <input type="checkbox" className="mk-pick-box" tabIndex={-1} aria-label={`Выбрать строку ${index + 1}`} checked={picked} onChange={() => onPick(row.sourceRow)} />}{index + 1}</td>
     {hasPhotos && <td className="mk-photo">{photo && <button type="button" className="mk-thumb" tabIndex={-1} aria-label={`Фото строки ${index + 1}`}
-      onClick={() => onPhoto(row.sourceRow)}><img src={photo} alt="" /></button>}</td>}
+      onClick={() => onPhoto(row.sourceRow)}><img src={photo} alt="" /></button>}
+      {onUpload && <FileButton variant="icon" className="xs ghost" accept="image/jpeg,image/png" title={photo ? 'Заменить фото' : 'Загрузить фото'} label={`${photo ? 'Заменить' : 'Загрузить'} фото строки ${index + 1}`} disabled={uploading}
+        onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void onUpload(row.sourceRow, file) }}>
+        {uploading ? <span className="spinner" aria-hidden="true" /> : <CameraIcon size={14} />}</FileButton>}</td>}
     {clientName !== undefined && <td className="mk-client" title={clientName || undefined}>
       {/* Клиент один на заказ — по Tab доступна только первая строка (первой линией может быть полоса накладной). */}
       {onClient ? <button type="button" aria-haspopup="dialog" tabIndex={pos <= 1 ? 0 : -1} aria-label={`Клиент заказа: ${clientName || 'не указан'}`} onClick={onClient}>
@@ -2716,7 +2867,7 @@ const SheetRow = memo(function SheetRow({ row, index, pos, fields, gaps, hasPhot
           onClick={() => onSend(index, row.sourceRow, atCargo)}><TruckIcon size={14} /></IconButton>}
         {cargo && toImporter > 0 && <IconButton size="xs" tone="ghost" tabIndex={-1} label={`Вернуть строку ${index + 1} от импортёра`}
           loading={recalling === row.sourceRow} disabled={recalling !== null} onClick={() => void onRecall(index, row.sourceRow)}><UndoIcon size={14} /></IconButton>}
-      </>}</td>
+      </>}{editButtons}</td>
   </tr>
 })
 
@@ -2919,14 +3070,14 @@ function ImporterCard({ badge, time, why, items, children }: { badge: ReactNode;
 
 // Окошко причины отказа (выбранных строк, передачи кодов у карго): причина обязательна, до 500 знаков.
 // busy — запрос идёт, окно открыто до ответа: «Отклонить» с индикатором, отменить и отправить ещё раз нельзя. text — чем
-// отказ кончится (нет — без пояснения).
-export function RejectDialog({ title, text, busy, onCancel, onReject }: { title: string; text?: string; busy?: boolean; onCancel: () => void; onReject: (note: string) => void }) {
+// отказ кончится (нет — без пояснения). action — подпись кнопки.
+export function RejectDialog({ title, text, action = 'Отклонить', busy, onCancel, onReject }: { title: string; text?: string; action?: string; busy?: boolean; onCancel: () => void; onReject: (note: string) => void }) {
   const [note, setNote] = useState('')
   const ready = note.trim() !== ''
   return <Modal title={title} width={440} onClose={onCancel}
     footer={<>
       <Button variant="secondary" icon={<CloseIcon />} disabled={busy} onClick={onCancel}>Отмена</Button>
-      <Button type="submit" form="mk-reject-form" icon={<BanIcon />} disabled={!ready} loading={busy}>Отклонить</Button>
+      <Button type="submit" form="mk-reject-form" icon={<BanIcon />} disabled={!ready} loading={busy}>{action}</Button>
     </>}>
     {text && <p className="mk-marks-note">{text}</p>}
     <form id="mk-reject-form" onSubmit={(event) => { event.preventDefault(); if (ready && !busy) onReject(note.trim()) }}>
@@ -2937,12 +3088,23 @@ export function RejectDialog({ title, text, busy, onCancel, onReject }: { title:
   </Modal>
 }
 
+// Окошко «+» у владельца отправленного заказа: сколько строк попросить добавить (1–200).
+function AskRows({ onAsk }: { onAsk: (count: number) => void }) {
+  const [text, setText] = useState('')
+  const count = Number(text), ready = Number.isInteger(count) && count >= 1 && count <= 200
+  return <form className="mk-add-rows" onSubmit={(event) => { event.preventDefault(); if (ready) onAsk(count) }}>
+    <label>Сколько строк<input type="number" min={1} max={200} required autoFocus value={text} onChange={(event) => setText(event.target.value)} /></label>
+    <Button type="submit" disabled={!ready}>Попросить</Button>
+  </form>
+}
+
 // Пустое «Наименование» — как на сервере: после обрезки пробелов.
 const blankName = (row: MarkingRow) => !row.cells.name?.value?.trim()
 
-// Количества связаны: у одного — что в файле у остальных той же строки (названия — как в шапке таблицы); не количество — нет.
+// Количества связаны: у одного — что в файле у остальных той же строки (названия — как в шапке таблицы); не количество и
+// добавленная вручную строка (в файле её нет) — нет.
 function linkedSources(result: MarkingResult, row: MarkingRow, key: string) {
-  if (!QTY_KEYS.includes(key)) return undefined
+  if (!QTY_KEYS.includes(key) || row.added) return undefined
   return result.fields.filter((field) => field.key !== key && QTY_KEYS.includes(field.key) && row.cells[field.key])
     .map((field) => ({ title: SHORT_TITLES[field.key] ?? field.title, source: row.cells[field.key].source, from: row.cells[field.key].from }))
 }
@@ -3054,13 +3216,13 @@ function ColumnFilterEditor({ result, field, initial, rows, onApply, onCancel }:
 }
 
 // Откуда значение ячейки — для вкладки «Строка».
-function cellOrigin(cell: MarkingCell) {
+function cellOrigin(cell: MarkingCell, added = false) {
   if (cell.status === 'ask') return 'вопрос'
   if (cell.status === 'ai') return 'ИИ'
   if (cell.by === BY_HUMAN) return 'человек'
   if (isByRule(cell)) return 'по правилу'
   if (cell.by === BY_CALC) return 'расчёт'
-  return cell.status === 'fixed' ? 'словарь' : 'из файла'
+  return cell.status === 'fixed' ? 'словарь' : added ? 'вручную' : 'из файла'
 }
 
 // Столбец файла из cell.from (сервер: «L «CTN 箱», клиент LS7721», «C (без заголовка)»): буква и остальное подписи.
@@ -3086,7 +3248,7 @@ const moreText = (label: string, note: string) => <span className="mk-more-text"
 // Что в файле и почему — вверху окошка ячейки, по строке на поле: метка «в файле · J1 «Название столбца»» (буква
 // столбца из from и строка файла), текст из файла, связанные количества, пояснение, кто из ИИ решил, что было до
 // замены по фото.
-function FxSource({ field, cell, linked, qty, sourceRow }: { field: MarkingField; cell: MarkingCell; linked?: { title: string; source: string; from?: string }[]; qty?: QtyCheck | null; sourceRow: number }) {
+function FxSource({ field, cell, linked, qty, sourceRow, added }: { added?: boolean; field: MarkingField; cell: MarkingCell; linked?: { title: string; source: string; from?: string }[]; qty?: QtyCheck | null; sourceRow: number }) {
   const from = cell.from?.trim()
   const byRule = field.rule || from?.startsWith('по правилу')
   const byGender = from?.startsWith('по полу')
@@ -3094,12 +3256,12 @@ function FxSource({ field, cell, linked, qty, sourceRow }: { field: MarkingField
   // Подпись: слева — откуда (словами), справа — где (ячейка или строка файла, столбец).
   const where = col ? `ячейка ${col.letter}${sourceRow}${col.title ? ` · ${col.title}` : ''}` : `строка ${sourceRow}${from ? ` · ${from}` : ''}`
   const [label, at] = byRule ? [cell.by === BY_HUMAN ? 'Исправлено вручную' : 'По правилу', '']
-    : byGender ? ['Определено по полу', from?.replace(/^по полу,?\s*/, '') ?? ''] : ['Из файла поставщика', where]
+    : byGender ? ['Определено по полу', from?.replace(/^по полу,?\s*/, '') ?? ''] : added ? ['Добавлена вручную', ''] : ['Из файла поставщика', where]
   // Столбец правила ещё пуст: одна подпись «По правилу» ничего не сообщает.
   if (byRule && !cell.value && !cell.source.trim() && !cell.note && !cell.was && !linked?.length && !qty) return null
   return <div className="mk-pop-source">
     <small className="mk-pop-from"><span>{label}</span>{at && <span className="mk-pop-at">{at}</span>}</small>
-    {cell.source.trim() ? <span className="mk-pop-source-text">{cell.source}</span> : !byRule && !byGender && !cell.note && <small>не указано</small>}
+    {cell.source.trim() ? <span className="mk-pop-source-text">{cell.source}</span> : !byRule && !byGender && !added && !cell.note && <small>не указано</small>}
     {linked?.map((item) => {
       const column = fileColumn(item.from)
       const text = item.source.trim() || 'не указано'

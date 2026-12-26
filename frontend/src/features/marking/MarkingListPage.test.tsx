@@ -43,7 +43,7 @@ const local = (...parts: [number, number, number, number, number]) => new Date(.
 const summary = (extra: Partial<MarkingFileSummary> & { id: number; name: string }): MarkingFileSummary => ({
   sheet: '', rows: 1, ready: 1, waiting: Math.max(0, (extra.rows ?? 1) - (extra.ready ?? 1)), ask: 0, checked: false, remarks: 0, checkedRows: 0, sent: 0, processing: 0, received: 0,
   rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Создатель', clientId: 3, clientName: 'Alina', createdAt: local(2026, 10, 28, 10, 0), updatedAt: '', aiSkipped: false,
-  shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null, importerName: '', free: false, marksOpened: false, clientWaiting: 0, clientNoLogin: false, direct: 0, importerWaiting: 0, toCirculate: 0, toHand: 0, importerActs: false, ...extra,
+  shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null, importerName: '', free: false, marksOpened: false, clientWaiting: 0, clientNoLogin: false, direct: 0, importerWaiting: 0, toCirculate: 0, toHand: 0, importerActs: false, editAsked: 0, editOpen: 0, rowsAsked: 0, ...extra,
 })
 
 // Новые сверху: нужно действие; в работе; на модерации; маркировки получены (прошлый год, клиента нет).

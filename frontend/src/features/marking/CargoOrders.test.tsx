@@ -29,7 +29,7 @@ const REASON = 'Не тот рейс, отправьте после 20 дека�
 const file = (id: number, clientName: string, rows: number, extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id, name: NAMES[id] ?? `Заказ ${id}.xlsx`, sheet: '', rows, ready: rows, waiting: 0, ask: 0, checked: false, remarks: 0, checkedRows: rows, sent: rows, processing: 0, received: rows, rejected: 0,
   hasSource: true, createdBy: 1, returnedAt: null, createdByName: '', clientId: 1, clientName, createdAt: '2026-12-10T09:15:00', updatedAt: '', aiSkipped: false, shipped: 0, shippedPart: 0,
-  accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null,
+  accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, editAsked: 0, editOpen: 0, rowsAsked: 0, importerId: null,
   importerName: '', free: false, direct: 0, importerWaiting: 0, toCirculate: 0, toHand: 0, importerActs: false, ...extra,
 })
 const item = (fileId: number, sourceRow: number, count: number, status: ShipmentItem['status'], extra: Partial<ShipmentItem> = {}): ShipmentItem =>

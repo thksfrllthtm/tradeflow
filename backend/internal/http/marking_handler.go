@@ -7,13 +7,17 @@ package httpapi
 // возврат, переключатели и выбор моделей ИИ, правило маркировок.
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
@@ -21,7 +25,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const markingMaxFileBytes = 200 << 20
+const (
+	markingMaxFileBytes  = 200 << 20
+	markingMaxPhotoBytes = 10 << 20
+)
 
 // markingError — ошибка пользователя 400, действие не для этого сотрудника 403, нет файла 404, лист сменили или запись удалила бы коды, переданные карго
 // (смена статуса строки, удаление строки или заказа, смена листа), — 409, остальное — 500. Списки значений:
@@ -202,8 +209,8 @@ func (s *Server) markingFile(c *gin.Context) {
 // (лист файла другой — 409); sheet и rows обязательны; remarks нет — замечания не трогаются. changed есть — из rows берутся
 // только строки с этими номерами (и новые), удаляются только removed, остальное — как сохранено сейчас
 // (marking.Service.SaveChanges; заказ всё время меняют — 409). Ответ — {"rows":[…],"stale":false} с ячейками
-// правила (клиенту — без них: его ячейки и замечания по полям правила не принимаются — и без полученных маркировок:
-// сохраняет он только неотправленный заказ, а у того они всегда закрыты); stale — строки изменили после
+// правила (клиенту — без них: его ячейки и замечания по полям правила не принимаются — и без маркировок, пока они ему не
+// открыты; в отправленном заказе он меняет только строки, открытые для правки, иначе — 409); stale — строки изменили после
 // проверки, перед отправкой нужна новая.
 func (s *Server) saveMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
@@ -245,7 +252,7 @@ func (s *Server) saveMarkingFile(c *gin.Context) {
 		return
 	}
 	if client {
-		rows = marking.HideMarks(marking.ClientRows(rows))
+		rows = marking.ClientRows(rows)
 	}
 	c.JSON(http.StatusOK, gin.H{"rows": rows, "stale": stale})
 }
@@ -283,12 +290,14 @@ func (s *Server) changeMarkingSheet(c *gin.Context) {
 	markingView(c, http.StatusOK, view)
 }
 
+// checkMarkingFile — проверка таблицы; клиенту и поставщику в отправленном заказе — только строк, открытых для правки (нет
+// таких — 409).
 func (s *Server) checkMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
 		return
 	}
-	result, err := s.marking.CheckFile(c.Request.Context(), id)
+	result, err := s.marking.CheckFile(c.Request.Context(), id, markingClient(c))
 	if err != nil {
 		markingError(c, err)
 		return
@@ -387,14 +396,18 @@ func (s *Server) markingFilePhoto(c *gin.Context) {
 	sendMarkingPhoto(c, photo)
 }
 
-// sendMarkingPhoto — ответ с фото строки; nil — 404.
+// sendMarkingPhoto — ответ с фото строки; nil — 404. Фото добавленной строки заменяют по тому же адресу, поэтому браузер
+// каждый раз сверяет ETag (по содержимому): не изменилось — 304 без тела.
 func sendMarkingPhoto(c *gin.Context, photo []byte) {
 	if photo == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "У строки нет фото"}})
 		return
 	}
-	c.Header("Cache-Control", "private, max-age=3600")
-	c.Data(http.StatusOK, http.DetectContentType(photo), photo)
+	sum := sha256.Sum256(photo)
+	c.Header("Cache-Control", "private, no-cache")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("ETag", fmt.Sprintf(`"%x"`, sum[:16]))
+	http.ServeContent(c.Writer, c.Request, "", time.Time{}, bytes.NewReader(photo))
 }
 
 // setMarkingStages — JSON {"rows":[5,6],"all":false,"stage":"received","note":""}: статус строк заказа (этап 3, выдача
@@ -421,6 +434,188 @@ func (s *Server) setMarkingStages(c *gin.Context) {
 		return
 	}
 	markingView(c, http.StatusOK, view)
+}
+
+// askMarkingRowEdit — владелец просит изменить строку :row с кодами в своём отправленном заказе; ответ — файл. Строки нет —
+// 400, чужой заказ — 404, просить нельзя (коды не получены, нанесены или отправлены, просьба уже есть) — 409.
+func (s *Server) askMarkingRowEdit(c *gin.Context) {
+	id, row, ok := markingRowRef(c)
+	if !ok {
+		return
+	}
+	view, err := s.marking.AskRowEdit(c.Request.Context(), id, currentUser(c).ID, row)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
+// cancelMarkingRowEdit — владелец отзывает просьбу изменить строку :row; ответ — файл, просьбы нет — 409.
+func (s *Server) cancelMarkingRowEdit(c *gin.Context) {
+	id, row, ok := markingRowRef(c)
+	if !ok {
+		return
+	}
+	view, err := s.marking.CancelRowEdit(c.Request.Context(), id, currentUser(c).ID, row)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
+// decideMarkingRowEdit — JSON {"allow":true|false,"note":"…"}: ответ на просьбу изменить строку :row (allow — коды строки
+// удаляются, строка открыта владельцу; отказ — с причиной note); ответ — файл. Нет allow или причины — 400, просьбы нет, коды
+// нанесены или отправлены — 409.
+func (s *Server) decideMarkingRowEdit(c *gin.Context) {
+	id, row, ok := markingRowRef(c)
+	if !ok {
+		return
+	}
+	allow, note, ok := markingDecision(c)
+	if !ok {
+		return
+	}
+	view, err := s.marking.DecideRowEdit(c.Request.Context(), id, row, allow, note)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
+// closeMarkingRowEdit — забрать разрешение на правку строки :row: она снова на модерации как есть, владельцу закрыта; ответ —
+// файл. Строки нет — 400, строка не на правке — 409.
+func (s *Server) closeMarkingRowEdit(c *gin.Context) {
+	id, row, ok := markingRowRef(c)
+	if !ok {
+		return
+	}
+	view, err := s.marking.CloseRowEdit(c.Request.Context(), id, row)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
+// markingDecision — тело ответа на просьбу {"allow":true|false,"note":"…"}; нет allow — 400 и false.
+func markingDecision(c *gin.Context) (allow bool, note string, ok bool) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		Allow *bool  `json:"allow"`
+		Note  string `json:"note"`
+	}
+	if c.ShouldBindJSON(&input) != nil || input.Allow == nil {
+		badRequest(c, "Укажите allow", "allow")
+		return false, "", false
+	}
+	return *input.Allow, input.Note, true
+}
+
+// addMarkingRow — пустая строка в конец таблицы заказа; ответ — файл. Клиенту в отправленном заказе — 409 (просьба —
+// askMarkingRows).
+func (s *Server) addMarkingRow(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	view, err := s.marking.AddRow(c.Request.Context(), id, markingClient(c))
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
+// askMarkingRows — JSON {"count":3}: владелец просит добавить строки в свой отправленный заказ; ответ — файл. Число не то —
+// 400, просьба уже есть или заказ не отправлен — 409.
+func (s *Server) askMarkingRows(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
+	var input struct {
+		Count int `json:"count"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		badRequest(c, "Укажите число строк", "count")
+		return
+	}
+	view, err := s.marking.AskRows(c.Request.Context(), id, currentUser(c).ID, input.Count)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
+// cancelMarkingRows — владелец отзывает просьбу о новых строках или убирает ответ с отказом; ответ — файл.
+func (s *Server) cancelMarkingRows(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	view, err := s.marking.CancelRows(c.Request.Context(), id, currentUser(c).ID)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
+// decideMarkingRows — JSON {"allow":true|false,"note":"…"}: ответ на просьбу о новых строках (allow — пустые строки
+// добавлены и открыты владельцу; отказ — с причиной note); ответ — файл. Нет allow или причины — 400, просьбы нет — 409.
+func (s *Server) decideMarkingRows(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	allow, note, ok := markingDecision(c)
+	if !ok {
+		return
+	}
+	view, err := s.marking.DecideRows(c.Request.Context(), id, allow, note)
+	if err != nil {
+		markingError(c, err)
+		return
+	}
+	markingView(c, http.StatusOK, view)
+}
+
+// setMarkingRowPhoto — multipart, поле photo (JPG или PNG до markingMaxPhotoBytes): фото добавленной строки :row; 204. Не
+// картинка, больше или строка из файла — 400, строка закрыта или хранилище не настроено — 409.
+func (s *Server) setMarkingRowPhoto(c *gin.Context) {
+	id, row, ok := markingRowRef(c)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, markingMaxPhotoBytes+(1<<20))
+	file, header, err := c.Request.FormFile("photo")
+	if err == nil {
+		defer file.Close()
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) || err == nil && header.Size > markingMaxPhotoBytes {
+		badRequest(c, fmt.Sprintf("Фото больше %d МБ", markingMaxPhotoBytes>>20), "photo")
+		return
+	}
+	if err != nil {
+		badRequest(c, "Выберите фото", "photo")
+		return
+	}
+	data, err := io.ReadAll(file)
+	if err != nil {
+		badRequest(c, "Не удалось прочитать фото", "photo")
+		return
+	}
+	if err := s.marking.SetRowPhoto(c.Request.Context(), id, row, data, markingClient(c)); err != nil {
+		markingError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 // markingRowCodes — коды маркировки строки :row: {"codes":["01…",…]}; нет кодов или клиенту они ещё не открыты — пустой
@@ -569,14 +764,15 @@ func sendCodesXLSX(c *gin.Context, body []byte, name, fallback string, err error
 	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body)
 }
 
-// submitMarkingFile — владелец (или администратор) отправляет готовый заказ на модерацию: 204; не готов — 400; уже
-// отправлен или изменился во время отправки — 409.
+// submitMarkingFile — владелец (или администратор) отправляет готовый заказ на модерацию, а в уже отправленном — строки, открытые
+// для правки: 204; не готов — 400; уже отправлен (без открытых строк или отправляет не автор и не администратор) или изменился
+// во время отправки — 409.
 func (s *Server) submitMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
 		return
 	}
-	if err := s.marking.Submit(c.Request.Context(), id); err != nil {
+	if err := s.marking.Submit(c.Request.Context(), id, currentUser(c).ID, currentUser(c).IsAdmin()); err != nil {
 		markingError(c, err)
 		return
 	}

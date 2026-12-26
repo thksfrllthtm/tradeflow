@@ -138,7 +138,9 @@ func (s *Server) requireMarking(c *gin.Context) {
 
 // requireMarkingFile follows requireMarking on /api/marking/files/:id. An administrator works with every file, the
 // uploader (any role) with own files, sent for moderation or not — except a client or a supplier
-// (repository.OrderAuthorRole): on an own order sent for moderation they only read (GET), any change answers 409. An
+// (repository.OrderAuthorRole): on an own order sent for moderation they only read (GET), any change answers 409, save for
+// asking to edit a row or to add rows and, while the importer has opened a row for editing, saving, checking and submitting
+// (markingSentChange; the service lets only the opened rows through). An
 // importer works with another user's order only while it is assigned to him and sent for moderation, but neither
 // deletes it nor changes its sheet (403); assigned but returned to the client — reads only (changes 409); assigned but never
 // sent (a supplier chose him on upload) — not visible yet, 404. Another importer's own order and any order sent for moderation the importer
@@ -182,7 +184,7 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 	switch {
 	case err != nil:
 	case access.Owner == user.ID:
-		if repository.OrderAuthorRole(user.Role) && access.Sent && !read {
+		if repository.OrderAuthorRole(user.Role) && access.Sent && !read && !markingSentChange(c, access.EditOpen) {
 			err = &marking.ConflictError{Message: "Заказ на модерации: изменения недоступны"}
 		}
 	case access.Holder != nil && *access.Holder == user.ID:
@@ -225,6 +227,20 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 	if s.markingParsed(c, id) {
 		c.Next()
 	}
+}
+
+// markingSentChange reports whether a client or a supplier may send this change to an own order already sent for moderation:
+// asking to edit a row or to add rows (and withdrawing it) always, working on the opened rows only while there are any.
+func markingSentChange(c *gin.Context, editOpen bool) bool {
+	switch c.Request.Method + " " + c.FullPath() {
+	case "POST /api/marking/files/:id/rows/:row/edit-request", "DELETE /api/marking/files/:id/rows/:row/edit-request",
+		"POST /api/marking/files/:id/rows-request", "DELETE /api/marking/files/:id/rows-request":
+		return true
+	case "PUT /api/marking/files/:id", "POST /api/marking/files/:id/check", "POST /api/marking/files/:id/submit",
+		"POST /api/marking/files/:id/rows/:row/photo":
+		return editOpen
+	}
+	return false
 }
 
 // markingParsed — заказ id можно менять: ИИ его в фоне уже не разбирает; чтение и удаление заказа — всегда. Иначе ответ 409

@@ -16,8 +16,14 @@ export type MarkingCell = { source: string; value: string; status: MarkingStatus
 // сервер берёт сохранённые. applied — владелец отметил, что коды строки нанесены на товар (вся строка; нет — false).
 // locked — у строки уже есть выданные коды (клиенту — и когда их число от него скрыто): строка закрыта — менять её
 // значения и удалять её сервер не даёт (409).
+// edit — правка строки после выдачи кодов: 'asked' — владелец заказа просит импортёра разрешить изменить строку (коды ещё
+// целы), 'open' — строка открыта владельцу (разрешили, либо её добавили по разрешению): он правит её и в отправленном
+// заказе, пока не отправит на модерацию; 'refused' — импортёр отказал, причина — editNote. added — строку добавили
+// вручную: в Excel её нет, фото к ней загружают отдельно (uploadRowPhoto). Эти поля сохранение таблицы тоже не меняет.
+// У владельца отправленного заказа locked — и у строки без кодов, если она не 'open'.
 export type MarkingStage = 'processing' | 'received' | 'rejected'
-export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell>; stage?: MarkingStage; stageNote?: string; marks?: number; boxNo?: number; applied?: boolean; locked?: boolean }
+export type MarkingRowEdit = 'asked' | 'open' | 'refused'
+export type MarkingRow = { sourceRow: number; cells: Record<string, MarkingCell>; stage?: MarkingStage; stageNote?: string; marks?: number; boxNo?: number; applied?: boolean; locked?: boolean; edit?: MarkingRowEdit; editNote?: string; added?: boolean }
 // options — только у полей-списков (значения выпадающего списка m-ark.asia); rule — поле правила маркировок (документ,
 // производитель, КП ВЭД, ТН ВЭД, GPC): считает сервер, вопросы в нём не держат проверку и отправку на модерацию.
 // added — значения, добавленные в список импортером или администратором (часть options; их можно переименовать и удалить).
@@ -86,6 +92,10 @@ export type MarkingFile = MarkingResult & {
   clientNoLogin?: boolean
   shippedRows?: number[]
   parsing?: boolean
+  // Владелец отправленного заказа просит импортёра добавить столько строк (0 — просьбы нет); rowsNote — причина
+  // последнего отказа ('' — нет). Старый сервер — 0 и ''.
+  rowsAsked: number
+  rowsNote: string
 } & MarkingAssignee
 // Строка списка файлов (заказ): rows — строк, ready — строк без вопросов, ask — ячеек
 // с вопросом, checked — проверку запускали, checkedRows — строк проверено программой, remarks — неразобранных замечаний;
@@ -151,6 +161,11 @@ export type MarkingFileSummary = {
   toCirculate: number
   toHand: number
   importerActs: boolean
+  // Правка после кодов: editAsked — строк, которые владелец просит разрешить изменить; editOpen — строк, открытых
+  // владельцу для правки; rowsAsked — столько строк владелец просит добавить (0 — просьбы нет). Старый сервер — 0.
+  editAsked: number
+  editOpen: number
+  rowsAsked: number
 } & MarkingAssignee
 // Переключатели моделей ИИ маркировок; available: false — у сервера нет ключа. models — из чего можно выбрать
 // модель слота (старый сервер не присылает — выбора нет). photo — вид обуви по фото («Оценить по фото»); у photo
@@ -173,6 +188,7 @@ const summary = (item: Partial<MarkingFileSummary> & { id: number }): MarkingFil
   cargoWaiting: item.cargoWaiting ?? 0, holdsCodes: item.holdsCodes ?? false,
   clientNoLogin: item.clientNoLogin ?? false, marksOpened: item.marksOpened ?? false, clientWaiting: item.clientWaiting ?? 0, parsing: item.parsing ?? false,
   direct: item.direct ?? 0, importerWaiting: item.importerWaiting ?? 0, toCirculate: item.toCirculate ?? 0, toHand: item.toHand ?? 0, importerActs: item.importerActs ?? false,
+  editAsked: item.editAsked ?? 0, editOpen: item.editOpen ?? 0, rowsAsked: item.rowsAsked ?? 0,
   importerId: item.importerId ?? null, importerName: item.importerName ?? '', free: item.free ?? false,
 })
 
@@ -187,6 +203,7 @@ const file = (body: MarkingFile): MarkingFile => ({
   clientOrder: body.clientOrder ?? false, marksOpenedAt: body.marksOpenedAt ?? null, importerActs: body.importerActs ?? false, createdByName: body.createdByName ?? '', clientId: body.clientId ?? null, clientName: body.clientName ?? '', createdAt: body.createdAt ?? '', updatedAt: body.updatedAt ?? '',
   importerId: body.importerId ?? null, importerName: body.importerName ?? '', free: body.free ?? false, codePath: body.codePath ?? {},
   clientNoLogin: body.clientNoLogin ?? false, shippedRows: body.shippedRows ?? [], parsing: body.parsing ?? false,
+  rowsAsked: body.rowsAsked ?? 0, rowsNote: body.rowsNote ?? '',
 })
 
 const filePath = (id: number) => `/api/marking/files/${id}`
@@ -249,6 +266,40 @@ export const markingApi = {
   // Та же отметка у нескольких строк (rows — номера строк файла) — всё или ничего (нельзя — 400/409 с причиной). Ответ — файл.
   setAppliedRows: (id: number, rows: number[], applied: boolean) =>
     request<MarkingFile>(`${filePath(id)}/rows/applied`, { method: 'POST', body: JSON.stringify({ rows, applied }) }).then(file),
+  // Правка строки после выдачи кодов. Владелец заказа (клиент или поставщик) просит импортёра разрешить изменить строку
+  // с кодами (askRowEdit; коды нанесены или уже отправлены — 409) и может отозвать просьбу (cancelRowEdit). Импортёр,
+  // который ведёт заказ, или администратор отвечает (decideRowEdit): allow — коды строки стираются, строка открыта
+  // владельцу (edit 'open'); отказ — с причиной note. Разрешение они же могут забрать (closeRowEdit): строка снова на
+  // модерации как есть, владельцу закрыта (строка не на правке — 409). Ответ всех четырёх — файл целиком.
+  askRowEdit: (id: number, sourceRow: number) =>
+    request<MarkingFile>(`${filePath(id)}/rows/${sourceRow}/edit-request`, { method: 'POST' }).then(file),
+  cancelRowEdit: (id: number, sourceRow: number) =>
+    request<MarkingFile>(`${filePath(id)}/rows/${sourceRow}/edit-request`, { method: 'DELETE' }).then(file),
+  decideRowEdit: (id: number, sourceRow: number, allow: boolean, note?: string) =>
+    request<MarkingFile>(`${filePath(id)}/rows/${sourceRow}/edit-decision`, { method: 'POST', body: JSON.stringify({ allow, note }) }).then(file),
+  closeRowEdit: (id: number, sourceRow: number) =>
+    request<MarkingFile>(`${filePath(id)}/rows/${sourceRow}/edit-decision`, { method: 'DELETE' }).then(file),
+  // Новая пустая строка в конце таблицы: сотруднику, который ведёт заказ, — всегда, владельцу-клиенту — пока заказ не
+  // отправлен (отправлен — 409: строки просят через askRows). Ответ — файл целиком.
+  addRow: (id: number) => request<MarkingFile>(`${filePath(id)}/rows`, { method: 'POST' }).then(file),
+  // Владелец отправленного заказа просит добавить count строк (askRows), отзывает просьбу или убирает сообщение об
+  // отказе (cancelRows). Импортёр или администратор отвечает (decideRows): allow — в конец таблицы добавляются пустые
+  // строки, открытые владельцу; отказ — с причиной note. Ответ — файл целиком.
+  askRows: (id: number, count: number) =>
+    request<MarkingFile>(`${filePath(id)}/rows-request`, { method: 'POST', body: JSON.stringify({ count }) }).then(file),
+  cancelRows: (id: number) => request<MarkingFile>(`${filePath(id)}/rows-request`, { method: 'DELETE' }).then(file),
+  decideRows: (id: number, allow: boolean, note?: string) =>
+    request<MarkingFile>(`${filePath(id)}/rows-decision`, { method: 'POST', body: JSON.stringify({ allow, note }) }).then(file),
+  // Фото добавленной строки (JPG или PNG до 10 МБ): тому, кто сейчас может править строку. После загрузки превью — заново photos().
+  uploadRowPhoto: async (id: number, sourceRow: number, photo: File): Promise<void> => {
+    const form = new FormData()
+    form.append('photo', photo)
+    const response = await fetch(`${filePath(id)}/rows/${sourceRow}/photo`, { method: 'POST', credentials: 'include', body: form })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({})) as { error?: { message?: string } }
+      throw new Error(body.error?.message ?? 'Не удалось загрузить фото')
+    }
+  },
   // Коды нескольких строк одним Excel — адрес для <a href download>; rows — номера строк файла через запятую.
   codesUrl: (id: number, rows: number[]) => `${filePath(id)}/codes.xlsx?rows=${rows.join(',')}`,
   // ИИ проверяет СОХРАНЁННУЮ таблицу (ничего не меняет — только замечания, они сохраняются на сервере).

@@ -341,7 +341,7 @@ func (r *markingRepository) MarkingFiles(_ context.Context, userID int64, import
 			Sent: f.SentCount, Processing: f.ProcessingCount, Received: f.ReceivedCount, Rejected: f.RejectedCount,
 			ReturnedAt: f.ReturnedAt, HasSource: f.SourceKey != "", Parsing: f.Parsing, CreatedBy: f.CreatedBy, CreatedByName: r.userName(f.CreatedBy), CreatedAt: f.CreatedAt,
 			CreatedByRole: r.role(f.CreatedBy), AssigneeID: f.AssigneeID, AssigneeName: r.userName(f.AssigneeID), MarksOpenedAt: f.MarksOpenedAt,
-			ClientID: f.ClientID, ClientName: r.userName(f.ClientID), ClientNoLogin: r.noLogin(f)})
+			ClientID: f.ClientID, ClientName: r.userName(f.ClientID), ClientNoLogin: r.noLogin(f), EditAsked: f.EditAskedCount, EditOpen: f.EditOpenCount, RowsAsked: f.RowsAsked})
 	}
 	return items, nil
 }
@@ -381,7 +381,7 @@ func (r *markingRepository) MarkingFileAccess(_ context.Context, id int64) (repo
 		return repository.MarkingAccess{}, repository.ErrNotFound
 	}
 	return repository.MarkingAccess{Owner: *file.CreatedBy, OwnerRole: r.role(file.CreatedBy), Sent: file.SentCount > 0, Returned: file.ReturnedAt != nil,
-		Assignee: file.AssigneeID, Holder: r.holder(file), ClientNoLogin: r.noLogin(file)}, nil
+		Assignee: file.AssigneeID, Holder: r.holder(file), ClientNoLogin: r.noLogin(file), EditOpen: file.EditOpenCount > 0}, nil
 }
 
 // MarkMarkingSent — как условный UPDATE репозитория: только если updated_at файла — updatedAt (прочитанное при
@@ -395,8 +395,9 @@ func (r *markingRepository) MarkMarkingSent(_ context.Context, id int64, updated
 		return repository.ErrMarkingChanged
 	}
 	file.SentCount, file.ReturnedAt = file.RowCount, nil
+	file.RowsAsked, file.RowsNote = 0, ""
 	if rows != nil {
-		file.TableRows, file.RejectedCount, file.MarksOpenedAt = rows, 0, nil
+		file.TableRows, file.RejectedCount, file.EditOpenCount, file.MarksOpenedAt = rows, 0, 0, nil
 	}
 	r.openReady(file)
 	return nil
@@ -428,11 +429,38 @@ func (r *markingRepository) SaveMarkingStages(_ context.Context, in *repository.
 		kept = append(kept, code)
 	}
 	r.codes = kept
+	file.ReadyCount, file.AskCount = in.ReadyCount, in.AskCount
+	setCheckedRows(file, in)
 	file.TableRows, file.ProcessingCount, file.ReceivedCount, file.RejectedCount = in.TableRows, in.ProcessingCount, in.ReceivedCount, in.RejectedCount
-	if len(removed) > 0 || len(codes) > 0 {
+	file.EditAskedCount, file.EditOpenCount = in.EditAskedCount, in.EditOpenCount
+	if in.ReceivedCount == 0 {
 		file.MarksOpenedAt = nil
 	}
 	r.openReady(file)
+	file.UpdatedAt = time.Now()
+	return nil
+}
+
+// SaveMarkingRowsRequest — как условный UPDATE репозитория: просьба о новых строках, withTable — и таблица со счётчиками;
+// только если заказ не менялся с чтения.
+// setCheckedRows — как в репозитории: отпечатки и число проверенных пишутся, только если в записи in они есть.
+func setCheckedRows(file, in *repository.MarkingFile) {
+	if len(in.CheckedRows) > 0 && string(in.CheckedRows) != "null" {
+		file.CheckedRows, file.CheckedCount = in.CheckedRows, in.CheckedCount
+	}
+}
+
+func (r *markingRepository) SaveMarkingRowsRequest(_ context.Context, in *repository.MarkingFile, withTable bool) error {
+	file, ok := r.files[in.ID]
+	if !ok || !file.UpdatedAt.Equal(in.UpdatedAt) {
+		return repository.ErrMarkingChanged
+	}
+	file.RowsAsked, file.RowsNote = in.RowsAsked, in.RowsNote
+	if withTable {
+		file.TableRows, file.RowCount, file.ReadyCount, file.AskCount = in.TableRows, in.RowCount, in.ReadyCount, in.AskCount
+		file.CheckedCount, file.EditAskedCount, file.EditOpenCount = in.CheckedCount, in.EditAskedCount, in.EditOpenCount
+		setCheckedRows(file, in)
+	}
 	file.UpdatedAt = time.Now()
 	return nil
 }
@@ -537,8 +565,10 @@ func (r *markingRepository) SaveMarkingTable(_ context.Context, in *repository.M
 	}
 	file.TableRows, file.RowCount, file.ReadyCount, file.AskCount = in.TableRows, in.RowCount, in.ReadyCount, in.AskCount
 	file.CheckedCount = in.CheckedCount
+	setCheckedRows(file, in)
+	file.EditAskedCount, file.EditOpenCount = in.EditAskedCount, in.EditOpenCount
 	file.ProcessingCount, file.ReceivedCount, file.RejectedCount = in.ProcessingCount, in.ReceivedCount, in.RejectedCount
-	if in.ReceivedCount == 0 || in.ReceivedCount+in.RejectedCount < in.RowCount {
+	if in.ReceivedCount == 0 {
 		file.MarksOpenedAt = nil
 	}
 	r.openReady(file)
@@ -572,6 +602,7 @@ func (r *markingRepository) ReplaceMarkingSheet(_ context.Context, in *repositor
 		file.ReturnedAt = new(time.Now())
 	}
 	file.SentCount, file.ProcessingCount, file.ReceivedCount, file.RejectedCount, file.RulesAppliedAt = 0, 0, 0, 0, nil
+	file.EditAskedCount, file.EditOpenCount, file.RowsAsked, file.RowsNote = 0, 0, 0, ""
 	file.MarksOpenedAt = nil
 	// Как транзакция репозитория: коды прежнего листа удаляются той же записью.
 	r.codes = slices.DeleteFunc(r.codes, func(c repository.MarkingCode) bool { return c.FileID == in.ID })
@@ -1424,6 +1455,15 @@ var markingRoutes = []struct{ method, path, body string }{
 	{http.MethodGet, "/api/marking/files/1/photos", ""},
 	{http.MethodGet, "/api/marking/files/1/photos/2", ""},
 	{http.MethodPut, "/api/marking/files/1/stages", `{"rows":[5],"stage":"processing"}`},
+	{http.MethodPost, "/api/marking/files/1/rows", ""},
+	{http.MethodPost, "/api/marking/files/1/rows-request", `{"count":1}`},
+	{http.MethodDelete, "/api/marking/files/1/rows-request", ""},
+	{http.MethodPost, "/api/marking/files/1/rows-decision", `{"allow":true}`},
+	{http.MethodPost, "/api/marking/files/1/rows/5/edit-request", ""},
+	{http.MethodDelete, "/api/marking/files/1/rows/5/edit-request", ""},
+	{http.MethodPost, "/api/marking/files/1/rows/5/edit-decision", `{"allow":true}`},
+	{http.MethodDelete, "/api/marking/files/1/rows/5/edit-decision", ""},
+	{http.MethodPost, "/api/marking/files/1/rows/5/photo", ""},
 	{http.MethodGet, "/api/marking/files/1/marks/5", ""},
 	{http.MethodGet, "/api/marking/files/1/rows/5/codes.xlsx", ""},
 	{http.MethodGet, "/api/marking/files/1/codes.xlsx?rows=5", ""},
@@ -1541,10 +1581,10 @@ func multipartRequest(t *testing.T, fileName string, content []byte, sheet strin
 // fileKeys, listKeys — ключи ответов «файл» и строки списка из задания: frontend читает ровно их.
 var (
 	fileKeys = []string{"ai", "check", "clientId", "clientName", "clientNoLogin", "clientOrder", "codePath", "createdAt", "createdBy", "createdByName", "fields", "fileName", "free", "hasSource", "id",
-		"importerActs", "importerId", "importerName", "marksOpenedAt", "parsing", "photoKinds", "returnedAt", "rows", "rulesApplied", "sent", "sheet", "sheets", "shippedRows", "updatedAt"}
-	listKeys = []string{"accepted", "acceptedPart", "aiSkipped", "applied", "ask", "cargoWaiting", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "clientNoLogin", "clientWaiting", "createdAt", "createdBy", "createdByName", "direct", "free",
+		"importerActs", "importerId", "importerName", "marksOpenedAt", "parsing", "photoKinds", "returnedAt", "rows", "rowsAsked", "rowsNote", "rulesApplied", "sent", "sheet", "sheets", "shippedRows", "updatedAt"}
+	listKeys = []string{"accepted", "acceptedPart", "aiSkipped", "applied", "ask", "cargoWaiting", "checked", "checkedRows", "circulated", "circulatedPart", "clientId", "clientName", "clientNoLogin", "clientWaiting", "createdAt", "createdBy", "createdByName", "direct", "editAsked", "editOpen", "free",
 		"handed", "handedPart", "hasSource", "holdsCodes", "id", "importer", "importerActs", "importerId", "importerName", "importerPart", "importerWaiting", "marksOpened", "name", "parsing", "processing", "ready", "received",
-		"rejected", "remarks", "returnedAt", "rows", "sent", "sheet", "shipped", "shippedPart", "toCirculate", "toHand", "updatedAt", "waiting"}
+		"rejected", "remarks", "returnedAt", "rows", "rowsAsked", "sent", "sheet", "shipped", "shippedPart", "toCirculate", "toHand", "updatedAt", "waiting"}
 )
 
 func jsonKeys(t *testing.T, raw []byte) []string {
@@ -2246,20 +2286,25 @@ func testMarkingRules(t *testing.T, role string) {
 	}
 }
 
-// Несуществующий файл — 404 на всех маршрутах с id; неверный id — 400.
+// Несуществующий файл — 404 на всех маршрутах с id; неверный id — 400. Просьбы администратору закрыты ролью (403), а фото без
+// файла — 400: их проверяет клиент, у него доступ к заказу — раньше.
 func TestMarkingFileNotFound(t *testing.T) {
-	server, _ := markingServer(repository.RoleAdmin)
+	admin, _ := markingServer(repository.RoleAdmin)
+	client, _ := markingServer(repository.RoleClient)
 	for _, route := range markingRoutes {
 		if !strings.Contains(route.path, "/files/1") {
 			continue
 		}
-		target := strings.Replace(route.path, "/files/1", "/files/99", 1)
+		target, server := strings.Replace(route.path, "/files/1", "/files/99", 1), admin
+		if strings.HasSuffix(route.path, "-request") || strings.HasSuffix(route.path, "/photo") {
+			server = client
+		}
 		response := markingSend(server, route.method, target, route.body)
 		if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "Файл не найден") {
 			t.Errorf("%s %s: %d %s", route.method, target, response.Code, response.Body.String())
 		}
 	}
-	if response := markingGet(server, "/api/marking/files/abc"); response.Code != http.StatusBadRequest {
+	if response := markingGet(admin, "/api/marking/files/abc"); response.Code != http.StatusBadRequest {
 		t.Errorf("неверный id: %d", response.Code)
 	}
 }
@@ -2593,7 +2638,7 @@ func TestMarkingFilePhotos(t *testing.T) {
 	}
 	photo := markingGet(server, "/api/marking/files/1/photos/6")
 	if photo.Code != http.StatusOK || photo.Header().Get("Content-Type") != "image/png" ||
-		photo.Header().Get("Cache-Control") != "private, max-age=3600" || !bytes.HasPrefix(photo.Body.Bytes(), []byte("\x89PNG")) {
+		photo.Header().Get("Cache-Control") != "private, no-cache" || !bytes.HasPrefix(photo.Body.Bytes(), []byte("\x89PNG")) {
 		t.Errorf("фото: %d %v %.20q", photo.Code, photo.Header(), photo.Body.String())
 	}
 	if response := markingGet(server, "/api/marking/files/1/photos/999"); response.Code != http.StatusNotFound {
@@ -3253,6 +3298,8 @@ func TestMarkingSentOrder(t *testing.T) {
 		{http.MethodPost, path + "/photo-names", ""},
 		{http.MethodPost, path + "/rules", ""},
 		{http.MethodPost, path + "/submit", ""},
+		{http.MethodPost, path + "/rows", ""},
+		{http.MethodPost, path + "/rows/2/photo", ""},
 	} {
 		response := markingSend(client, route.method, route.target, route.body)
 		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Заказ на модерации: изменения недоступны") {

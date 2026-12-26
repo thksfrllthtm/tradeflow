@@ -617,8 +617,12 @@ func TestStale(t *testing.T) {
 	edited := rows()
 	edited[0].Cells["color"] = Cell{Value: "Красный", Status: StatusOK}
 	old := map[string]string{"2": prints["2"], "3": prints["3"]}
-	if stale(edited, old) || stale(edited, nil) || stale(edited, map[string]string{}) {
+	if stale(edited, old) || stale(edited, nil) {
 		t.Error("проверка до отпечатков «s…» — устарела")
+	}
+	// Пустой набор — не то же, что его нет: отпечатки единственной строки убрали (dropPrints), её надо проверить.
+	if !stale(checked, map[string]string{}) || stale(nil, map[string]string{}) {
+		t.Error("пустой набор отпечатков: строки не изменены или таблица без строк устарела")
 	}
 	// Отпечаток сайта без «*»: та же строка — не старая.
 	if all := rowPrints(checked, nil); all["s3"] != sitePrint(checked[1]) || stale(checked, all) || !stale(edited, all) {

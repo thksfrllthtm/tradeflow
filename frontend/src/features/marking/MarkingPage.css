@@ -322,6 +322,14 @@ table.sheet.mk-table tbody tr.mk-spacer > td { padding: 0; border: 0; background
 .mk-table.mk-has-marks { --mk-box-w: 104px; --mk-marks-w: 96px; }
 /* У строки владельца, ждущей приёмки, — четвёртая кнопка «Убрать из накладной»; у логиста — «Вернуть от импортёра». */
 .mk-table.mk-has-recall { --mk-ops-w: 152px; }
+/* Тому, кто наносит и отправляет коды, — ещё «Попросить изменить» или «Изменить»: четыре кнопки, с отзывом — пять. */
+.mk-table.mk-has-edit { --mk-ops-w: 152px; }
+.mk-table.mk-has-recall.mk-has-edit { --mk-ops-w: 188px; }
+/* Есть добавленные строки, которые можно править, — рядом с превью кнопка «Заменить фото» (24 + промежуток 4). */
+.mk-table.mk-photo-edit { --mk-photo-w: 93px; }
+.mk-table.mk-photo-edit .mk-thumb, .mk-table.mk-photo-edit .mk-thumb:hover:not(:disabled) { display: inline-block; margin: 0; vertical-align: middle; }
+.mk-table .mk-thumb + .file-button { margin-left: 4px; }
+.mk-table .mk-photo .file-button { vertical-align: middle; }
 .mk-table .mk-pick-box { width: 16px; height: 16px; margin: 0 8px 0 0; vertical-align: middle; cursor: pointer; }
 .mk-table .mk-pick-box:focus-visible { outline: 2px solid var(--tf-green); outline-offset: 1px; }
 .mk-table th:first-child, .mk-table td.mk-row-no { position: sticky; left: 0; box-sizing: border-box; width: var(--mk-no-w); min-width: var(--mk-no-w); max-width: var(--mk-no-w); white-space: nowrap; box-shadow: inset -1px 0 0 var(--tf-border-inner); }
@@ -527,6 +535,9 @@ table.sheet.mk-table tbody tr.mk-picked > td:not([aria-selected="true"]) { backg
 /* Текстовое поле: поле на всю ширину и «Сохранить» — оба 36px. */
 .mk-pop-text { display: flex; align-items: center; gap: 8px; }
 .mk-pop-text input { flex: 1 1 auto; width: auto; min-width: 0; }
+/* «+» в шапке «Операций»: сколько строк попросить. */
+.mk-add-rows { display: flex; align-items: flex-end; gap: 8px; }
+.mk-add-rows label { flex: 1 1 auto; min-width: 0; }
 /* Под полем: как понято набранное и что в нём не так; сказать нечего — скрыто. Окошко не помещается по высоте — сжимаются и прокручиваются она и
    «Откуда значение», поле и низ окошка на месте. У размерного ряда (live) две строки
    не сжимаются; итог (последняя строка) виден и при прокрутке длинного ряда. */

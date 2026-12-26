@@ -133,7 +133,7 @@ describe('markingApi.files', () => {
 
     expect(await markingApi.files()).toEqual([{ id: 3, name: 'заказ.xlsx', sheet: '', rows: 0, ready: 0, waiting: 0, ask: 0, checked: false, remarks: 0,
       checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0,
-      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', clientId: null, clientName: '', createdAt: '', updatedAt: '', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, clientNoLogin: false, marksOpened: false, clientWaiting: 0, parsing: false, direct: 0, importerWaiting: 0, toCirculate: 0, toHand: 0, importerActs: false, importerId: null, importerName: '', free: false }])
+      hasSource: false, createdBy: null, returnedAt: null, createdByName: '', clientId: null, clientName: '', createdAt: '', updatedAt: '', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, editAsked: 0, editOpen: 0, rowsAsked: 0, clientNoLogin: false, marksOpened: false, clientWaiting: 0, parsing: false, direct: 0, importerWaiting: 0, toCirculate: 0, toHand: 0, importerActs: false, importerId: null, importerName: '', free: false }])
   })
 
   it('кто ведёт заказ и свободен ли он — из ответа', async () => {
@@ -353,5 +353,40 @@ describe('markingApi: значения списков полей', () => {
     expect(request.body).toBeUndefined()
     expect(request.url).toBe('/api/marking/options?field=upper&value=%D0%98%D1%81%D0%BA.+%D0%BA%D0%BE%D0%B6%D0%B0+%26+co')
     expect(new URL(request.url, 'http://x').searchParams.get('value')).toBe('Иск. кожа & co')
+  })
+})
+
+describe('markingApi: правка строки после кодов и новые строки', () => {
+  const calls: [string, () => Promise<unknown>, string, string, unknown][] = [
+    ['askRowEdit', () => markingApi.askRowEdit(12, 5), 'POST', '/rows/5/edit-request', undefined],
+    ['cancelRowEdit', () => markingApi.cancelRowEdit(12, 5), 'DELETE', '/rows/5/edit-request', undefined],
+    ['decideRowEdit, разрешить', () => markingApi.decideRowEdit(12, 5, true), 'POST', '/rows/5/edit-decision', { allow: true }],
+    ['decideRowEdit, отказать', () => markingApi.decideRowEdit(12, 5, false, 'нельзя'), 'POST', '/rows/5/edit-decision', { allow: false, note: 'нельзя' }],
+    ['closeRowEdit', () => markingApi.closeRowEdit(12, 5), 'DELETE', '/rows/5/edit-decision', undefined],
+    ['addRow', () => markingApi.addRow(12), 'POST', '/rows', undefined],
+    ['askRows', () => markingApi.askRows(12, 3), 'POST', '/rows-request', { count: 3 }],
+    ['cancelRows', () => markingApi.cancelRows(12), 'DELETE', '/rows-request', undefined],
+    ['decideRows, разрешить', () => markingApi.decideRows(12, true), 'POST', '/rows-decision', { allow: true }],
+    ['decideRows, отказать', () => markingApi.decideRows(12, false, 'нельзя'), 'POST', '/rows-decision', { allow: false, note: 'нельзя' }],
+  ]
+  it.each(calls)('%s: адрес, метод и тело; ответ нормализуется как файл (без новых полей — 0 и пусто)', async (_, call, method, path, body) => {
+    fetchMock.mockResolvedValue(json({ id: 12, rows }))
+    expect(await call()).toMatchObject({ id: 12, rows, rowsAsked: 0, rowsNote: '', codePath: {} })
+    const request = sent()
+    expect([request.method, request.url]).toEqual([method, `/api/marking/files/12${path}`])
+    expect(request.body === undefined ? undefined : JSON.parse(request.body as string)).toEqual(body)
+  })
+
+  it('uploadRowPhoto — multipart с полем photo; отказ — сообщение сервера, без тела — общий текст', async () => {
+    const photo = new File(['x'], 'фото.png', { type: 'image/png' })
+    await markingApi.uploadRowPhoto(12, 5, photo)
+    const request = sent()
+    expect([request.method, request.url]).toEqual(['POST', '/api/marking/files/12/rows/5/photo'])
+    expect([...(request.body as FormData).entries()]).toEqual([['photo', photo]])
+
+    fetchMock.mockResolvedValue(json({ error: { message: 'Нужна картинка JPG или PNG' } }, 400))
+    await expect(markingApi.uploadRowPhoto(12, 5, photo)).rejects.toThrow('Нужна картинка JPG или PNG')
+    fetchMock.mockResolvedValue(new Response(null, { status: 502 }))
+    await expect(markingApi.uploadRowPhoto(12, 5, photo)).rejects.toThrow('Не удалось загрузить фото')
   })
 })

@@ -49,6 +49,7 @@ type FileRepository interface {
 	MarkMarkingRulesApplied(ctx context.Context, id int64, sheet string) error
 	MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time, rows repository.JSON) error
 	SaveMarkingStages(ctx context.Context, file *repository.MarkingFile, updatedAt time.Time, removed []int, codes []repository.MarkingCode) error
+	SaveMarkingRowsRequest(ctx context.Context, file *repository.MarkingFile, withTable bool) error
 	NextMarkingBoxNumbers(ctx context.Context, n int) ([]int64, error)
 	MarkingCodes(ctx context.Context, fileID int64, sourceRow int) ([]string, error)
 	MarkingRowsCodes(ctx context.Context, fileID int64, rows []int, cargoID int64) (map[int][]string, error)
@@ -167,6 +168,9 @@ type FileView struct {
 	// ShippedRows — номера строк (SourceRow) по возрастанию, хоть один код которых в передаче логистике: удалить строку и
 	// менять её статус нельзя; не nil. Клиенту — и пока маркировки не открыты; логисту — только его строки (CargoFile).
 	ShippedRows []int `json:"shippedRows"`
+	// RowsAsked, RowsNote — сколько строк владелец просит добавить (0 — не просит) и причина отказа; логисту — пусто.
+	RowsAsked int    `json:"rowsAsked"`
+	RowsNote  string `json:"rowsNote"`
 }
 
 // importerOf — импортер заказа (кто ведёт): принявший заказ (assignee), а если его нет и владелец сам импортер — владелец;
@@ -385,9 +389,10 @@ func rowPrints(rows []Row, remarks []Remark) map[string]string {
 
 // stale — после проверки изменили поля сайта строки, которой не было в замечаниях (sitePrint не как в prints), или
 // появилась строка, которой при проверке не было (иначе новый номер строки обходил бы проверку). В prints нет ни
-// одного ключа «s…» (проверка до этих отпечатков) или prints nil — ничего не считается изменённым.
+// одного ключа «s…» (проверка до этих отпечатков) или prints nil — ничего не считается изменённым; prints пустой, но не
+// nil (dropPrints убрал отпечатки единственной строки) — изменены все.
 func stale(rows []Row, prints map[string]string) bool {
-	site := false
+	site := prints != nil && len(prints) == 0
 	for key := range prints {
 		if strings.HasPrefix(key, "s") {
 			site = true
@@ -481,7 +486,8 @@ func clientCounts(file repository.MarkingFile, rows []Row) (ready, asks, checked
 // коды — им показывается). Free остаётся: отправлен и никем не взят — клиент
 // может отозвать заказ (Withdraw); у строк уже есть коды или заказ создал сотрудник — Free false (отозвать нельзя, Withdraw
 // — 409 или 404). RulesApplied и ClientNoLogin — для сотрудников: клиенту всегда false. Кому коды переданы вместо клиента
-// заказа (Recipient в CodePath), видит клиент, поставщику и логисту имени нет. Маркировки
+// заказа (Recipient в CodePath), видит клиент, поставщику и логисту имени нет. В отправленном заказе закрыты (Locked) все
+// строки, кроме открытых для правки, и проверка устарела (Check.Stale), только если изменили их. Маркировки
 // клиенту не открыты — полученные строки показываются «на обработке» (HideMarks).
 func ClientView(view *FileView, role string) {
 	if role != repository.RoleSupplier && role != repository.RoleCargo {
@@ -504,12 +510,18 @@ func ClientView(view *FileView, role string) {
 	if !view.ClientOrder {
 		view.ReturnedAt, view.CreatedByName = nil, ""
 	}
+	if view.Sent {
+		lockSentRows(view.Rows)
+	}
 	if view.MarksOpenedAt == nil {
 		HideMarks(view.Rows)
 		view.CodePath = map[int]repository.MarkingRowCodePath{}
 	}
 	if view.Check != nil {
 		view.Check.Remarks = ClientRemarks(view.Check.Remarks)
+		if view.Sent {
+			view.Check.Stale = view.Check.openStale
+		}
 	}
 }
 
@@ -553,8 +565,9 @@ func setTable(file *repository.MarkingFile, result *Result) error {
 	return setRows(file, result.Rows)
 }
 
-// setRows — строки таблицы и счётчики: строк, строк без вопросов, ячеек-вопросов, строк на обработке, получивших коды и
-// отклонённых. Locked не хранится — сбрасывается (на месте).
+// setRows — строки таблицы и счётчики: строк, строк без вопросов, ячеек-вопросов, строк на обработке, получивших коды,
+// отклонённых, с просьбой о правке и открытых для правки. Открытая для правки — без вопросов: счётчики — для сотрудника, а
+// отвечает на них владелец (ему список считает clientCounts). Locked не хранится — сбрасывается (на месте).
 func setRows(file *repository.MarkingFile, rows []Row) error {
 	if rows == nil {
 		rows = []Row{}
@@ -568,8 +581,12 @@ func setRows(file *repository.MarkingFile, rows []Row) error {
 	}
 	file.TableRows, file.RowCount, file.ReadyCount, file.AskCount = table, len(rows), 0, 0
 	file.ProcessingCount, file.ReceivedCount, file.RejectedCount = 0, 0, 0
+	file.EditAskedCount, file.EditOpenCount = 0, 0
 	for _, row := range rows {
-		asks := rowAsks(row, false)
+		asks := 0
+		if row.Edit != EditOpen {
+			asks = rowAsks(row, false)
+		}
 		file.AskCount += asks
 		if asks == 0 {
 			file.ReadyCount++
@@ -581,6 +598,12 @@ func setRows(file *repository.MarkingFile, rows []Row) error {
 			file.ReceivedCount++
 		case StageRejected:
 			file.RejectedCount++
+		}
+		switch row.Edit {
+		case EditAsked:
+			file.EditAskedCount++
+		case EditOpen:
+			file.EditOpenCount++
 		}
 	}
 	return nil
@@ -618,11 +641,30 @@ func codesRowError(row int, client bool) error {
 	return &ConflictError{Message: fmt.Sprintf("Строка %d файла: коды уже выданы, поэтому строка не меняется и не удаляется. %s статус «Получена»", row, action)}
 }
 
-// lockRows — Row.Locked для ответа (на месте): у строки есть выданные коды.
+// lockRows — строки для ответа (на месте): Row.Locked — у строки есть выданные коды; ключ фото в хранилище (Row.Photo) наружу
+// не отдаётся — фото сайт берёт по номеру строки (FilePhoto, FileThumbs).
 func lockRows(rows []Row) {
 	for i := range rows {
-		rows[i].Locked = rows[i].Marks > 0
+		rows[i].Locked, rows[i].Photo = rows[i].Marks > 0, ""
 	}
+}
+
+// lockSentRows — Row.Locked для ответа владельцу отправленного заказа (на месте): открыты только строки на правке.
+func lockSentRows(rows []Row) {
+	for i := range rows {
+		rows[i].Locked = rows[i].Edit != EditOpen
+	}
+}
+
+// openRows — строки, открытые владельцу для правки (новый срез, ячейки общие).
+func openRows(rows []Row) []Row {
+	return slices.DeleteFunc(slices.Clone(rows), func(row Row) bool { return row.Edit != EditOpen })
+}
+
+// heldRows — строки отправленного заказа, не открытые владельцу: открытые проверяет он (Submit — только с его свежей проверкой),
+// сотруднику они проверку не старят — иначе шапка звала бы его «Проверить» строки, которые владелец ещё заполняет.
+func heldRows(rows []Row) []Row {
+	return slices.DeleteFunc(slices.Clone(rows), func(row Row) bool { return row.Edit == EditOpen })
 }
 
 // Files — список файлов сотрудника userID (repository.AllUsers — всех), новые сверху; импортеру — и закреплённые за ним
@@ -849,7 +891,7 @@ func (s *Service) cargoFiles(ctx context.Context, cargoID int64) ([]repository.M
 
 // CargoFile — заказ id для логиста cargoID: только его строки rows (CargoRows, по возрастанию), как клиенту (ClientView:
 // без полей правила, «Наименования» и производителей, но с импортером заказа), без проверки (Check), «свободен» (Free), возврата
-// (ReturnedAt) и оценки по фото; путь кодов (CodePath) — только его строк и по его кодам. Нет заказа —
+// (ReturnedAt), просьб о правке и новых строках и оценки по фото; путь кодов (CodePath) — только его строк и по его кодам. Нет заказа —
 // repository.ErrNotFound.
 func (s *Service) CargoFile(ctx context.Context, id, cargoID int64, rows []int) (*FileView, error) {
 	view, err := s.file(ctx, id, cargoID)
@@ -866,6 +908,10 @@ func (s *Service) CargoFile(ctx context.Context, id, cargoID int64, rows []int) 
 	maps.DeleteFunc(view.CodePath, func(row int, _ repository.MarkingRowCodePath) bool { return !own(row) })
 	view.ShippedRows = slices.DeleteFunc(view.ShippedRows, func(row int) bool { return !own(row) })
 	view.Check, view.Free, view.ReturnedAt, view.PhotoKinds = nil, false, nil, false
+	view.RowsAsked, view.RowsNote = 0, ""
+	for i := range view.Rows {
+		view.Rows[i].Edit, view.Rows[i].EditNote = "", ""
+	}
 	return view, nil
 }
 
@@ -887,6 +933,7 @@ func (s *Service) file(ctx context.Context, id, cargoID int64) (*FileView, error
 		ClientOrder: repository.OrderAuthorRole(file.CreatedByRole), MarksOpenedAt: file.MarksOpenedAt,
 		ClientID: file.ClientID, ClientName: file.ClientName, ClientNoLogin: file.ClientNoLogin,
 		ImporterActs: file.CreatedByRole == repository.RoleImporter && file.ClientID != nil,
+		RowsAsked:    file.RowsAsked, RowsNote: file.RowsNote,
 	}
 	view.ImporterID, view.ImporterName, view.Free = importerOf(file.CreatedBy, file.CreatedByRole, file.CreatedByName, file.AssigneeID,
 		file.AssigneeName, file.SentCount > 0)
@@ -941,7 +988,10 @@ func (s *Service) file(ctx context.Context, id, cargoID int64) (*FileView, error
 		if err != nil {
 			return nil, err
 		}
-		check.Stale = stale(view.Rows, prints)
+		check.Stale, check.openStale = stale(view.Rows, prints), stale(openRows(view.Rows), prints)
+		if view.Sent {
+			check.Stale = stale(heldRows(view.Rows), prints)
+		}
 		view.Check = check
 	}
 	if view.CodePath, err = s.files.MarkingCodePaths(ctx, id, cargoID); err != nil {
@@ -969,9 +1019,11 @@ func fileRows(file repository.MarkingFile) ([]Row, error) {
 // SaveFile — сохранить таблицу целиком (счётчики считает сервер), только если лист файла — sheet (иначе
 // ConflictError); пустая таблица — только поверх пустой. remarks nil — замечания не трогать, иначе — заменить список
 // неразобранных; в обоих случаях из замечаний убираются строки, которых в таблице нет (remarksOnRows). Значения ячеек по спискам не проверяются: человек мог ввести своё. Ячейки правила маркировок
-// пересчитываются (applyRules по отметке правила файла); возвращает сохранённые строки и изменили ли их после проверки (stale). client — сохраняет клиент:
+// пересчитываются (applyRules по отметке правила файла); возвращает сохранённые строки и изменили ли их после проверки (stale; клиенту в отправленном заказе — только открытые для правки). client — сохраняет клиент:
 // его ячейки и замечания по полям правила и «Наименованию» не принимаются, вместо них остаются сохранённые (ручные
-// правки импортера в этих столбцах не теряются). Статусы строк (Stage, StageNote, Marks, BoxNo, Applied) не принимаются ни от кого: у
+// правки импортера в этих столбцах не теряются), а в отправленном заказе ему можно менять и удалять только строки, открытые
+// для правки (EditOpen): остальные и замечания по ним — как сохранены, правка, удаление или новая строка — ConflictError.
+// Ответ клиенту — без маркировок, пока они ему не открыты (HideMarks). Статусы и правки строк (Stage, StageNote, Marks, BoxNo, Applied, Edit, EditNote, Added, Photo) не принимаются ни от кого: у
 // каждой строки остаются сохранённые (новой строке — пустые). Строка с выданными кодами закрыта: значения её ячеек не
 // меняются (codesRowEdited) и сама она не удаляется — ConflictError, ничего не записано (статус и пометки ячейки — можно). Таблица пишется,
 // только если заказ не менялся с чтения (saveRetry): статус, поставленный или снятый во время записи, не затирается.
@@ -1066,6 +1118,10 @@ func (s *Service) saveFile(ctx context.Context, id int64, sheet string, rows []R
 	if err != nil {
 		return nil, false, err
 	}
+	sent := client && saved.SentCount > 0 // владелец в отправленном заказе: только строки, открытые для правки
+	if sent && len(openRows(savedRows)) == 0 {
+		return nil, false, errOnModeration
+	}
 	file := repository.MarkingFile{ID: id, Sheet: sheet, UpdatedAt: saved.UpdatedAt} // запись — только поверх прочитанного
 	if edit != nil {
 		if saved.Sheet != sheet {
@@ -1083,16 +1139,30 @@ func (s *Service) saveFile(ctx context.Context, id int64, sheet string, rows []R
 	}
 	present := make(map[int]bool, len(rows))
 	for i := range rows {
-		old := stages[rows[i].SourceRow]
+		old, known := stages[rows[i].SourceRow]
 		rows[i].Stage, rows[i].StageNote, rows[i].Marks, rows[i].BoxNo, rows[i].Applied = old.Stage, old.StageNote, old.Marks, old.BoxNo, old.Applied
+		rows[i].Edit, rows[i].EditNote, rows[i].Added, rows[i].Photo = old.Edit, old.EditNote, old.Added, old.Photo
 		if old.Marks > 0 && codesRowEdited(old, rows[i], client) {
 			return nil, false, codesRowError(old.SourceRow, client)
+		}
+		if sent && old.Edit != EditOpen {
+			if !known {
+				return nil, false, &ConflictError{Message: "Новые строки добавляются через просьбу импортёру"}
+			}
+			if codesRowEdited(old, rows[i], true) {
+				return nil, false, moderatedRowError(old.SourceRow)
+			}
+			rows[i].Cells = maps.Clone(old.Cells) // статусы и пометки ячеек — тоже сохранённые
 		}
 		present[rows[i].SourceRow] = true
 	}
 	for _, row := range savedRows {
-		if row.Marks > 0 && !present[row.SourceRow] {
+		switch {
+		case present[row.SourceRow]:
+		case row.Marks > 0:
 			return nil, false, codesRowError(row.SourceRow, client)
+		case sent && row.Edit != EditOpen:
+			return nil, false, moderatedRowError(row.SourceRow)
 		}
 	}
 	var stored []Remark
@@ -1130,6 +1200,12 @@ func (s *Service) saveFile(ctx context.Context, id int64, sheet string, rows []R
 				return nil, false, &service.ValidationError{Field: "remarks", Message: "Неизвестное поле замечания «" + remark.Field + "»"}
 			}
 		}
+		if sent {
+			// Разбирает он замечания только по открытым строкам, по остальным — как сохранены.
+			own, _ := remarksOnRows(openRows(rows), slices.DeleteFunc(slices.Clone(list), func(r Remark) bool { return len(r.Rows) == 0 }))
+			rest, _ := remarksOnRows(slices.DeleteFunc(slices.Clone(rows), func(row Row) bool { return row.Edit == EditOpen }), stored)
+			list = append(own, ClientRemarks(rest)...)
+		}
 		if client {
 			list = append(ClientRemarks(list), slices.DeleteFunc(stored, func(r Remark) bool { return !clientHidden(r.Field) })...)
 		}
@@ -1154,25 +1230,44 @@ func (s *Service) saveFile(ctx context.Context, id int64, sheet string, rows []R
 		return nil, false, err
 	}
 	file.CheckedCount = checkedCount(rows, state.CheckedAt != nil, prints, list, false)
-	err = s.files.SaveMarkingTable(ctx, &file, withRemarks, client)
+	err = s.files.SaveMarkingTable(ctx, &file, withRemarks, client && !sent)
 	switch {
 	case errors.Is(err, repository.ErrMarkingSheetChanged):
 		return nil, false, errOtherSheet
 	case errors.Is(err, repository.ErrMarkingSent):
-		return nil, false, &ConflictError{Message: "Заказ на модерации: изменения недоступны"}
+		return nil, false, errOnModeration
 	case errors.Is(err, repository.ErrMarkingTableNotEmpty):
 		return nil, false, &service.ValidationError{Field: "rows", Message: "Пустая таблица не сохраняется: в файле есть строки"}
 	case err != nil:
 		return nil, false, err
 	}
 	lockRows(rows)
-	return rows, stale(rows, prints), nil
+	checked := rows
+	switch {
+	case sent:
+		lockSentRows(rows)
+		checked = openRows(rows) // проверить и отправить он может только их
+	case saved.SentCount > 0:
+		checked = heldRows(rows)
+	}
+	if client && saved.MarksOpenedAt == nil {
+		// ponytail: по состоянию до записи — удалив последнюю строку без решения, владелец сам открывает себе маркировки, но в
+		// этом ответе их ещё нет, увидит при следующем чтении заказа; перечитывать заказ после записи, если это станет заметно.
+		HideMarks(rows)
+	}
+	return rows, stale(checked, prints), nil
 }
 
 var (
-	errOtherSheet  = &ConflictError{Message: "Таблица относится к другому листу: обновите страницу"}
-	errTooManyRows = &service.ValidationError{Field: "rows", Message: "Слишком много строк: больше 5000"}
+	errOtherSheet   = &ConflictError{Message: "Таблица относится к другому листу: обновите страницу"}
+	errOnModeration = &ConflictError{Message: "Заказ на модерации: изменения недоступны"}
+	errTooManyRows  = &service.ValidationError{Field: "rows", Message: "Слишком много строк: больше 5000"}
 )
+
+// moderatedRowError — ответ 409 владельцу на правку или удаление строки row отправленного заказа, не открытой для правки.
+func moderatedRowError(row int) error {
+	return &ConflictError{Message: fmt.Sprintf("Строка %d файла на модерации: менять можно только строки, открытые для правки", row)}
+}
 
 // remarksOnRows — замечания только по строкам rows (новый список, не nil): номера удалённых строк убираются, замечание
 // без оставшихся строк — целиком; замечание без строк изначально остаётся. pruned — что-то убрано.
@@ -1283,10 +1378,14 @@ func (s *Service) ChangeSheet(ctx context.Context, id int64, sheet string) (*Fil
 	return view, nil
 }
 
-// CheckFile — проверка сохранённой таблицы (Check); фото — из сохранённого исходника, если он читается. Итог
+// CheckFile — проверка сохранённой таблицы (Check); фото — из сохранённого исходника, если он читается, у добавленных строк —
+// загруженные. Итог
 // (замечания, сколько проверено, итог ИИ) сохраняется, только если лист файла тот же, что был прочитан перед
-// проверкой: иначе замечания относятся к строкам прежнего листа — ConflictError, ничего не записано.
-func (s *Service) CheckFile(ctx context.Context, id int64) (*CheckResponse, error) {
+// проверкой: иначе замечания относятся к строкам прежнего листа — ConflictError, ничего не записано. client — проверяет
+// клиент: в отправленном заказе — только строки, открытые ему для правки (их нет — ConflictError), итог сливается с
+// сохранённым (mergeCheck). Строка, которую за время проверки открыли для правки или изменили, отпечатка не получает
+// (dropChanged).
+func (s *Service) CheckFile(ctx context.Context, id int64, client bool) (*CheckResponse, error) {
 	file, err := s.files.MarkingFile(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1294,6 +1393,12 @@ func (s *Service) CheckFile(ctx context.Context, id int64) (*CheckResponse, erro
 	rows, err := fileRows(file)
 	if err != nil {
 		return nil, err
+	}
+	partial := client && file.SentCount > 0
+	if partial {
+		if rows = openRows(rows); len(rows) == 0 {
+			return nil, errOnModeration
+		}
 	}
 	var source io.ReaderAt
 	var size int64
@@ -1307,17 +1412,11 @@ func (s *Service) CheckFile(ctx context.Context, id int64) (*CheckResponse, erro
 			log.Printf("marking file %d: source not read, check without photos: %v", id, err)
 		}
 	}
-	response, err := s.Check(ctx, rows, source, size, file.Name, file.Sheet)
+	added, _ := s.addedPhotos(ctx, id, rows)
+	response, err := s.check(ctx, rows, source, size, file.Name, file.Sheet, added)
 	if err != nil {
 		return nil, err
 	}
-	if file.Remarks, err = json.Marshal(response.Remarks); err != nil {
-		return nil, err
-	}
-	if file.CheckAI, err = json.Marshal(response.AI); err != nil {
-		return nil, err
-	}
-	file.RemarkCount, file.CheckCount = len(response.Remarks), response.Checked
 	// Отпечатки — по строкам с ячейками правила, как их хеширует SaveFile; ApplyRules меняет строки на месте, поэтому —
 	// по отдельной копии таблицы, проверка шла по сохранённым строкам.
 	// ponytail: таблицу сохранили, пока шла проверка, — checked_count посчитан по строкам до проверки; выправится при
@@ -1329,7 +1428,24 @@ func (s *Service) CheckFile(ctx context.Context, id int64) (*CheckResponse, erro
 	if err := s.applyRules(ctx, ruled, file.RulesAppliedAt != nil); err != nil {
 		return nil, err
 	}
+	if partial {
+		ruled = openRows(ruled)
+	}
 	prints := rowPrints(ruled, response.Remarks)
+	if partial {
+		if ruled, prints, err = s.mergeCheck(ctx, id, ruled, response, prints); err != nil {
+			return nil, err
+		}
+	} else if err := s.dropOpened(ctx, id, rows, prints); err != nil {
+		return nil, err
+	}
+	if file.Remarks, err = json.Marshal(response.Remarks); err != nil {
+		return nil, err
+	}
+	if file.CheckAI, err = json.Marshal(response.AI); err != nil {
+		return nil, err
+	}
+	file.RemarkCount, file.CheckCount = len(response.Remarks), response.Checked
 	if file.CheckedRows, err = json.Marshal(prints); err != nil {
 		return nil, err
 	}
@@ -1344,9 +1460,80 @@ func (s *Service) CheckFile(ctx context.Context, id int64) (*CheckResponse, erro
 	return response, nil
 }
 
+// dropOpened — dropChanged для проверки всего заказа id: строки заказа перечитываются (checked — прочитанные перед проверкой).
+// ponytail: открыли или изменили между этим чтением и записью (мгновение) — отпечаток вернётся; условие на updated_at, если
+// станет заметно.
+func (s *Service) dropOpened(ctx context.Context, id int64, checked []Row, prints map[string]string) error {
+	file, err := s.files.MarkingFile(ctx, id)
+	if err != nil {
+		return err
+	}
+	rows, err := fileRows(file)
+	if err != nil {
+		return err
+	}
+	dropChanged(prints, checked, rows)
+	return nil
+}
+
+// dropChanged — из prints убраны отпечатки строк, которые за время проверки открыли для правки (в before — строках, что
+// смотрела проверка, — открыты не были или их не было; now — строки заказа сейчас) или у которых изменили поля сайта:
+// проверка видела прежнюю строку, а её «*» (строка из замечаний) дала бы отправить или принять новую без проверки. Открытие
+// отпечатки и так стирает (dropPrints) — они не возвращаются. Остальных строк, которых нет в before, это не касается.
+func dropChanged(prints map[string]string, before, now []Row) {
+	for _, row := range now {
+		i := slices.IndexFunc(before, func(r Row) bool { return r.SourceRow == row.SourceRow })
+		opened := row.Edit == EditOpen && (i < 0 || before[i].Edit != EditOpen)
+		if opened || i >= 0 && sitePrint(before[i]) != sitePrint(row) {
+			key := strconv.Itoa(row.SourceRow)
+			delete(prints, key)
+			delete(prints, "s"+key)
+		}
+	}
+}
+
+// mergeCheck — итог проверки только строк checked отправленного заказа поверх сохранённого: в response — ещё и сохранённые
+// замечания по остальным строкам, а проверено — не меньше прежнего; prints — вместе с отпечатками остальных строк.
+// Возвращает все строки заказа с ячейками правила и слитые отпечатки. Заказ перечитывается: проверка долгая, и замечания,
+// которые импортёр за это время разобрал, не возвращаются.
+// ponytail: разобранное между этим чтением и записью (мгновение) затрётся; условие на updated_at, если станет заметно.
+func (s *Service) mergeCheck(ctx context.Context, id int64, checked []Row, response *CheckResponse, prints map[string]string) ([]Row, map[string]string, error) {
+	file, err := s.files.MarkingFile(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := fileRows(file)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.applyRules(ctx, rows, file.RulesAppliedAt != nil); err != nil {
+		return nil, nil, err
+	}
+	var stored []Remark
+	if err := json.Unmarshal(file.Remarks, &stored); err != nil {
+		return nil, nil, err
+	}
+	merged, err := checkPrints(file.CheckedRows)
+	if err != nil {
+		return nil, nil, err
+	}
+	if merged == nil {
+		merged = map[string]string{}
+	}
+	maps.Copy(merged, prints)
+	dropChanged(merged, checked, rows) // строку изменили, пока шла проверка, — она не проверена
+	rest := slices.DeleteFunc(slices.Clone(rows), func(row Row) bool {
+		return slices.ContainsFunc(checked, func(r Row) bool { return r.SourceRow == row.SourceRow })
+	})
+	stored, _ = remarksOnRows(rest, stored)
+	response.Remarks, _ = remarksOnRows(rows, append(stored, response.Remarks...)) // строку могли удалить, пока шла проверка
+	response.Checked = max(file.CheckCount, response.Checked)
+	return rows, merged, nil
+}
+
 // ApplyFileRules — «Заполнить по правилу»: отметка rules_applied_at, столбцы правила посчитаны и таблица сохранена со
 // счётчиками (SaveFile от имени сотрудника). Пустое «Наименование» хоть в одной строке — ошибка проверки, ничего не
-// меняется (строка с кодами не в счёт: она закрыта, вписать в неё наименование нельзя); отметка уже стоит — просто файл; лист сменили между чтением и отметкой — ConflictError. Сохраняются строки
+// меняется (строка с кодами не в счёт: она закрыта, вписать в неё наименование нельзя; строка на правке у владельца — тоже: остальных она не держит); отметка уже стоит — просто файл; лист сменили между чтением и отметкой — ConflictError. Сохраняются строки
 // файла, перечитанного после отметки (лист у него другой — ConflictError).
 func (s *Service) ApplyFileRules(ctx context.Context, id int64) (*FileView, error) {
 	file, err := s.files.MarkingFile(ctx, id)
@@ -1360,7 +1547,7 @@ func (s *Service) ApplyFileRules(ctx context.Context, id int64) (*FileView, erro
 		}
 		empty := 0
 		for _, row := range rows {
-			if row.Marks == 0 && strings.TrimSpace(row.Cells[nameField].Value) == "" {
+			if row.Marks == 0 && row.Edit != EditOpen && strings.TrimSpace(row.Cells[nameField].Value) == "" {
 				empty++
 			}
 		}
@@ -1393,18 +1580,21 @@ func (s *Service) ApplyFileRules(ctx context.Context, id int64) (*FileView, erro
 }
 
 // Submit — отправить заказ на модерацию (sent_count = row_count, пометка о возврате снимается); кто может — решает
-// requireMarkingFile (владелец или администратор). Уже отправлен — ConflictError. Только готовый — строки есть, нет
+// requireMarkingFile (владелец или администратор). Уже отправлен — уходят только строки, открытые для правки (submitOpen),
+// и только от автора заказа userID или администратора (admin): импортёру, который ведёт заказ, доступ к нему есть, но строку
+// закрывает не он — ему, как и без открытых строк, ConflictError. Только готовый — строки есть, нет
 // вопросов и неразобранных замечаний в полях, видных клиенту (clientCounts), проверка состоялась (программой или ИИ) и
-// поля сайта строк вне замечаний после неё не меняли (stale; принятые подсказки в строках из замечаний — не изменение) —
+// поля сайта строк вне замечаний после неё не меняли (stale; принятые подсказки в строках из замечаний — не изменение), у
+// добавленных строк есть фото (photosMissing) —
 // для всех ролей одинаково, иначе ошибка проверки. Заказ изменился между чтением и отметкой (сохранили таблицу) —
 // ConflictError, не отправлен. Отправка сама ничего не выдаёт: наименования, столбцы правила и коды — дело импортера.
-func (s *Service) Submit(ctx context.Context, id int64) error {
+func (s *Service) Submit(ctx context.Context, id, userID int64, admin bool) error {
 	file, err := s.files.MarkingFile(ctx, id)
 	if err != nil {
 		return err
 	}
 	if file.SentCount > 0 {
-		return &ConflictError{Message: "Заказ уже на модерации"}
+		return s.submitOpen(ctx, file, admin || file.CreatedBy != nil && *file.CreatedBy == userID)
 	}
 	rows, err := fileRows(file)
 	if err != nil {
@@ -1419,6 +1609,9 @@ func (s *Service) Submit(ctx context.Context, id int64) error {
 	}
 	if len(rows) == 0 || asks > 0 || remarks > 0 {
 		return &service.ValidationError{Field: "rows", Message: "Отправить можно, когда все строки заполнены и проверка прошла без замечаний"}
+	}
+	if photosMissing(file, rows) {
+		return errNoRowPhoto
 	}
 	// Проверка, где ИИ упал целиком, а программы ещё не было, ничего не проверила.
 	var status AIStatus
@@ -1437,25 +1630,91 @@ func (s *Service) Submit(ctx context.Context, id int64) error {
 	if stale(rows, prints) {
 		return &service.ValidationError{Field: "rows", Message: "После проверки таблицу изменили: проверьте её ещё раз"}
 	}
-	// Повторная отправка снимает отклонение строк (статус и причину) той же условной записью; полученные и на обработке
-	// остаются. Таблица — как сохранена, без пересчёта правила.
+	// Повторная отправка снимает отклонение строк (статус и причину) и открытие для правки (заказ вернули, пока строка была
+	// открыта) той же условной записью; полученные и на обработке остаются. Таблица — как сохранена, без пересчёта правила.
+	// ponytail: счётчики вопросов не пишутся — вопросы в скрытых от клиента полях бывшей открытой строки (setRows их не считал)
+	// попадут в список сотрудника при следующем сохранении; передавать счётчики в MarkMarkingSent, если это станет заметно.
 	clean, err := fileRows(file)
 	if err != nil {
 		return err
 	}
 	var table repository.JSON
-	rejected := false
+	changed := false
 	for i := range clean {
 		if clean[i].Stage == StageRejected {
-			clean[i].Stage, clean[i].StageNote, rejected = "", "", true
+			clean[i].Stage, clean[i].StageNote, changed = "", "", true
+		}
+		if clean[i].Edit == EditOpen {
+			clean[i].Edit, clean[i].EditNote, changed = "", "", true
 		}
 	}
-	if rejected {
+	if changed {
 		if table, err = json.Marshal(clean); err != nil {
 			return err
 		}
 	}
 	err = s.files.MarkMarkingSent(ctx, id, file.UpdatedAt, table)
+	if errors.Is(err, repository.ErrMarkingChanged) {
+		return &ConflictError{Message: "Заказ изменился во время отправки: отправьте ещё раз"}
+	}
+	return err
+}
+
+// submitOpen — отправить на модерацию строки отправленного заказа file, открытые для правки (Submit): вопросов и
+// неразобранных замечаний в видных клиенту полях у них нет, у добавленных есть фото, каждая проверена (есть отпечаток) и
+// после проверки не менялась — иначе ошибка проверки. Они снова без статуса и без правки, остальные строки не трогаются.
+// Открытых строк нет, отправляет не автор заказа и не администратор (author) или заказ изменился с чтения — ConflictError.
+func (s *Service) submitOpen(ctx context.Context, file repository.MarkingFile, author bool) error {
+	rows, err := fileRows(file)
+	if err != nil {
+		return err
+	}
+	if err := s.applyRules(ctx, rows, file.RulesAppliedAt != nil); err != nil {
+		return err
+	}
+	open := openRows(rows)
+	if len(open) == 0 {
+		return &ConflictError{Message: "Заказ уже на модерации"}
+	}
+	if !author {
+		return errOnModeration
+	}
+	var remarks []Remark
+	if err := json.Unmarshal(file.Remarks, &remarks); err != nil {
+		return err
+	}
+	isOpen := func(n int) bool { return slices.ContainsFunc(open, func(row Row) bool { return row.SourceRow == n }) }
+	if slices.ContainsFunc(open, func(row Row) bool { return rowAsks(row, true) > 0 }) ||
+		slices.ContainsFunc(ClientRemarks(remarks), func(r Remark) bool { return slices.ContainsFunc(r.Rows, isOpen) }) {
+		return &service.ValidationError{Field: "rows", Message: "Отправить можно, когда строки на правке заполнены и проверка прошла без замечаний"}
+	}
+	if photosMissing(file, open) {
+		return errNoRowPhoto
+	}
+	prints, err := checkPrints(file.CheckedRows)
+	if err != nil {
+		return err
+	}
+	// Без отпечатка — не проверена с открытия (dropPrints); при проверке старого образца stale этого не видит.
+	unchecked := slices.ContainsFunc(open, func(row Row) bool { _, ok := prints["s"+strconv.Itoa(row.SourceRow)]; return !ok })
+	if file.CheckedAt == nil || unchecked || stale(open, prints) {
+		return &service.ValidationError{Field: "rows", Message: "Сначала проверьте строки на правке: нажмите «Проверить»"}
+	}
+	// Таблица — как сохранена, без пересчёта правила.
+	clean, err := fileRows(file)
+	if err != nil {
+		return err
+	}
+	for i := range clean {
+		if clean[i].Edit == EditOpen {
+			clean[i].Edit, clean[i].EditNote = "", ""
+		}
+	}
+	updatedAt := file.UpdatedAt
+	if err := setRows(&file, clean); err != nil {
+		return err
+	}
+	err = s.files.SaveMarkingStages(ctx, &file, updatedAt, nil, nil)
 	if errors.Is(err, repository.ErrMarkingChanged) {
 		return &ConflictError{Message: "Заказ изменился во время отправки: отправьте ещё раз"}
 	}
@@ -1569,10 +1828,12 @@ const (
 	filePhotoCache   = 3 // файлов в кэше
 )
 
-// filePhotos — фото строк листа файла (Photos по исходнику) и их превью: sourceRow строкой → data URL.
+// filePhotos — фото строк листа файла (Photos по исходнику, у добавленных строк — загруженные) и их превью: sourceRow
+// строкой → data URL. added — добавленные строки и ключи их фото, с которыми фото собраны.
 type filePhotos struct {
 	id     int64
 	sheet  string
+	added  string
 	photos map[int][]byte
 	thumbs map[string]string
 }
@@ -1587,7 +1848,7 @@ func (s *Service) FileThumbs(ctx context.Context, id int64) (map[string]string, 
 	return photos.thumbs, nil
 }
 
-// FilePhoto — фото строки sourceRow сохранённого файла (байты как в Excel); у строки фото нет — nil без ошибки.
+// FilePhoto — фото строки sourceRow сохранённого файла (байты как в Excel или как загрузили); у строки фото нет — nil без ошибки.
 func (s *Service) FilePhoto(ctx context.Context, id int64, sourceRow int) ([]byte, error) {
 	photos, err := s.filePhotos(ctx, id)
 	if err != nil {
@@ -1596,36 +1857,53 @@ func (s *Service) FilePhoto(ctx context.Context, id int64, sourceRow int) ([]byt
 	return photos.photos[sourceRow], nil
 }
 
-// filePhotos — фото файла из кэша или из исходника. Исходник не скачался (кроме «нет объекта») — пусто и в кэш не
-// попадает: следующий запрос попробует снова.
-// ponytail: кэш в памяти одного экземпляра backend, filePhotoCache файлов целиком (фото — почти весь вес Excel, до
-// 3 × 200 МБ); ограничивать по байтам или держать на диске, если памяти станет мало.
+// filePhotos — фото файла из кэша или из исходника, у добавленных строк — загруженные (addedPhotos). Исходник (кроме «нет
+// объекта») или загруженное фото не скачались — без них и в кэш не попадает: следующий запрос попробует снова. Кэш верен,
+// пока у файла тот же лист и те же добавленные строки с теми же фото: сбрасывать его при их изменении не нужно.
+// ponytail: добавили строку или загрузили фото — исходник читается заново; хранить фото Excel отдельно от загруженных, если
+// это станет заметно.
+// ponytail: кэш в памяти одного экземпляра backend, filePhotoCache файлов целиком: у каждого фото Excel (почти весь его вес,
+// до 200 МБ) и загруженные к добавленным строкам (уменьшены при загрузке, storedJPEG, — обычно меньше 1 МБ каждое);
+// ограничивать по байтам или держать на диске, если памяти станет мало.
 func (s *Service) filePhotos(ctx context.Context, id int64) (*filePhotos, error) {
 	file, err := s.files.MarkingFile(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	rows, err := fileRows(file)
+	if err != nil {
+		return nil, err
+	}
+	added := ""
+	for _, row := range rows {
+		if row.Added {
+			added += fmt.Sprintf("%d:%s ", row.SourceRow, row.Photo)
+		}
+	}
 	s.photoMu.Lock()
 	for _, cached := range s.photos {
-		if cached.id == id && cached.sheet == file.Sheet {
+		if cached.id == id && cached.sheet == file.Sheet && cached.added == added {
 			s.photoMu.Unlock()
 			return cached, nil
 		}
 	}
 	s.photoMu.Unlock()
 
-	loaded := &filePhotos{id: id, sheet: file.Sheet, thumbs: map[string]string{}}
+	loaded := &filePhotos{id: id, sheet: file.Sheet, added: added, thumbs: map[string]string{}}
+	complete := true
 	if file.SourceKey != "" {
 		source, size, release, err := s.sources.MarkingSourceFile(ctx, file.SourceKey)
 		if err != nil && !errors.Is(err, photostore.ErrNotFound) {
 			log.Printf("marking file %d: source not read, no photos: %v", id, err)
-			return loaded, nil
+			complete = false
 		}
 		if err == nil {
 			loaded.photos = Photos(source, size, file.Name, file.Sheet)
 			release()
 		}
 	}
+	uploaded, ok := s.addedPhotos(ctx, id, rows)
+	loaded.photos = withAdded(loaded.photos, uploaded)
 	for row, photo := range loaded.photos {
 		// Огромную картинку не декодируем (память), как photoURLs: превью у строки нет, фото по щелчку — есть.
 		config, _, err := image.DecodeConfig(bytes.NewReader(photo))
@@ -1635,6 +1913,9 @@ func (s *Service) filePhotos(ctx context.Context, id int64) (*filePhotos, error)
 		if thumb := decisions.ImageThumb(photo, filePhotoThumb, filePhotoQuality); thumb != "" {
 			loaded.thumbs[strconv.Itoa(row)] = thumb
 		}
+	}
+	if !complete || !ok {
+		return loaded, nil
 	}
 	s.photoMu.Lock()
 	defer s.photoMu.Unlock()

@@ -197,6 +197,46 @@ func TestOrphanKeysShareCountsOnlyPhotos(t *testing.T) {
 	}
 }
 
+// Фото добавленных строк в заказах маркировок: фото, на которое ссылается строка, остаётся сколько угодно, без ссылки
+// (заменили, удалили строку) — удаляется, но не раньше порога; сборка мусора фото товаров их не трогает.
+func TestCollectMarkingGarbageRowPhotos(t *testing.T) {
+	ctx := context.Background()
+	store := photostore.NewMemory()
+	put := func(name string) string {
+		key, err := store.PutMarkingSource(ctx, 1, name, strings.NewReader("фото"), int64(len("фото")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	source, jpg, png := put("заказ.xlsx"), put("photo.jpg"), put("photo.png")
+	oldJPG, oldPNG := put("photo.jpg"), put("photo.png")
+	referenced := func(context.Context) (map[string]bool, error) {
+		return map[string]bool{source: true, jpg: true, png: true}, nil
+	}
+	later := time.Now().Add(72 * time.Hour)
+	if deleted, err := collectMarkingGarbage(ctx, store, referenced, time.Now()); err != nil || deleted != 0 {
+		t.Fatalf("свежие: deleted=%d err=%v", deleted, err)
+	}
+	none := func(context.Context) (map[string]bool, error) { return map[string]bool{}, nil }
+	if deleted, err := collectGarbage(ctx, store, none, later); err != nil || deleted != 0 {
+		t.Fatalf("проход фото товаров: deleted=%d err=%v", deleted, err)
+	}
+	// Ссылки не прочитались — не удаляется ничего.
+	broken := func(context.Context) (map[string]bool, error) { return nil, errors.New("db down") }
+	if deleted, err := collectMarkingGarbage(ctx, store, broken, later); err == nil || deleted != 0 {
+		t.Fatalf("без ссылок: deleted=%d err=%v", deleted, err)
+	}
+	if deleted, err := collectMarkingGarbage(ctx, store, referenced, later); err != nil || deleted != 2 {
+		t.Fatalf("deleted=%d err=%v", deleted, err)
+	}
+	for key, kept := range map[string]bool{source: true, jpg: true, png: true, oldJPG: false, oldPNG: false} {
+		if _, err := markingSource(ctx, store, key); (err == nil) != kept {
+			t.Errorf("%s: остался %v, ждали %v", key, err == nil, kept)
+		}
+	}
+}
+
 // Сироты исходников маркировок: без записи и старше порога — удаляются; свежие и со ссылкой из marking_files — нет;
 // фото проход маркировок не трогает.
 func TestCollectMarkingGarbage(t *testing.T) {

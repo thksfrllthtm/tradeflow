@@ -139,6 +139,16 @@ var actionLabels = map[string]string{
 	"POST /api/marking/files/:id/rows/:row/applied": "Отметка «Коды нанесены» в заказе маркировок",
 	"POST /api/marking/files/:id/rows/applied":      "Отметка «Коды нанесены» у строк заказа маркировок",
 
+	"POST /api/marking/files/:id/rows":                      "Новая строка в заказе маркировок",
+	"POST /api/marking/files/:id/rows-request":              "Просьба добавить строки в заказ маркировок",
+	"DELETE /api/marking/files/:id/rows-request":            "Отзыв просьбы о новых строках заказа маркировок",
+	"POST /api/marking/files/:id/rows-decision":             "Ответ на просьбу о новых строках заказа маркировок",
+	"POST /api/marking/files/:id/rows/:row/edit-request":    "Просьба изменить строку заказа маркировок",
+	"DELETE /api/marking/files/:id/rows/:row/edit-request":  "Отзыв просьбы изменить строку заказа маркировок",
+	"POST /api/marking/files/:id/rows/:row/edit-decision":   "Ответ на просьбу изменить строку заказа маркировок",
+	"DELETE /api/marking/files/:id/rows/:row/edit-decision": "Закрытие правки строки заказа маркировок",
+	"POST /api/marking/files/:id/rows/:row/photo":           "Фото строки заказа маркировок",
+
 	"POST /api/marking/importer-shipments":            "Передача кодов маркировки импортёру",
 	"POST /api/marking/importer-shipments/recall":     "Возврат кодов маркировки от импортёра",
 	"POST /api/marking/importer-shipments/:id/accept": "Приёмка передачи кодов маркировки от логистики",

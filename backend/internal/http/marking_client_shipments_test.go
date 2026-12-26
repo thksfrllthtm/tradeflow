@@ -587,7 +587,7 @@ func TestMarkingShipmentRowsHTTP(t *testing.T) {
 		path   string
 	}{"клиент": {client, clientShipmentPath(shipment, "photos")}, "импортёр": {importer, importerShipmentPath(1, "photos")}} {
 		response := markingGet(tc.server, photo(tc.path, 6))
-		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "image/png" || response.Header().Get("Cache-Control") != "private, max-age=3600" ||
+		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "image/png" || response.Header().Get("Cache-Control") != "private, no-cache" ||
 			!bytes.HasPrefix(response.Body.Bytes(), []byte("\x89PNG")) {
 			t.Errorf("%s, фото: %d %v %.20q", name, response.Code, response.Header(), response.Body.String())
 		}

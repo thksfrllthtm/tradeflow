@@ -60,6 +60,8 @@ type CheckResponse struct {
 	Checked int      `json:"checked"`
 	AI      AIStatus `json:"ai"`
 	Stale   bool     `json:"stale"`
+
+	openStale bool // Stale только по строкам, открытым владельцу для правки (ClientView)
 }
 
 type sourceValue struct {
@@ -317,6 +319,11 @@ func askCheck(ctx context.Context, model Model, batch []combo) ([]Remark, error)
 // .xlsx, лист sheet; nil — нет) — для сверки по фото замечаний ИИ по цвету, виду и сезону первым из этих слотов с
 // зрением. Всё вместе — в общий срок requestTimeout.
 func (s *Service) Check(ctx context.Context, rows []Row, file io.ReaderAt, size int64, fileName, sheet string) (*CheckResponse, error) {
+	return s.check(ctx, rows, file, size, fileName, sheet, nil)
+}
+
+// check — Check, где фото добавленных строк — added (addedPhotos): они есть и без исходного Excel.
+func (s *Service) check(ctx context.Context, rows []Row, file io.ReaderAt, size int64, fileName, sheet string, added map[int][]byte) (*CheckResponse, error) {
 	if len(rows) > MaxRows {
 		return nil, &service.ValidationError{Field: "rows", Message: "Слишком много строк: больше 5000"}
 	}
@@ -332,11 +339,11 @@ func (s *Service) Check(ctx context.Context, rows []Row, file io.ReaderAt, size 
 	}
 	response := checkRows(ctx, rows, slots[0])
 	byPhoto := slices.ContainsFunc(response.Remarks, func(r Remark) bool { return slices.Contains(photoCheckFields, r.Field) })
-	if vision := visionModels(slots); len(vision) > 0 && file != nil && byPhoto && ctx.Err() == nil {
+	if vision := visionModels(slots); len(vision) > 0 && (file != nil || len(added) > 0) && byPhoto && ctx.Err() == nil {
 		if sheet == "" {
 			response.AI.add(nil, "не указан лист — фото не смотрели")
 		} else {
-			checkPhotos(ctx, response, rows, Photos(file, size, fileName, sheet), vision[0])
+			checkPhotos(ctx, response, rows, withAdded(Photos(file, size, fileName, sheet), added), vision[0])
 		}
 	}
 	response.AI.addDeadline(ctx)

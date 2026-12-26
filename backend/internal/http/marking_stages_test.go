@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -920,22 +921,22 @@ func TestMarkingMarksNotOpen(t *testing.T) {
 	}
 }
 
-// Строка без решения и возврат закрывают клиенту весь заказ (и коды строк, которых изменение не касалось); отклонение
-// полученной строки (решение есть у всех), холостая повторная выдача уже получившим строкам и сохранение той же таблицы
-// сотрудником — нет. Удалили последнюю строку без решения — открывается снова.
+// Возврат и снятие последней маркировки закрывают клиенту весь заказ; строка без решения (новая или со снятым статусом),
+// отклонение полученной, холостая повторная выдача уже получившим строкам и сохранение той же таблицы сотрудником — нет:
+// коды остальных строк остаются у клиента. Удалили последнюю строку без решения — открывается.
 func TestMarkingMarksClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, path, body string
 		open                     bool
 	}{
-		{"снятие статуса", http.MethodPut, "/stages", `{"rows":[6],"stage":""}`, false},
-		{"на обработке", http.MethodPut, "/stages", `{"rows":[6],"stage":"processing"}`, false},
+		{"снятие статуса", http.MethodPut, "/stages", `{"rows":[6],"stage":""}`, true},
+		{"на обработке", http.MethodPut, "/stages", `{"rows":[6],"stage":"processing"}`, true},
 		{"отклонение", http.MethodPut, "/stages", `{"rows":[6],"stage":"rejected","note":"брак"}`, true},
-		{"снятие отклонения", http.MethodPut, "/stages", `{"rows":[7],"stage":""}`, false},
+		{"снятие отклонения", http.MethodPut, "/stages", `{"rows":[7],"stage":""}`, true},
 		{"возврат клиенту", http.MethodPost, "/return", "", false},
 		{"повторная выдача", http.MethodPut, "/stages", `{"rows":[5,6],"stage":"received"}`, true},
 		{"сохранение таблицы", http.MethodPut, "", `{"sheet":"Sheet1","rows":` + stagesRowsJSON(t) + `}`, true},
-		{"новая строка", http.MethodPut, "", `{"sheet":"Sheet1","rows":` + fullRows(t, strings.TrimSuffix(stagesRowsJSON(t), "]")+`,{"sourceRow":99,"cells":{"brand":{"value":"BONAVI","status":"ok"}}}]`) + `}`, false},
+		{"новая строка", http.MethodPut, "", `{"sheet":"Sheet1","rows":` + fullRows(t, strings.TrimSuffix(stagesRowsJSON(t), "]")+`,{"sourceRow":99,"cells":{"brand":{"value":"BONAVI","status":"ok"}}}]`) + `}`, true},
 	} {
 		repo, id := markedOrder(t)
 		admin := as(repo, 5, repository.RoleAdmin)
@@ -953,6 +954,18 @@ func TestMarkingMarksClosed(t *testing.T) {
 		if view.MarksOpenedAt == nil || view.row(5).Marks != 6 || len(rowCodes(t, as(repo, 1, repository.RoleClient), id, 5)) != 6 {
 			t.Errorf("%s: доступ закрыт: %+v", tc.name, view)
 		}
+	}
+	// Маркировок не осталось: снимаются по одной — закрывает последняя.
+	for _, body := range []string{`{"rows":[%d],"stage":""}`, `{"rows":[%d],"stage":"processing"}`, `{"rows":[%d],"stage":"rejected","note":"брак"}`} {
+		repo, id := markedOrder(t)
+		admin := as(repo, 5, repository.RoleAdmin)
+		if view := decodeMarks(t, stagesPut(admin, id, fmt.Sprintf(body, 6))); view.MarksOpenedAt == nil {
+			t.Errorf("%s: закрыт, хотя у строки 5 маркировки есть", body)
+		}
+		if view := decodeMarks(t, stagesPut(admin, id, fmt.Sprintf(body, 5))); view.MarksOpenedAt != nil {
+			t.Errorf("%s: маркировок нет, а доступ открыт", body)
+		}
+		noMarks(t, body, repo, id)
 	}
 	repo, id := pendingOrder(t)
 	admin := as(repo, 5, repository.RoleAdmin)

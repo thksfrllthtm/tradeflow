@@ -9,7 +9,7 @@ import { Role } from '@/shared/types/user'
 const item = (extra: Partial<MarkingFileSummary> = {}): MarkingFileSummary => ({
   id: 1, name: 'заказ.xlsx', sheet: 'Лист_1', rows: 10, ready: 10, waiting: Math.max(0, (extra.rows ?? 10) - (extra.ready ?? 10)), ask: 0, checked: false, remarks: 0,
   checkedRows: 0, sent: 0, processing: 0, received: 0, rejected: 0, hasSource: true, createdBy: 7, returnedAt: null, createdByName: 'Alina', clientId: 3, clientName: 'Alina',
-  createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null, importerName: '', free: false, marksOpened: false, clientWaiting: 0, clientNoLogin: false, direct: 0, importerWaiting: 0, toCirculate: 0, toHand: 0, importerActs: false, ...extra,
+  createdAt: '2026-11-28T10:00:00Z', updatedAt: '2026-11-28T10:00:00Z', aiSkipped: false, shipped: 0, shippedPart: 0, accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0, applied: 0, cargoWaiting: 0, holdsCodes: false, importerId: null, importerName: '', free: false, marksOpened: false, clientWaiting: 0, clientNoLogin: false, direct: 0, importerWaiting: 0, toCirculate: 0, toHand: 0, importerActs: false, editAsked: 0, editOpen: 0, rowsAsked: 0, ...extra,
 })
 // Все строки созданы, модерированы и получили коды (маркировки получены), карго ничего не отправлено.
 const finished = (rows = 10) => item({ rows, ready: rows, checkedRows: rows, sent: rows, processing: rows, received: rows })
@@ -419,6 +419,24 @@ describe('orderSteps — чей сейчас ход', () => {
     ['импортёр создал сам, клиента удалили', { ...done, marksOpened: true, applied: 8, shipped: 5, clientId: null }, 'importer', 7, []],
     ['импортёр только ведёт, клиент входит', { ...done, ...led, marksOpened: true, applied: 8, shipped: 5 }, 'importer', 8, []],
     ['модератор создал, клиент входит', { ...done, marksOpened: true, applied: 8 }, 'moderator', 7, []],
+    // Правка после кодов. Открытые строки — ход автора-владельца: он снова правит отправленный заказ (вопросы и замечания — тоже его).
+    ['строки на правке, клиент-автор', { ...sent, editOpen: 2 }, 'client', 7, ['Измените строку: 2']],
+    ['строки на правке с вопросами, поставщик-автор', { ...sent, editOpen: 1, waiting: 1, remarks: 2 }, 'supplier', 7, ['Ждут ответа: 1', 'Замечаний: 2', 'Измените строку: 1']],
+    ['строк на правке нет — отправленный закрыт', { ...sent, editOpen: 0, waiting: 1 }, 'client', 7, []],
+    ['строки на правке, заказ обрабатывается', { ...sent, editOpen: 2, waiting: 1, parsing: true }, 'client', 7, []],
+    ['строки на правке, клиент чужого заказа', { ...sent, editOpen: 2, waiting: 1 }, 'client', 3, []],
+    ['строки на правке, импортёр ведёт', { ...sent, ...led, editOpen: 2 }, 'importer', 8, []],
+    ['строки на правке, администратор', { ...sent, ...led, editOpen: 2 }, 'admin', 9, []],
+    ['строки на правке, логист', { ...sent, editOpen: 2 }, 'cargo', 9, []],
+    // Просьбы изменить и добавить строки — тому, кто ведёт заказ.
+    ['просьбы, импортёр ведёт', { ...sent, ...led, editAsked: 1, rowsAsked: 5 }, 'importer', 8, ['Разрешите правку: 1', 'Просят добавить строки: 5']],
+    ['просьбы, администратор', { ...sent, ...led, editAsked: 3, rowsAsked: 2 }, 'admin', 9, ['Разрешите правку: 3', 'Просят добавить строки: 2']],
+    ['просьба добавить строки без просьб о правке', { ...sent, ...led, rowsAsked: 2 }, 'importer', 8, ['Просят добавить строки: 2']],
+    ['просьбы, чужой импортёр', { ...sent, ...led, editAsked: 1, rowsAsked: 5 }, 'importer', 9, []],
+    ['просьбы, свободный заказ', { ...sent, free: true, editAsked: 1, rowsAsked: 5 }, 'importer', 8, []],
+    ['просьбы, владелец ждёт ответа', { ...sent, editAsked: 1, rowsAsked: 5 }, 'client', 7, []],
+    ['просьбы, модератор', { ...sent, editAsked: 1, rowsAsked: 5 }, 'moderator', 9, []],
+    ['просьбы, логист', { ...sent, editAsked: 1, rowsAsked: 5 }, 'cargo', 9, []],
   ])('%s', (_, extra, role, id, expected) => {
     expect(labels(extra, role, id)).toEqual(expected)
   })

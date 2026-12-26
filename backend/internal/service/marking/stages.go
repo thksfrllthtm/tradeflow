@@ -36,8 +36,10 @@ const (
 // (Applied). Строка, получающая коды впервые, получает и номер
 // коробки (BoxNo, по порядку строк таблицы); номер потом не меняется и не снимается. Заказ клиента, ещё не отправленный на модерацию, —
 // ConflictError; изменился между чтением и записью — ConflictError. Замечания, проверку и отправку не трогает. Маркировки
-// клиенту открываются сами, когда у каждой строки есть маркировка или отказ и хоть одна маркировка, и закрываются, когда
-// снова есть строка без решения (repository.SaveMarkingStages); до этого полученные строки он видит «на обработке», без кодов.
+// клиенту открываются сами, когда у каждой строки есть маркировка или отказ и хоть одна маркировка, и закрываются, только когда
+// маркировок не осталось (repository.SaveMarkingStages); до открытия полученные строки он видит «на обработке», без кодов.
+// Строка на правке у владельца (EditOpen) статус не меняет: в rows — ошибка проверки, при all пропускается. Новый статус
+// снимает просьбу о правке и отказ в ней (Edit, EditNote).
 func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool, stage, note string) (*FileView, error) {
 	if !slices.Contains([]string{"", StageProcessing, StageReceived, StageRejected}, stage) {
 		return nil, &service.ValidationError{Field: "stage", Message: "Неизвестный статус строки"}
@@ -71,7 +73,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 	var targets []int // индексы строк table
 	if all {
 		for i, row := range table {
-			if row.Stage != StageRejected && row.Stage != StageReceived {
+			if row.Stage != StageRejected && row.Stage != StageReceived && row.Edit != EditOpen {
 				targets = append(targets, i)
 			}
 		}
@@ -85,6 +87,9 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 			i, ok := index[n]
 			if !ok {
 				return nil, &service.ValidationError{Field: "rows", Message: fmt.Sprintf("Строки %d нет в таблице", n)}
+			}
+			if table[i].Edit == EditOpen {
+				return nil, &service.ValidationError{Field: "rows", Message: fmt.Sprintf("Строка %d файла на правке у владельца заказа: дождитесь, пока он отправит её на модерацию", n)}
 			}
 			if !seen[n] {
 				seen[n] = true
@@ -127,6 +132,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		if stage != StageReceived {
 			removed = append(removed, row.SourceRow)
 			row.Stage, row.StageNote, row.Marks, row.Applied = stage, note, 0, false
+			row.Edit, row.EditNote = "", ""
 			continue
 		}
 		if row.Stage == StageReceived {
@@ -166,6 +172,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		}
 		removed = append(removed, row.SourceRow)
 		row.Stage, row.StageNote, row.Marks, row.Applied = StageReceived, "", n, false
+		row.Edit, row.EditNote = "", ""
 		if row.BoxNo == 0 {
 			boxless = append(boxless, i)
 		}

@@ -58,7 +58,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	var accessErr error
 	access := run(func() { _, accessErr = repo.MarkingFileAccess(ctx, 7) })
 	// В DryRun строк нет — как файла нет: ErrNotFound. Доступу нужны ещё роль владельца и за кем закреплён заказ.
-	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.returned_at IS NOT NULL AS returned, f.assignee_id, `+markingHolder+` AS holder_id, COALESCE(`+markingNoLogin("cl")+`, false) AS client_no_login FROM marking_files AS f `+
+	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.returned_at IS NOT NULL AS returned, f.assignee_id, `+markingHolder+` AS holder_id, COALESCE(`+markingNoLogin("cl")+`, false) AS client_no_login, f.edit_open_count > 0 AS edit_open FROM marking_files AS f `+
 		`LEFT JOIN users u ON u.id = f.created_by LEFT JOIN users cl ON cl.id = f.client_id WHERE f.id = 7` || !errors.Is(accessErr, ErrNotFound) {
 		t.Errorf("владелец файла: %v, %v", access, accessErr)
 	}
@@ -124,7 +124,7 @@ func TestMarkingFileQueries(t *testing.T) {
 		!errors.Is(sheetErr, ErrNotFound) {
 		t.Errorf("смена листа: %v, %v", sheet, sheetErr)
 	}
-	for name, got := range map[string][]string{"список": list, "файл": one, "удаление": deleted, "ключи": sources,
+	for name, got := range map[string][]string{"список": list, "файл": one, "удаление": deleted,
 		"создание": created, "состояние проверки": state} {
 		if len(got) != 1 {
 			t.Fatalf("%s: запросов %d: %v", name, len(got), got)
@@ -194,8 +194,16 @@ func TestMarkingFileQueries(t *testing.T) {
 	if state[0] != `SELECT checked_at, checked_rows, remarks, rules_applied_at, marks_opened_at FROM "marking_files" WHERE id = 7 LIMIT 1` {
 		t.Errorf("состояние проверки:\n%s", state[0])
 	}
-	if !strings.Contains(table[0], `"checked_count"=5`) || strings.Contains(table[0], "checked_rows") {
-		t.Errorf("таблица без счётчика проверенных:\n%s", table[0])
+	if !strings.Contains(table[0], `"checked_count"=5`) || !strings.Contains(table[0], `"checked_rows"='{"2":"ab"}'`) {
+		t.Errorf("таблица без счётчика проверенных или отпечатков:\n%s", table[0])
+	}
+	// Отпечатков в заказе нет — сохранённые запись таблицы не трогает.
+	for _, prints := range []JSON{nil, JSON("null")} {
+		bare := *file
+		bare.CheckedRows = prints
+		if got := run(func() { _ = repo.saveMarkingTable(ctx, &bare, false, false) }); !strings.Contains(got[0], `"checked_count"=5`) || strings.Contains(got[0], "checked_rows") {
+			t.Errorf("таблица без отпечатков %q:\n%s", prints, got[0])
+		}
 	}
 	if !strings.Contains(check[0], `"checked_count"=5`) || !strings.Contains(check[0], `"checked_rows"='{"2":"ab"}'`) {
 		t.Errorf("проверка без отпечатков:\n%s", check[0])
@@ -205,8 +213,29 @@ func TestMarkingFileQueries(t *testing.T) {
 			t.Errorf("смена листа без %q:\n%s", part, sheet[0])
 		}
 	}
-	if sources[0] != `SELECT "source_key" FROM "marking_files" WHERE source_key <> ''` {
-		t.Errorf("ключи исходников:\n%s", sources[0])
+	// Ключи для сборки мусора — исходники и фото добавленных строк: без вторых она удалила бы фото, на которые ссылаются
+	// строки (на данных — TestMarkingSourceKeysPhotos).
+	if len(sources) != 2 || sources[0] != `SELECT "source_key" FROM "marking_files" WHERE source_key <> ''` ||
+		!strings.Contains(sources[1], "FROM marking_files f") || !strings.Contains(sources[1], `jsonb_path_query(f.table_rows, '$[*].photo')`) ||
+		strings.Contains(sources[1], "WHERE") {
+		t.Errorf("ключи исходников и фото строк: %v", sources)
+	}
+	// Счётчики правок пишутся с таблицей, сбрасываются сменой листа и отправкой с таблицей; просьба о строках — сменой листа.
+	for _, part := range []string{`"edit_asked_count"=0`, `"edit_open_count"=0`, `"rows_asked"=0`, `"rows_note"=''`} {
+		if !strings.Contains(sheet[0], part) {
+			t.Errorf("смена листа без %q:\n%s", part, sheet[0])
+		}
+	}
+	edits := *file
+	edits.EditAskedCount, edits.EditOpenCount = 6, 7
+	if got := run(func() { _ = repo.saveMarkingTable(ctx, &edits, false, false) }); !strings.Contains(got[0], `"edit_asked_count"=6`) ||
+		!strings.Contains(got[0], `"edit_open_count"=7`) || strings.Contains(got[0], "rows_asked") {
+		t.Errorf("счётчики правок с таблицей:\n%s", got[0])
+	}
+	for _, part := range []string{"f.edit_asked_count AS edit_asked", "f.edit_open_count AS edit_open", "f.rows_asked"} {
+		if !strings.Contains(list[0], part) {
+			t.Errorf("в списке нет %q:\n%s", part, list[0])
+		}
 	}
 	// Счётчики статусов строк пишутся с таблицей и сбрасываются сменой листа; в списке — отклонённые.
 	if !strings.Contains(list[0], "f.rejected_count AS rejected") {
@@ -221,6 +250,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	withRows := run(func() { _ = repo.markMarkingSent(ctx, 7, at, JSON(`[{"sourceRow":2}]`)) })
 	if len(withRows) != 1 || !strings.Contains(withRows[0], `"table_rows"='[{"sourceRow":2}]'`) || !strings.Contains(withRows[0], `"rejected_count"=0`) ||
 		!strings.Contains(withRows[0], `"marks_opened_at"=NULL`) || strings.Contains(sent[0], "marks_opened_at") ||
+		!strings.Contains(withRows[0], `"edit_open_count"=0`) || strings.Contains(sent[0], "edit_open_count") ||
 		!strings.Contains(withRows[0], "WHERE id = 7 AND updated_at = ") || strings.Contains(sent[0], "table_rows") || strings.Contains(sent[0], "rejected_count") {
 		t.Errorf("отправка с таблицей: %v; без таблицы: %v", withRows, sent)
 	}
@@ -495,7 +525,7 @@ func TestMarkingOpenReadyMigration(t *testing.T) {
 }
 
 // Записи заказа (на настоящей базе) сами открывают маркировки, когда пора, — статусы, таблица, отправка, клиент — и
-// закрывают, когда нет; отметка видна в файле, состоянии и списке. Отклонённая запись ничего не открывает.
+// закрывают, только когда маркировок не осталось (строка без решения открытый доступ не закрывает); отметка видна в файле, состоянии и списке. Отклонённая запись ничего не открывает.
 func TestReadyMarksWrites(t *testing.T) {
 	f := newShipmentsFixture(t)
 	repo, ctx := f.repo, f.ctx
@@ -523,6 +553,10 @@ func TestReadyMarksWrites(t *testing.T) {
 		{"статусы: получена → на обработке", readyMarksCases[1], true, func(file *MarkingFile) error {
 			file.ProcessingCount, file.RejectedCount = 1, 1
 			return repo.SaveMarkingStages(ctx, file, readyMarksOld, []int{6}, nil)
+		}, nil, true},
+		{"статусы: последняя маркировка снята", readyMarksCases[1], true, func(file *MarkingFile) error {
+			file.ReceivedCount = 0
+			return repo.SaveMarkingStages(ctx, file, readyMarksOld, []int{6}, nil)
 		}, nil, false},
 		{"статусы: получена → отклонена, остальные решены", readyMarksCases[0], true, func(file *MarkingFile) error {
 			file.ReceivedCount, file.RejectedCount = 2, 1
@@ -543,7 +577,7 @@ func TestReadyMarksWrites(t *testing.T) {
 		{"таблица: новая строка", readyMarksCases[0], true, func(file *MarkingFile) error {
 			file.RowCount = 4
 			return repo.SaveMarkingTable(ctx, file, false, false)
-		}, nil, false},
+		}, nil, true},
 		{"таблица: удалили все маркировки, остались отказы", readyMarksCases[1], true, func(file *MarkingFile) error {
 			file.RowCount, file.ReceivedCount = 2, 0
 			return repo.SaveMarkingTable(ctx, file, false, false)

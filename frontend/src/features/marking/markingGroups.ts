@@ -284,12 +284,13 @@ export function lockedChange(rows: MarkingRow[], next: MarkingRow[]): number {
   })
 }
 
-// Статус строк из ответа сохранения (stage, stageNote, marks, locked) — по sourceRow: его знает только сервер (строку, удалённую
+// Статус строк из ответа сохранения (stage, stageNote, marks, locked, правка после кодов — edit, editNote, added) — по sourceRow: его знает только сервер (строку, удалённую
 // и возвращённую отменой, он хранит как новую — без статуса и кодов). Полей у строки в ответе нет — у неё их тоже нет;
 // строки нет в ответе — остаётся своя. Ничего не изменилось — тот же объект.
 const sameStage = (a: MarkingRow, b: MarkingRow) =>
   (a.stage ?? '') === (b.stage ?? '') && (a.stageNote ?? '') === (b.stageNote ?? '') && (a.marks ?? 0) === (b.marks ?? 0) &&
-  Boolean(a.locked) === Boolean(b.locked)
+  Boolean(a.locked) === Boolean(b.locked) && sameEdit(a, b)
+export const sameEdit = (a: MarkingRow, b: MarkingRow) => (a.edit ?? '') === (b.edit ?? '') && (a.editNote ?? '') === (b.editNote ?? '') && Boolean(a.added) === Boolean(b.added)
 export function mergeStages<T extends MarkingResult>(result: T, rows: MarkingRow[]): T {
   const saved = new Map(rows.map((row) => [row.sourceRow, row]))
   let changed = false
@@ -297,8 +298,9 @@ export function mergeStages<T extends MarkingResult>(result: T, rows: MarkingRow
     const from = saved.get(row.sourceRow)
     if (!from || sameStage(row, from)) return row
     changed = true
-    const { stage: _stage, stageNote: _note, marks: _marks, locked: _locked, ...rest } = row
-    return { ...rest, ...(from.stage && { stage: from.stage }), ...(from.stageNote && { stageNote: from.stageNote }), ...(from.marks && { marks: from.marks }), ...(from.locked && { locked: true }) }
+    const { stage: _stage, stageNote: _note, marks: _marks, locked: _locked, edit: _edit, editNote: _editNote, added: _added, ...rest } = row
+    return { ...rest, ...(from.stage && { stage: from.stage }), ...(from.stageNote && { stageNote: from.stageNote }), ...(from.marks && { marks: from.marks }), ...(from.locked && { locked: true }),
+      ...(from.edit && { edit: from.edit }), ...(from.editNote && { editNote: from.editNote }), ...(from.added && { added: true }) }
   })
   return changed ? { ...result, rows: next } : result
 }
@@ -366,8 +368,16 @@ export type RowReject = { shipmentId: number; note: string; bySystem: boolean; m
 // логистики, дальше — обычный шаг; чего нет — в подсказке. Коды ждут приёмки клиентом — «Передано клиенту», целиком
 // «Передано клиенту, ждёт приёмки» — в подсказке: в плашке это три-четыре строки, а строки таблицы — одной высоты.
 // Переданы не клиенту заказа (path.recipient) — вместо «У клиента» и «Передано клиенту» — «Передано: имя получателя».
+// Правка после кодов (row.edit) важнее всего: «Просит правку», «На правке» (asker — смотрит владелец заказа: это его ход); отказ
+// в правке — обычный статус, причина в подсказке.
 // ponytail: строка, поделённая между клиентом заказа и другим получателем, подписана именем другого; понадобится — делить по числам с сервера
-export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySet<number>, path?: CodePath, reject?: RowReject): RowStage {
+export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySet<number>, path?: CodePath, reject?: RowReject, asker = false): RowStage {
+  if (row.edit === 'asked') return { label: 'Просит правку', tone: 'warn', tip: asker ? 'Ждёт ответа импортёра' : undefined }
+  if (row.edit === 'open') return { label: 'На правке', tone: asker ? 'warn' : 'info' }
+  if (row.edit === 'refused') {
+    const stage = rowStage({ ...row, edit: undefined }, sent, remarkRows, path, reject)
+    return { ...stage, tip: [stage.tip, `В правке отказано${row.editNote ? `: ${row.editNote}` : ''}`].filter(Boolean).join('. ') }
+  }
   if (row.stage === 'received') {
     if (reject?.bySystem) return { label: 'Отклонено системой', tone: 'error', tip: reject.note || undefined }
     if (reject && !reject.missing) return { label: 'Отклонено логистикой', tone: 'error', tip: reject.note ? `Причина: ${reject.note}` : undefined }
@@ -441,7 +451,8 @@ export function toClipboardText(result: Pick<MarkingFile, 'fields' | 'rows' | 'p
 }
 
 export type AskGroup = { key: string; field: string; text: string; note: string; value: string; indexes: number[] }
-// Вопросы, на которые отвечают разом: вопрос количеств (reason boxes/sizes) — каждый сам по себе; поле правила — по
+// Вопросы, на которые отвечают разом: вопрос количеств (reason boxes/sizes) и ячейка добавленной вручную строки (added: текста
+// из файла у неё нет, общего с другими — тоже) — каждый сам по себе; поле правила — по
 // пояснению; пустой текст в файле — один на поле; иначе тот же текст (sourceKey) и то же значение.
 // text, note, value — первой ячейки; indexes — индексы в result.rows по возрастанию. Порядок — по result.fields,
 // в поле — сначала большие группы, при равенстве — по первому появлению.
@@ -452,7 +463,7 @@ export function askGroups(result: MarkingResult): AskGroup[] {
       const cell = row.cells[field.key]
       if (cell?.status !== 'ask') return
       const text = sourceKey(cell.source)
-      const key = cell.reason === 'boxes' || cell.reason === 'sizes' ? `${field.key}\u0000#${index}`
+      const key = row.added || cell.reason === 'boxes' || cell.reason === 'sizes' ? `${field.key}\u0000#${index}`
         : field.rule ? `${field.key}\u0000note\u0000${cell.note ?? ''}`
           : text === '' ? `${field.key}\u0000` : `${field.key}\u0000${text}\u0000${cell.value}`
       let group = groups.get(key)
@@ -575,7 +586,8 @@ function ruleText(note: string): Pick<PanelItem, 'label' | 'note' | 'combo'> {
 // Карточки вкладки «Вопросы» из групп askGroups (groups — по этой таблице). Обычное поле — своя карточка с заданием
 // (fieldTask), пункт — группа («В N строках в файле «текст»» или «… пусто», у вопроса количеств — «Строка N»; вторая строка —
 // askNote); поля правила — одна карточка, пункт — одно пояснение
-// во всех полях правила (одни и те же сочетания не повторяются в каждом столбце). Карточки полей — по убыванию строк,
+// во всех полях правила (одни и те же сочетания не повторяются в каждом столбце), у добавленной вручную строки — свой («Строка N,
+// добавлена вручную»). Карточки полей — по убыванию строк,
 // «Нет в правиле» — последней (сначала то, без чего не отправить на модерацию); пункты — по убыванию count; при равенстве у
 // поля — порядок групп (как askGroups), у правила — по наименьшей строке среди всех его групп (не зависит от того,
 // какое поле правила сейчас первое с вопросами).
@@ -583,6 +595,8 @@ export function panelItems(result: MarkingResult, groups: AskGroup[]): PanelCard
   const cards: PanelCard[] = []
   let rule: Extract<PanelCard, { kind: 'rule' }> | null = null
   const byNote = new Map<string, PanelItem>()
+  // Ячейка добавленной вручную строки — какая это строка («в файле» про неё не скажешь); иначе ''.
+  const manual = (group: AskGroup) => result.rows[group.indexes[0]]?.added ? `Строка ${group.indexes[0] + 1}, добавлена вручную` : ''
   for (const field of result.fields) {
     const own = groups.filter((group) => group.field === field.key)
     if (own.length === 0) continue
@@ -590,10 +604,11 @@ export function panelItems(result: MarkingResult, groups: AskGroup[]): PanelCard
       if (!rule) cards.push(rule = { kind: 'rule', key: 'rule', fields: [], title: 'Впишите значения по правилу', rows: 0, items: [] })
       rule.fields.push(field.key)
       for (const group of own) {
-        const note = group.note.trim()
-        let item = byNote.get(note)
+        const note = group.note.trim(), own = manual(group), id = own ? `${note}\u0000#${group.indexes[0]}` : note
+        let item = byNote.get(id)
         if (!item) {
-          byNote.set(note, item = { key: `rule\u0000${note}`, ...ruleText(note), count: 0, qty: false, groups: [] })
+          const text = ruleText(note)
+          byNote.set(id, item = { key: `rule\u0000${id}`, ...text, note: [own, text.note].filter(Boolean).join(' — '), count: 0, qty: false, groups: [] })
           rule.items.push(item)
         }
         item.groups.push(group)
@@ -608,7 +623,7 @@ export function panelItems(result: MarkingResult, groups: AskGroup[]): PanelCard
       const where = `В ${n} ${plural(n, 'строке', 'строках', 'строках')} в файле`
       const options = Boolean(field.options?.length) || group.indexes.some((index) => Boolean(result.rows[index]?.cells[field.key]?.options?.length))
       return {
-        key: group.key, label: qty ? `Строка ${group.indexes[0] + 1}` : text ? `${where} «${text}»` : `${where} пусто`,
+        key: group.key, label: manual(group) || (qty ? `Строка ${group.indexes[0] + 1}` : text ? `${where} «${text}»` : `${where} пусто`),
         note: qty ? askNote(group.note.trim() || 'количества не сходятся', 'исправьте числа') : askNote(group.note, options ? 'выберите вариант' : 'впишите значение'),
         count: n, qty, combo: false, groups: [group],
       }

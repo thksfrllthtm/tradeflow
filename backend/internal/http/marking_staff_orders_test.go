@@ -384,9 +384,17 @@ func TestMarkingStaffOrder(t *testing.T) {
 		t.Errorf("склад логиста: %d %s", response.Code, response.Body.String())
 	}
 
-	// Смена статуса другой строки закрыла маркировки: заказ с отправленными кодами клиент видит, но без маркировок.
+	// Смена статуса другой строки маркировки не закрывает: у клиента остаётся всё, кроме кодов этой строки.
 	decodeFile(t, stagesPut(importer, id, `{"rows":[6],"stage":"processing"}`), http.StatusOK)
-	if !listed(client) || repo.files[id].MarksOpenedAt != nil {
+	view = decodeMarks(t, markingGet(client, markingPath(id)))
+	if !listed(client) || view.MarksOpenedAt == nil || view.row(5).Marks != 6 || len(rowCodes(t, client, id, 5)) != 6 ||
+		view.row(6).Stage != marking.StageProcessing || len(rowCodes(t, client, id, 6)) != 0 {
+		t.Errorf("после смены статуса строки 6: %+v", view)
+	}
+	// Маркировки закрыты (так остались заказы, закрытые по прежнему правилу): заказ с отправленными кодами клиент видит, но
+	// без маркировок.
+	repo.files[id].MarksOpenedAt = nil
+	if !listed(client) {
 		t.Error("заказ с кодами в передаче пропал у клиента")
 	}
 	noMarks(t, "закрыт после отправки", repo, id)

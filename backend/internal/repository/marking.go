@@ -52,6 +52,12 @@ type MarkingFile struct {
 	ClientID        *int64    // клиент заказа (аккаунт «Клиент»); NULL — не указан или удалён (миграция 000094)
 	CreatedAt       time.Time `gorm:"default:now()"`
 	UpdatedAt       time.Time `gorm:"default:now()"`
+	// EditAskedCount, EditOpenCount — строк, изменить которые владелец просит, и строк, открытых ему для правки (по
+	// table_rows); RowsAsked, RowsNote — сколько строк он просит добавить (0 — не просит) и причина отказа (миграция 000106).
+	EditAskedCount int
+	EditOpenCount  int
+	RowsAsked      int
+	RowsNote       string
 	// CreatedByName, CreatedByRole — имя (или email) и роль загрузившего, AssigneeName, ClientName — имя (или email)
 	// взявшего и клиента, у импортёра — компания (markingImporterName); только чтение (MarkingFile), в таблице колонок нет.
 	CreatedByName string `gorm:"->;-:migration"`
@@ -89,6 +95,11 @@ type MarkingFileSummary struct {
 	CreatedAt     time.Time  `json:"createdAt"`
 	// UpdatedAt — последнее сохранение заказа (marking_files.updated_at).
 	UpdatedAt time.Time `json:"updatedAt"`
+	// EditAsked — строк, изменить которые просит владелец, EditOpen — строк, открытых ему для правки, RowsAsked — сколько
+	// строк он просит добавить; логисту — 0.
+	EditAsked int `json:"editAsked"`
+	EditOpen  int `json:"editOpen"`
+	RowsAsked int `json:"rowsAsked"`
 	// ClientID, ClientName — клиент заказа и его имя (или email); не указан — null и "".
 	ClientID   *int64 `json:"clientId"`
 	ClientName string `json:"clientName"`
@@ -274,7 +285,7 @@ func markingFileSummaries(query *gorm.DB) ([]MarkingFileSummary, error) {
 		Select(`f.id, f.name, f.sheet, f.row_count AS rows, f.ready_count AS ready, f.ask_count AS ask,
 			f.checked_at IS NOT NULL AS checked, f.remark_count AS remarks, f.checked_count AS checked_rows,
 			f.sent_count AS sent, f.processing_count AS processing, f.received_count AS received,
-			f.rejected_count AS rejected, f.returned_at, f.source_key <> '' AS has_source, f.parsing, f.created_by, f.client_id,
+			f.rejected_count AS rejected, f.edit_asked_count AS edit_asked, f.edit_open_count AS edit_open, f.rows_asked, f.returned_at, f.source_key <> '' AS has_source, f.parsing, f.created_by, f.client_id,
 			COALESCE(` + markingImporterName("u") + `, '') AS created_by_name, f.created_at, f.updated_at, f.assignee_id, f.marks_opened_at,
 			COALESCE((f.check_ai->>'skipped')::int, 0) > 0 AS ai_skipped, ` + markingPeople).
 		Order("f.created_at DESC, f.id DESC").Limit(1000).Scan(&items).Error
@@ -326,7 +337,8 @@ func (r *Repository) MarkingClients(ctx context.Context) ([]MarkingClient, error
 }
 
 // MarkingAccess — для проверки доступа к файлу: загрузивший и его роль, отправлен ли заказ на модерацию, возвращён ли на
-// доработку (и ещё не отправлен снова), за кем закреплён, владелец кодов (markingHolder; nil — никто), может ли клиент заказа войти сам (markingNoLogin).
+// доработку (и ещё не отправлен снова), за кем закреплён, владелец кодов (markingHolder; nil — никто), может ли клиент заказа войти сам (markingNoLogin),
+// есть ли строки, открытые владельцу для правки (EditOpen).
 type MarkingAccess struct {
 	Owner         int64
 	OwnerRole     string
@@ -335,6 +347,7 @@ type MarkingAccess struct {
 	Assignee      *int64
 	Holder        *int64
 	ClientNoLogin bool
+	EditOpen      bool
 }
 
 // MarkingFileAccess — доступ к файлу (MarkingAccess); файла нет или загрузивший неизвестен (created_by NULL) —
@@ -348,10 +361,11 @@ func (r *Repository) MarkingFileAccess(ctx context.Context, id int64) (MarkingAc
 		AssigneeID    *int64
 		HolderID      *int64
 		ClientNoLogin bool
+		EditOpen      bool
 	}
 	err := r.db.WithContext(ctx).Table("marking_files AS f").Joins("LEFT JOIN users u ON u.id = f.created_by LEFT JOIN users cl ON cl.id = f.client_id").
 		Select("f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.returned_at IS NOT NULL AS returned, f.assignee_id, "+markingHolder+" AS holder_id, "+
-			"COALESCE("+markingNoLogin("cl")+", false) AS client_no_login").Where("f.id = ?", id).Find(&rows).Error
+			"COALESCE("+markingNoLogin("cl")+", false) AS client_no_login, f.edit_open_count > 0 AS edit_open").Where("f.id = ?", id).Find(&rows).Error
 	if err != nil {
 		return MarkingAccess{}, err
 	}
@@ -359,7 +373,7 @@ func (r *Repository) MarkingFileAccess(ctx context.Context, id int64) (MarkingAc
 		return MarkingAccess{}, ErrNotFound
 	}
 	return MarkingAccess{Owner: *rows[0].CreatedBy, OwnerRole: rows[0].OwnerRole, Sent: rows[0].SentCount > 0, Returned: rows[0].Returned,
-		Assignee: rows[0].AssigneeID, Holder: rows[0].HolderID, ClientNoLogin: rows[0].ClientNoLogin}, nil
+		Assignee: rows[0].AssigneeID, Holder: rows[0].HolderID, ClientNoLogin: rows[0].ClientNoLogin, EditOpen: rows[0].EditOpen}, nil
 }
 
 func (r *Repository) MarkingFile(ctx context.Context, id int64) (MarkingFile, error) {
@@ -510,24 +524,33 @@ func openReadyMarks(tx *gorm.DB, id int64) error {
 // только поверх пустой (иначе ErrMarkingTableNotEmpty); unsent (сохраняет клиент) — только если заказ не отправлен на
 // модерацию (иначе ErrMarkingSent); file.UpdatedAt не ноль — только если заказ не менялся с чтения (иначе
 // ErrMarkingChanged). Условия — в самом UPDATE. withRemarks — ещё и неразобранные замечания с их числом.
-// Есть строка без маркировки и без отказа (новая или возвращённая отменой) или маркировок не осталось (удалили все строки
-// «Получена») — доступ клиента к маркировкам закрывается; удалили последнюю строку без решения, а маркировки есть —
+// Маркировок не осталось (удалили все строки «Получена») — доступ клиента к маркировкам закрывается; открытый доступ строка
+// без решения (новая или открытая для правки) не закрывает. Удалили последнюю строку без решения, а маркировки есть —
 // той же транзакцией открывается (withReadyMarks).
 func (r *Repository) SaveMarkingTable(ctx context.Context, file *MarkingFile, withRemarks, unsent bool) error {
 	return r.withReadyMarks(ctx, file.ID, func(r *Repository) error { return r.saveMarkingTable(ctx, file, withRemarks, unsent) })
+}
+
+// setCheckedRows — в записи values заказа file отпечатки последней проверки и число проверенных строк; отпечатков в file нет
+// (проверки не было или заказ собран без них) — сохранённые не трогаются. Только для записей с условием на updated_at.
+func setCheckedRows(values map[string]any, file *MarkingFile) {
+	if len(file.CheckedRows) > 0 && string(file.CheckedRows) != "null" {
+		values["checked_rows"], values["checked_count"] = file.CheckedRows, file.CheckedCount
+	}
 }
 
 // saveMarkingTable — запись SaveMarkingTable в r.db (внутри транзакции).
 func (r *Repository) saveMarkingTable(ctx context.Context, file *MarkingFile, withRemarks, unsent bool) error {
 	values := map[string]any{"table_rows": file.TableRows, "row_count": file.RowCount, "ready_count": file.ReadyCount, "ask_count": file.AskCount,
 		"checked_count": file.CheckedCount, "processing_count": file.ProcessingCount, "received_count": file.ReceivedCount,
-		"rejected_count": file.RejectedCount}
-	if file.ReceivedCount == 0 || file.ReceivedCount+file.RejectedCount < file.RowCount {
+		"rejected_count": file.RejectedCount, "edit_asked_count": file.EditAskedCount, "edit_open_count": file.EditOpenCount}
+	if file.ReceivedCount == 0 {
 		values["marks_opened_at"] = nil
 	}
 	if withRemarks {
 		values["remarks"], values["remark_count"] = file.Remarks, file.RemarkCount
 	}
+	setCheckedRows(values, file)
 	var where []string
 	otherwise := ErrMarkingSheetChanged
 	if unsent {
@@ -541,7 +564,7 @@ func (r *Repository) saveMarkingTable(ctx context.Context, file *MarkingFile, wi
 	return r.updateMarkingFileOnSheet(ctx, file.ID, file.Sheet, strings.Join(where, " AND "), file.UpdatedAt, values, otherwise)
 }
 
-// ReplaceMarkingSheet — таблица, разобранная заново по другому листу: проверка, счётчики этапов, отметка правила и
+// ReplaceMarkingSheet — таблица, разобранная заново по другому листу: проверка, счётчики этапов и правок, просьба о новых строках, отметка правила и
 // доступ клиента к маркировкам сбрасываются; закреплённый заказ снимается с модерации как возвращённый на доработку
 // (returned_at — сейчас): иначе импортёр, который его ведёт, потерял бы его из виду (MarkingFiles), а незакреплённому
 // отметка не нужна — заказ сотрудника с ней не открыл бы маркировки без новой отправки (markingMarksReady). Только пока
@@ -562,6 +585,7 @@ func (r *Repository) replaceMarkingSheet(ctx context.Context, file *MarkingFile)
 		"remarks": JSON("[]"), "remark_count": 0, "check_count": 0, "check_ai": JSON("{}"),
 		"checked_at": nil, "checked_count": 0, "checked_rows": nil,
 		"sent_count": 0, "processing_count": 0, "received_count": 0, "rejected_count": 0, "rules_applied_at": nil,
+		"edit_asked_count": 0, "edit_open_count": 0, "rows_asked": 0, "rows_note": "",
 		"marks_opened_at": nil,
 		"returned_at":     gorm.Expr("CASE WHEN sent_count > 0 AND assignee_id IS NOT NULL THEN ? ELSE returned_at END", now),
 		"updated_at":      now,
@@ -595,21 +619,25 @@ type MarkingCode struct {
 
 func (MarkingCode) TableName() string { return "marking_codes" }
 
-// SaveMarkingStages — статусы строк одной транзакцией: таблица и счётчики processing, received, rejected (file), только
+// SaveMarkingStages — статусы и правки строк одной транзакцией: таблица и счётчики ready, ask (вопросы строк на правке не в
+// счёт), processing, received, rejected, edit_asked, edit_open и отпечатки проверки (file, setCheckedRows), только
 // если заказ не менялся с чтения (updated_at — прочитанное значение, условие в самом UPDATE; иначе ErrMarkingChanged,
-// ничего не записано); затем коды строк removed удаляются, codes вставляются. Статусы изменились (removed или codes не
-// пусты) — доступ клиента к маркировкам закрывается, а если решение есть у каждой строки — той же транзакцией открывается
-// (openReadyMarks). Код строки removed в передаче карго — ErrMarkingCodesShipped, ничего не записано.
+// ничего не записано); затем коды строк removed удаляются, codes вставляются. Маркировок не осталось (received 0) — доступ
+// клиента к ним закрывается; открытый доступ строка без решения не закрывает. Решение есть у каждой строки — той же
+// транзакцией открывается (openReadyMarks). Код строки removed в передаче карго — ErrMarkingCodesShipped, ничего не записано.
 // ponytail: нарушение уникальности кода — обычная ошибка (повтор 13 случайных знаков из 80 практически невозможен);
 // повторять выдачу с новыми кодами, если такое случится.
 func (r *Repository) SaveMarkingStages(ctx context.Context, file *MarkingFile, updatedAt time.Time, removed []int, codes []MarkingCode) error {
 	values := map[string]any{
-		"table_rows": file.TableRows, "processing_count": file.ProcessingCount, "received_count": file.ReceivedCount,
-		"rejected_count": file.RejectedCount, "updated_at": time.Now(),
+		"table_rows": file.TableRows, "ready_count": file.ReadyCount, "ask_count": file.AskCount,
+		"processing_count": file.ProcessingCount, "received_count": file.ReceivedCount,
+		"rejected_count": file.RejectedCount, "edit_asked_count": file.EditAskedCount, "edit_open_count": file.EditOpenCount,
+		"updated_at": time.Now(),
 	}
-	if len(removed) > 0 || len(codes) > 0 {
+	if file.ReceivedCount == 0 {
 		values["marks_opened_at"] = nil
 	}
+	setCheckedRows(values, file)
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&MarkingFile{}).Where("id = ? AND updated_at = ?", file.ID, updatedAt).Updates(values)
 		if result.Error != nil {
@@ -631,6 +659,26 @@ func (r *Repository) SaveMarkingStages(ctx context.Context, file *MarkingFile, u
 		return openReadyMarks(tx, file.ID)
 	})
 	return markingCodesShipped(err)
+}
+
+// SaveMarkingRowsRequest — просьба владельца добавить строки (rows_asked, rows_note), а withTable (строки добавлены) — той же
+// записью и таблица с её счётчиками и отпечатками проверки (setCheckedRows), только если заказ не менялся с чтения (file.UpdatedAt, условие в самом UPDATE; иначе
+// ErrMarkingChanged, ничего не записано). Доступ клиента к маркировкам не меняется: у новых строк решения ещё нет.
+func (r *Repository) SaveMarkingRowsRequest(ctx context.Context, file *MarkingFile, withTable bool) error {
+	values := map[string]any{"rows_asked": file.RowsAsked, "rows_note": file.RowsNote, "updated_at": time.Now()}
+	if withTable {
+		values["table_rows"], values["row_count"], values["ready_count"], values["ask_count"] = file.TableRows, file.RowCount, file.ReadyCount, file.AskCount
+		values["checked_count"], values["edit_asked_count"], values["edit_open_count"] = file.CheckedCount, file.EditAskedCount, file.EditOpenCount
+		setCheckedRows(values, file)
+	}
+	result := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ? AND updated_at = ?", file.ID, file.UpdatedAt).Updates(values)
+	if result.Error != nil {
+		return fmt.Errorf("save marking rows request: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrMarkingChanged
+	}
+	return nil
 }
 
 // NextMarkingBoxNumbers — n новых номеров коробки (marking_box_no_seq) по возрастанию; номер не повторяется никогда,
@@ -707,23 +755,30 @@ func (r *Repository) SaveMarkingCheck(ctx context.Context, file *MarkingFile) er
 	}, ErrMarkingSheetChanged)
 }
 
-// MarkingSourceKeys — ключи исходников в хранилище, на которые ссылается хотя бы один файл (для сборки мусора).
+// MarkingSourceKeys — ключи исходников и фото добавленных строк (table_rows: "photo") в хранилище, на которые ссылается хотя
+// бы один файл (для сборки мусора).
 func (r *Repository) MarkingSourceKeys(ctx context.Context) (map[string]bool, error) {
 	var refs []string
 	if err := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("source_key <> ''").Pluck("source_key", &refs).Error; err != nil {
 		return nil, err
 	}
-	keys := make(map[string]bool, len(refs))
-	for _, key := range refs {
+	var photos []string
+	if err := r.db.WithContext(ctx).Raw(`SELECT p #>> '{}' FROM marking_files f
+		CROSS JOIN LATERAL jsonb_path_query(f.table_rows, '$[*].photo') AS p`).Scan(&photos).Error; err != nil {
+		return nil, fmt.Errorf("marking row photo keys: %w", err)
+	}
+	keys := make(map[string]bool, len(refs)+len(photos))
+	for _, key := range append(refs, photos...) {
 		keys[key] = true
 	}
 	return keys, nil
 }
 
-// MarkMarkingSent — заказ отправлен на модерацию (sent_count = row_count, пометки о возврате нет), только если он не
+// MarkMarkingSent — заказ отправлен на модерацию (sent_count = row_count, пометки о возврате нет, просьба о новых строках и
+// ответ на неё сняты: до отправки владелец добавлял строки сам), только если он не
 // менялся с чтения: updated_at — прочитанное из БД значение (условие в самом UPDATE; каждая запись таблицы, замечаний
-// и проверки ставит updated_at). rows не nil — та же запись ставит таблицу rows и rejected_count = 0 (повторная отправка
-// снимает отклонение строк: они снова без решения) и закрывает маркировки клиенту (marks_opened_at). У всех строк есть
+// и проверки ставит updated_at). rows не nil — та же запись ставит таблицу rows, rejected_count = 0 и edit_open_count = 0
+// (повторная отправка снимает отклонение строк и открытие для правки: они снова без решения) и закрывает маркировки клиенту (marks_opened_at). У всех строк есть
 // маркировка (повторная отправка после возврата) — той же транзакцией открываются (withReadyMarks). Не записано — ErrMarkingChanged (в том числе если файла уже нет).
 func (r *Repository) MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time, rows JSON) error {
 	return r.withReadyMarks(ctx, id, func(r *Repository) error { return r.markMarkingSent(ctx, id, updatedAt, rows) })
@@ -731,9 +786,9 @@ func (r *Repository) MarkMarkingSent(ctx context.Context, id int64, updatedAt ti
 
 // markMarkingSent — запись MarkMarkingSent в r.db (внутри транзакции).
 func (r *Repository) markMarkingSent(ctx context.Context, id int64, updatedAt time.Time, rows JSON) error {
-	values := map[string]any{"sent_count": gorm.Expr("row_count"), "returned_at": nil, "updated_at": time.Now()}
+	values := map[string]any{"sent_count": gorm.Expr("row_count"), "returned_at": nil, "rows_asked": 0, "rows_note": "", "updated_at": time.Now()}
 	if rows != nil {
-		values["table_rows"], values["rejected_count"], values["marks_opened_at"] = rows, 0, nil
+		values["table_rows"], values["rejected_count"], values["edit_open_count"], values["marks_opened_at"] = rows, 0, 0, nil
 	}
 	result := r.db.WithContext(ctx).Model(&MarkingFile{}).Where("id = ? AND updated_at = ?", id, updatedAt).Updates(values)
 	if result.Error == nil && result.RowsAffected == 0 {

@@ -71,8 +71,16 @@ type Row struct {
 	// только у полученной строки, снимается вместе с её кодами (SetStages); без отметки строку не отправить логистике
 	// (CreateShipment). Сохранение таблицы её не меняет (SaveFile).
 	Applied bool `json:"applied,omitempty"`
-	// Locked — у строки есть выданные коды: строка закрыта — её значения не меняются, сама она не удаляется (SaveFile).
-	// Только для ответа (lockRows), клиенту — и пока маркировки закрыты; в базе не хранится, присланное не принимается
+	// Edit — правка строки по просьбе владельца заказа (Edit…, edits.go), EditNote — причина отказа. Added — строка добавлена на
+	// сайте, а не из файла; Photo — ключ её фото в хранилище. Все четыре ставит только сервер, присланное не принимается
+	// (SaveFile).
+	Edit     string `json:"edit,omitempty"`
+	EditNote string `json:"editNote,omitempty"`
+	Added    bool   `json:"added,omitempty"`
+	Photo    string `json:"photo,omitempty"`
+	// Locked — строка закрыта: её значения не меняются, сама она не удаляется (SaveFile) — у неё есть выданные коды, а
+	// владельцу отправленного заказа (клиенту, поставщику) закрыта любая, кроме открытой для правки (EditOpen).
+	// Только для ответа (lockRows, lockSentRows), клиенту — и пока маркировки закрыты; в базе не хранится, присланное не принимается
 	// (setRows).
 	Locked bool `json:"locked,omitempty"`
 }
@@ -82,6 +90,13 @@ const (
 	StageProcessing = "processing"
 	StageReceived   = "received"
 	StageRejected   = "rejected"
+)
+
+// Значения Row.Edit; "" — правки нет.
+const (
+	EditAsked   = "asked"   // владелец просит изменить строку с кодами, ответа ещё нет
+	EditOpen    = "open"    // импортёр разрешил: кодов у строки нет, владелец её меняет и отправит снова
+	EditRefused = "refused" // импортёр отказал, причина — EditNote
 )
 
 type Field struct {

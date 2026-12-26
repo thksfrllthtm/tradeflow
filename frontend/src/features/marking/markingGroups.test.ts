@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, cellHelp, cellHint, parseCount, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, RowReject, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, lockedChange, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, selectOptions, stepAsk, toClipboardText, NO_CODES, waybillGroups } from './markingGroups'
+import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, cellHelp, cellHint, parseCount, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, RowReject, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, lockedChange, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, sameEdit, selectOptions, stepAsk, toClipboardText, NO_CODES, waybillGroups } from './markingGroups'
 import { Shipment, ShipmentItem } from './shipmentsApi'
 
 const fields = [
@@ -344,6 +344,27 @@ describe('rowStage', () => {
     expect(rowStage(received, true, undefined, path(6, 0, ''))).toEqual({ label: 'У клиента', tone: 'ok' })
     expect(rowStage(received, true, undefined, path(0, 6, ''))).toEqual({ label: 'Передано клиенту', tone: 'ok', tip: 'Передано клиенту, ждёт приёмки' })
   })
+
+  it('правка после кодов: просьба и открытая строка важнее кодов, пути и отказа логистики; владельцу (asker) — свои тон и подсказка', () => {
+    const received = { ...filled, stage: 'received' as const, marks: 6 }
+    const path = { shipped: 2, accepted: 0, importer: 0, circulated: 0, handed: 0 }
+    const reject: RowReject = { shipmentId: 1, note: 'Брак', bySystem: false }
+    expect(rowStage({ ...received, edit: 'asked' }, true, new Set([2]), path, reject)).toEqual({ label: 'Просит правку', tone: 'warn', tip: undefined })
+    expect(rowStage({ ...received, edit: 'asked' }, true, undefined, undefined, undefined, true)).toEqual({ label: 'Просит правку', tone: 'warn', tip: 'Ждёт ответа импортёра' })
+    expect(rowStage({ ...asked, edit: 'open' }, true)).toEqual({ label: 'На правке', tone: 'info' })
+    expect(rowStage({ ...asked, edit: 'open' }, true, new Set([2]), undefined, undefined, true)).toEqual({ label: 'На правке', tone: 'warn' })
+  })
+
+  it('в правке отказано — обычный статус строки, причина — в подсказке после своей', () => {
+    const refused = { ...filled, stage: 'received' as const, marks: 6, edit: 'refused' as const, editNote: 'коды уже в печати' }
+    const reject: RowReject = { shipmentId: 1, note: 'Брак', bySystem: false }
+    for (const asker of [true, false]) {
+      expect(rowStage(refused, true, undefined, undefined, undefined, asker)).toEqual({ label: 'Получена', tone: 'ok', tip: 'В правке отказано: коды уже в печати' })
+    }
+    expect(rowStage({ ...refused, applied: true }, true)).toEqual({ label: 'Коды нанесены', tone: 'ok', tip: 'В правке отказано: коды уже в печати' })
+    expect(rowStage({ ...refused, editNote: undefined }, true).tip).toBe('В правке отказано')
+    expect(rowStage(refused, true, undefined, undefined, reject)).toEqual({ label: 'Отклонено логистикой', tone: 'error', tip: 'Причина: Брак. В правке отказано: коды уже в печати' })
+  })
 })
 
 describe('clientStageNote', () => {
@@ -652,6 +673,27 @@ describe('mergeStages', () => {
     const next = mergeStages(before, [{ ...before.rows[0], locked: true }])
     expect(next.rows[0]).toEqual({ ...before.rows[0], locked: true })
     expect(mergeStages(next, [before.rows[0]]).rows[0]).toEqual(before.rows[0])
+  })
+
+  it('правка после кодов (edit, editNote, added) — тоже из ответа; сняли на сервере — уходит', () => {
+    const before = table()
+    const next = mergeStages(before, [
+      { ...before.rows[0], edit: 'refused', editNote: 'нельзя' }, { ...before.rows[1], edit: 'open' }, { ...before.rows[2], added: true },
+    ])
+    expect(next.rows).toEqual([{ ...before.rows[0], edit: 'refused', editNote: 'нельзя' }, { ...before.rows[1], edit: 'open' }, { ...before.rows[2], added: true }])
+    const back = mergeStages(next, before.rows)
+    expect(back.rows).toEqual(before.rows)
+    expect(Object.keys(back.rows[0])).not.toContain('edit')
+  })
+
+  it('sameEdit: различает правку, причину отказа и добавленную строку; пустые значения — как их отсутствие', () => {
+    const row: MarkingRow = { sourceRow: 2, cells: {} }
+    expect(sameEdit(row, { ...row, edit: undefined, editNote: '', added: false })).toBe(true)
+    expect(sameEdit({ ...row, edit: 'asked' }, { ...row, sourceRow: 3, edit: 'asked' })).toBe(true)
+    expect(sameEdit(row, { ...row, edit: 'asked' })).toBe(false)
+    expect(sameEdit({ ...row, edit: 'asked' }, { ...row, edit: 'open' })).toBe(false)
+    expect(sameEdit({ ...row, edit: 'refused', editNote: 'а' }, { ...row, edit: 'refused', editNote: 'б' })).toBe(false)
+    expect(sameEdit(row, { ...row, added: true })).toBe(false)
   })
 
   it('ничего не изменилось (пустые причина и 0 кодов — как их отсутствие) или строки нет в ответе — тот же объект', () => {
@@ -1144,6 +1186,13 @@ describe('askGroups', () => {
     ])
   })
 
+  it('добавленная вручную строка: каждая её ячейка — своя группа, даже при том же тексте и пустом', () => {
+    const table = result([{ upper: cell('', '', 'ask') }, { upper: cell('', '', 'ask') }, { upper: cell('', '', 'ask') }, { upper: cell('', '', 'ask') }])
+    table.rows[1].added = true
+    table.rows[3].added = true
+    expect(askGroups(table).map(({ key, indexes }) => [key, indexes])).toEqual([['upper\u0000', [0, 2]], ['upper\u0000#1', [1]], ['upper\u0000#3', [3]]])
+  })
+
   it('одинаковый текст с разными значениями — разные группы', () => {
     const table = result([{ upper: cell('кожа', '', 'ask') }, { upper: cell('Кожа', 'Текстиль', 'ask') }, { upper: cell('кожа', '', 'ask') }])
     expect(askGroups(table).map(({ key, text, value, indexes }) => ({ key, text, value, indexes }))).toEqual([
@@ -1517,6 +1566,24 @@ describe('panelItems и countDecisions', () => {
     const plain = { ...result([{ doc: ask('Код не найден: в правиле только 6402') }]), fields: ruleFields }
     expect(panelItems(plain, askGroups(plain))[0].items.map(({ label, note }) => ({ label, note })))
       .toEqual([{ label: 'Код не найден', note: 'в правиле только 6402 — впишите вручную' }])
+  })
+
+  it('добавленные вручную строки — отдельные пункты «Строка N, добавлена вручную»; у правила это в пояснении, поля одной строки — вместе', () => {
+    const t = table()
+    // Строки 1 и 2: те же «сетка» и «нет правила», что у остальных; у строки 1 — и doc, и cert.
+    t.rows[1].added = true
+    t.rows[2].added = true
+    const cards = panelItems(t, askGroups(t))
+    expect(cards.map((card) => [card.title, card.rows])).toEqual([['Выберите материал подкладки', 4], ['Выберите материал верха', 3], ['Впишите значения по правилу', 5]])
+    expect(cards[0].items.map((item) => [item.label, item.count])).toEqual([
+      ['В 1 строке в файле «сетка»', 1], ['Строка 2, добавлена вручную', 1], ['Строка 3, добавлена вручную', 1], ['В 1 строке в файле пусто', 1],
+    ])
+    const own = cards[2].items.filter((item) => item.note.includes('добавлена вручную'))
+    expect(own.map(({ label, note, count, groups }) => [label, note, count, groups.map((group) => group.field)])).toEqual([
+      ['нет правила', 'Строка 2, добавлена вручную — впишите вручную', 1, ['doc', 'cert']],
+      ['нет правила', 'Строка 3, добавлена вручную — впишите вручную', 1, ['cert']],
+    ])
+    expect(countDecisions(cards)).toBe(cards.reduce((sum, card) => sum + card.items.length, 0))
   })
 
   it('пункты полей сайта — combo false', () => {

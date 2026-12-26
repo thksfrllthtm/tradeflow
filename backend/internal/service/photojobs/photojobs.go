@@ -130,8 +130,9 @@ func collectGarbage(ctx context.Context, store *photostore.Store, referenced fun
 	return sweep(ctx, "photo gc", store, referenced, isPhotoKey, store.Delete, now)
 }
 
-// collectMarkingGarbage удаляет из R2 исходники маркировок marking/…, на которые не ссылается ни один
-// marking_files.source_key (запись удалили при недоступном R2, процесс упал до записи ключа) и которые старше
+// collectMarkingGarbage удаляет из R2 исходники маркировок и фото добавленных строк marking/…, на которые не ссылается ни
+// один marking_files.source_key и ни одна строка заказа (запись удалили при недоступном R2, процесс упал до записи ключа;
+// фото заменили, строку или заказ удалили — руками фото не удаляются) и которые старше
 // gcMinAge; фото не трогает, предохранитель считает долю только среди исходников.
 func collectMarkingGarbage(ctx context.Context, store *photostore.Store, referenced func(context.Context) (map[string]bool, error), now time.Time) (int, error) {
 	return sweep(ctx, "marking gc", store, referenced, photostore.IsMarkingKey, store.DeleteMarkingSource, now)

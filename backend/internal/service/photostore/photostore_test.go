@@ -128,6 +128,32 @@ func TestMarkingSource(t *testing.T) {
 	if data, err := markingSource(ctx, store, key); err != nil || string(data) != "excel" {
 		t.Fatalf("MarkingSource: %q %v", data, err)
 	}
+	// Фото добавленных строк — там же, под такими же ключами; другие картинки не принимаются.
+	for name, ext := range map[string]string{"photo.jpg": ".jpg", "Фото.PNG": ".png"} {
+		photo, err := store.PutMarkingSource(ctx, 12, name, strings.NewReader("фото"), int64(len("фото")))
+		if err != nil || !IsMarkingKey(photo) || !strings.HasPrefix(photo, "marking/12-") || !strings.HasSuffix(photo, ext) {
+			t.Fatalf("%s: ключ %q, %v", name, photo, err)
+		}
+		if data, err := markingSource(ctx, store, photo); err != nil || string(data) != "фото" {
+			t.Fatalf("%s: %q %v", name, data, err)
+		}
+		if _, _, err := store.Get(ctx, photo); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: Get фото товаров отдал фото строки: %v", name, err)
+		}
+	}
+	for _, name := range []string{"photo.jpeg", "photo.gif", "photo.svg", "photo", "photo.jpg.exe"} {
+		if key, err := store.PutMarkingSource(ctx, 12, name, strings.NewReader("x"), 1); err == nil {
+			t.Fatalf("%s принят: %q", name, key)
+		}
+	}
+	hex := strings.Repeat("a", 32)
+	for key, want := range map[string]bool{"marking/1-" + hex + ".jpg": true, "marking/1-" + hex + ".png": true, "marking/1-" + hex + ".xlsx": true, "marking/1-" + hex + ".xls": true,
+		"marking/1-" + hex + ".jpeg": false, "marking/1-" + hex + ".gif": false, "marking/1-" + hex + ".jpg/x": false, "marking/x-" + hex + ".jpg": false,
+		"marking/../" + hex + ".jpg": false, "other/1-" + hex + ".jpg": false, "marking/1-" + hex[1:] + ".png": false, strings.Repeat("a", 64) + ".jpg": false} {
+		if IsMarkingKey(key) != want {
+			t.Errorf("IsMarkingKey(%q) = %v", key, !want)
+		}
+	}
 	if _, _, err := store.Get(ctx, key); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get фото отдал исходник: %v", err)
 	}

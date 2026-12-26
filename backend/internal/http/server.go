@@ -454,7 +454,7 @@ func (s *Server) Router() *gin.Engine {
 
 	// Маркировки обуви для m-ark.asia — администратор, импортер, модератор, клиент и поставщик (как клиент: коды после
 	// открытия маркировок — скачать, нанести, отправить логистике; но без склада). Файлы — свои (чужой — 404), администратору — все; импортеру — и заказы на модерации и заказы других импортеров (правит — только закреплённые
-	// за ним), и — только для чтения — заказы, коды которых он принял от логистики; клиент свой заказ на модерации только смотрит (requireMarkingFile). Заказ, который сотрудник создал для клиента,
+	// за ним), и — только для чтения — заказы, коды которых он принял от логистики; клиент свой заказ на модерации только смотрит, кроме строк, которые импортёр открыл ему для правки (requireMarkingFile). Заказ, который сотрудник создал для клиента,
 	// клиент видит после открытия маркировок и только смотрит, но коды ведёт он: наносит и отправляет логистике. Отправить на модерацию и отозвать (пока никто
 	// не взял) — владелец, вернуть — импортер, который ведёт заказ, или администратор. Настройки ИИ (страница «Обновление данных») —
 	// только администратор, правило маркировок — и импортер. Логистика только читает (GET, cargoMarkingRoutes в requireMarking) список заказов
@@ -519,6 +519,21 @@ func (s *Server) Router() *gin.Engine {
 	// заказ, но клиент — только открытые ему: маркировки открываются сами, когда решение есть у каждой строки заказа.
 	markingFileRoutes.PUT("/stages", requireRoles("Статусы строк ставит импортер или администратор", repository.RoleImporter, repository.RoleAdmin),
 		s.setMarkingStages)
+	// Правка строки с кодами в отправленном заказе: просит и отзывает просьбу владелец (что заказ его — проверяет сервис),
+	// отвечает импортёр, который ведёт заказ, или администратор.
+	askRoles := requireRoles("Просить об изменении строки и о новых строках может клиент или поставщик, создавший заказ", repository.RoleClient, repository.RoleSupplier)
+	markingFileRoutes.POST("/rows/:row/edit-request", askRoles, s.askMarkingRowEdit)
+	markingFileRoutes.DELETE("/rows/:row/edit-request", askRoles, s.cancelMarkingRowEdit)
+	decideRoles := requireRoles("Отвечает на просьбу импортёр, который ведёт заказ, или администратор", repository.RoleImporter, repository.RoleAdmin)
+	markingFileRoutes.POST("/rows/:row/edit-decision", decideRoles, s.decideMarkingRowEdit)
+	markingFileRoutes.DELETE("/rows/:row/edit-decision", decideRoles, s.closeMarkingRowEdit)
+	// Новая строка — сразу тому, кто может править заказ (владельцу — до отправки), в отправленном заказе — по просьбе
+	// владельца. Фото — только к добавленной строке.
+	markingFileRoutes.POST("/rows", s.addMarkingRow)
+	markingFileRoutes.POST("/rows-request", askRoles, s.askMarkingRows)
+	markingFileRoutes.DELETE("/rows-request", askRoles, s.cancelMarkingRows)
+	markingFileRoutes.POST("/rows-decision", decideRoles, s.decideMarkingRows)
+	markingFileRoutes.POST("/rows/:row/photo", s.setMarkingRowPhoto)
 	markingFileRoutes.GET("/marks/:row", s.markingRowCodes)
 	// Коды строки файлом Excel — тем же, кто читает коды строки (клиенту и поставщику — после открытия маркировок).
 	markingFileRoutes.GET("/rows/:row/codes.xlsx", s.markingRowCodesXLSX)
