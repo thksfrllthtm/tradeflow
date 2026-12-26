@@ -4227,15 +4227,22 @@ func valenkiRow(t *testing.T, kind, extra string) string {
 func TestMarkingApplyRulesCodedRow(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	id := addFile(t, repo, "заказ.xlsx", stagesRowsJSON(t), "")
+	readyForCodes(t, repo, id)
 	decodeFile(t, stagesPut(server, id, `{"rows":[5],"stage":"received"}`), http.StatusOK)
-	setCells(t, repo, id, "name", map[int]string{5: "", 6: ""})
+	// Как было до правила «коды — только заполненной строке»: ни наименований, ни отметки «Заполнить по правилу».
+	repo.files[id].RulesAppliedAt = nil
+	setCells(t, repo, id, "name", map[int]string{5: "", 6: "", 7: ""})
 	if response := markingSend(server, http.MethodPost, markingPath(id)+"/rules", ""); response.Code != http.StatusBadRequest ||
-		!strings.Contains(response.Body.String(), "Впишите наименование: пустых строк — 1") {
-		t.Errorf("пустое наименование строки без кодов: %d %s", response.Code, response.Body.String())
+		!strings.Contains(response.Body.String(), "Впишите наименование: пустых строк — 2") {
+		t.Errorf("пустое наименование строк без кодов: %d %s", response.Code, response.Body.String())
 	}
-	setCells(t, repo, id, "name", map[int]string{6: "Босоножки"})
+	setCells(t, repo, id, "name", map[int]string{6: "Сандалии", 7: "Сандалии"})
 	if view := decodeFile(t, markingSend(server, http.MethodPost, markingPath(id)+"/rules", ""), http.StatusOK); !view.RulesApplied || len(repo.codes) != 6 {
 		t.Errorf("пустое наименование только в строке с кодами: rulesApplied %v, кодов %d", view.RulesApplied, len(repo.codes))
+	}
+	// После «Заполнить по правилу» строка без кодов их получает.
+	if decodeFile(t, stagesPut(server, id, `{"rows":[6],"stage":"received"}`), http.StatusOK); len(repo.codes) != 10 {
+		t.Errorf("выдача после «Заполнить по правилу»: кодов %d", len(repo.codes))
 	}
 }
 

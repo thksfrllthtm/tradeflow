@@ -6,6 +6,7 @@ package marking
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -28,9 +29,9 @@ const (
 
 // SetStages — статус stage ("" — снять) строкам заказа с номерами rows (повторы схлопываются) или при all — всем, кроме
 // отклонённых и уже получивших коды (all — только для received). received — выдача кодов: у строки — «Итого пар» кодов (при all
-// строка без него пропускается, при rows — ошибка проверки; так же — строка с вопросом в любой ячейке или без
-// «Наименования» (codesBlock): с кодами строка закрыта, ответить и вписать уже не выйдет), уже получившая коды
-// пропускается; rejected — с причиной
+// строка без него пропускается, при rows — ошибка проверки; так же — незаполненная строка (codesBlock): с кодами строка
+// закрыта, дозаполнить её уже не выйдет; без отметки «Заполнить по правилу» коды не выдаются никому — ошибка проверки),
+// уже получившая коды пропускается; rejected — с причиной
 // note; любой другой статус у получившей коды строки удаляет её коды. Снятые и новые коды — без отметки «Коды нанесены»
 // (Applied). Строка, получающая коды впервые, получает и номер
 // коробки (BoxNo, по порядку строк таблицы); номер потом не меняется и не снимается. Заказ клиента, ещё не отправленный на модерацию, —
@@ -92,9 +93,11 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		}
 	}
 	// ruled — те же строки с ячейками правила, как их видит сотрудник: вопросы перед выдачей кодов ищутся в них (в базе
-	// столбцы правила — на момент последнего сохранения). Сохраняется по-прежнему table.
+	// столбцы правила — на момент последнего сохранения). Сохраняется по-прежнему table. remarked — строки с
+	// неразобранным замечанием проверки.
 	var ruled []Row
 	var fields []Field
+	remarked := map[int]bool{}
 	if stage == StageReceived {
 		if ruled, err = fileRows(file); err != nil {
 			return nil, err
@@ -103,6 +106,15 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 			return nil, err
 		}
 		fields = Fields()
+		var remarks []Remark
+		if err := json.Unmarshal(file.Remarks, &remarks); err != nil {
+			return nil, err
+		}
+		for _, remark := range remarks {
+			for _, row := range remark.Rows {
+				remarked[row] = true
+			}
+		}
 	}
 	// removed — строки, чьи прежние коды удаляются: снятые с «получено» и получающие коды сейчас (остатков под тем же
 	// номером быть не должно: строку с кодами из таблицы не удалить — saveFile).
@@ -120,20 +132,18 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		if row.Stage == StageReceived {
 			continue
 		}
-		if reason := codesBlock(ruled[i], fields); reason != "" {
+		// Столбцы правила ещё пустые: вопросы в них появились бы уже в закрытой строке.
+		if file.RulesAppliedAt == nil {
+			return nil, &service.ValidationError{Field: "rows", Message: "Сначала нажмите «Заполнить по правилу»: без столбцов правила коды не выдаются"}
+		}
+		n, reason := codesBlock(ruled[i], fields, remarked[row.SourceRow])
+		if reason != "" {
 			if all {
 				continue
 			}
 			return nil, &service.ValidationError{Field: "rows", Message: fmt.Sprintf("В строке %d файла %s", row.SourceRow, reason)}
 		}
-		// Как проверка программой: «1 200», «12,00» читаются.
-		n, ok := parseCount(row.Cells["totalPairs"].Value)
 		switch {
-		case !ok || n < 1:
-			if all {
-				continue
-			}
-			return nil, &service.ValidationError{Field: "rows", Message: fmt.Sprintf("В строке %d не указано «Итого пар»", row.SourceRow)}
 		case n > maxRowMarks:
 			return nil, &service.ValidationError{Field: "rows", Message: fmt.Sprintf("Слишком много пар в строке %d", row.SourceRow)}
 		case len(codes)+n > maxRequestMarks:
@@ -161,7 +171,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		}
 	}
 	if all && len(codes) == 0 {
-		return nil, &service.ValidationError{Field: "rows", Message: "Нет строк для выдачи кодов: проверьте «Наименование», «Итого пар» и вопросы в строках"}
+		return nil, &service.ValidationError{Field: "rows", Message: "Нет строк для выдачи кодов: проверьте вопросы, обязательные поля и замечания в строках"}
 	}
 	if len(boxless) > 0 {
 		numbers, err := s.files.NextMarkingBoxNumbers(ctx, len(boxless))
@@ -190,19 +200,33 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 	return s.File(ctx, id)
 }
 
-// codesBlock — почему строке не выдать коды: вопрос в ячейке (первый по порядку полей fields) или пустое «Наименование»;
-// "" — можно. С кодами строка закрыта (saveFile): ни ответить, ни вписать после выдачи уже не выйдет. row — с ячейками
-// правила (applyRules).
-func codesBlock(row Row, fields []Field) string {
+// codesBlock — сколько кодов выдать строке («Итого пар») или почему их не выдать (reason): вопрос в ячейке, пустое
+// «Наименование» или обязательное поле сайта (requiredFields; первое по порядку полей fields), «Итого пар» не число от 1,
+// неразобранное замечание проверки (remarked). С кодами строка закрыта (saveFile): ответить, вписать и принять
+// подсказку после выдачи уже не выйдет. Тех же шагов требует кнопка выдачи в шапке заказа. row — с ячейками правила
+// (applyRules).
+func codesBlock(row Row, fields []Field, remarked bool) (pairs int, reason string) {
 	for _, field := range fields {
 		if row.Cells[field.Key].Status == StatusAsk {
-			return "есть вопрос в поле «" + field.Title + "»: сначала ответьте на него"
+			return 0, "есть вопрос в поле «" + field.Title + "»: сначала ответьте на него"
 		}
 	}
-	if strings.TrimSpace(row.Cells[nameField].Value) == "" {
-		return "не указано «Наименование»: сначала впишите его"
+	for _, field := range fields {
+		// «Итого пар» — ниже: пустое и нечисловое — одна причина.
+		needed := field.Key == nameField || field.Key != "totalPairs" && slices.Contains(requiredFields, field.Key)
+		if needed && strings.TrimSpace(row.Cells[field.Key].Value) == "" {
+			return 0, "не заполнено поле «" + field.Title + "»: сначала заполните его"
+		}
 	}
-	return ""
+	// Как проверка программой: «1 200», «12,00» читаются.
+	n, ok := parseCount(row.Cells["totalPairs"].Value)
+	switch {
+	case !ok || n < 1:
+		return 0, "в поле «Итого пар» нужно число от 1"
+	case remarked:
+		return 0, "есть неразобранное замечание проверки: сначала разберите его"
+	}
+	return n, ""
 }
 
 // MarkCodes — коды строки sourceRow заказа по порядку выдачи; нет кодов или клиенту (client) они не открыты —

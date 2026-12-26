@@ -15,14 +15,42 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/marking"
 )
 
-// stagesRowsJSON — строки 5 (6 пар) и 6 (4 пары) из checkRowsJSON и строка 7 без «Итого пар»; «Наименование» вписано
-// (без него коды не выдаются).
+// stagesRowsJSON — строки 5 (6 пар) и 6 (4 пары) из checkRowsJSON и строка 7 — такая же, но без «Итого пар»;
+// «Наименование» вписано (незаполненной строке коды не выдаются).
 func stagesRowsJSON(t *testing.T) string {
 	t.Helper()
-	return namedRows(t, fullRows(t, strings.TrimSuffix(checkRowsJSON, "]")+`,{"sourceRow":7,"cells":{"brand":{"value":"BONAVI","status":"ok"}}}]`))
+	return namedRows(t, fullRows(t, strings.TrimSuffix(checkRowsJSON, "]")+`,{"sourceRow":7,"cells":{"brand":{"value":"BONAVI","status":"ok"},`+
+		`"kind":{"value":"Босоножки","status":"ok"},"usage":{"value":"Повседневная обувь","status":"ok"},"sizes":{"value":"36-1","status":"ok"},`+checkSiteJSON+`}}]`))
 }
 
-// namedRows — строки raw, где в пустое «Наименование» вписано «Босоножки» (как вписал бы импортёр).
+// readyForCodes — заказы подготовлены к выдаче кодов, как это сделал бы импортёр: «Наименование» вписано, «Заполнить по
+// правилу» нажато, на вопросы столбцов правила отвечено вручную.
+func readyForCodes(t *testing.T, repo *markingRepository, ids ...int64) {
+	t.Helper()
+	for _, id := range ids {
+		repo.files[id].TableRows = repository.JSON(namedRows(t, string(repo.files[id].TableRows)))
+		rulesApplied(repo, id)
+		view := decodeMarks(t, markingGet(as(repo, 5, repository.RoleAdmin), markingPath(id)))
+		var rows []marking.Row
+		if err := json.Unmarshal(repo.files[id].TableRows, &rows); err != nil {
+			t.Fatal(err)
+		}
+		for i, row := range view.Rows {
+			for _, key := range []string{"document", "producer", "kpved", "tnved", "gpc"} {
+				if row.Cells[key].Status == marking.StatusAsk {
+					rows[i].Cells[key] = marking.Cell{Value: "вручную", Status: marking.StatusFixed, By: marking.ByHuman}
+				}
+			}
+		}
+		encoded, err := json.Marshal(rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo.files[id].TableRows = encoded
+	}
+}
+
+// namedRows — строки raw, где в пустое «Наименование» вписано «Сандалии» из списка сайта (как вписал бы импортёр).
 func namedRows(t *testing.T, raw string) string {
 	t.Helper()
 	var rows []marking.Row
@@ -31,7 +59,7 @@ func namedRows(t *testing.T, raw string) string {
 	}
 	for _, row := range rows {
 		if row.Cells["name"].Value == "" {
-			row.Cells["name"] = marking.Cell{Value: "Босоножки", Status: marking.StatusFixed, By: marking.ByHuman}
+			row.Cells["name"] = marking.Cell{Value: "Сандалии", Status: marking.StatusFixed, By: marking.ByHuman}
 		}
 	}
 	out, err := json.Marshal(rows)
@@ -161,11 +189,13 @@ func TestMarkingStagesAccess(t *testing.T) {
 	}
 }
 
-// Строка с вопросом в любой ячейке или без «Наименования» кодов не получает (с кодами она закрыта: ответить и вписать
-// уже не выйдет): по rows — 400 с причиной, ничего не записано, по all она пропускается. Вопрос столбца правила — тоже.
+// Коды — только заполненной строке (с кодами она закрыта: дозаполнить уже не выйдет). Вопрос в любой ячейке, пустое
+// «Наименование» или обязательное поле, неразобранное замечание проверки: по rows — 400 с причиной, ничего не записано,
+// по all строка пропускается. Вопрос столбца правила — тоже; без «Заполнить по правилу» коды не выдаются никому.
 func TestMarkingStagesAsk(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	id := addFile(t, repo, "заказ.xlsx", stagesRowsJSON(t), "")
+	readyForCodes(t, repo, id)
 	table := repo.files[id].TableRows
 	// change — исходная таблица, где ячейка key строки 5 изменена edit.
 	change := func(key string, edit func(cell *marking.Cell)) {
@@ -194,10 +224,27 @@ func TestMarkingStagesAsk(t *testing.T) {
 		ask(key)
 		refused(key, id, "[6,5]", "В строке 5 файла есть вопрос в поле «"+title+"»: сначала ответьте на него")
 	}
-	blank := func() { change("name", func(cell *marking.Cell) { cell.Value = " " }) }
-	blank()
-	refused("наименование пустое", id, "[6,5]", "В строке 5 файла не указано «Наименование»: сначала впишите его")
-	for name, edit := range map[string]func(){"без наименования": blank, "вопрос в цвете": func() { ask("color") }} {
+	blank := func(key string) func() { return func() { change(key, func(cell *marking.Cell) { cell.Value = " " }) } }
+	for key, title := range map[string]string{"name": "Наименование", "article": "Артикул", "color": "Цвет"} {
+		blank(key)()
+		refused(key+" пусто", id, "[6,5]", "В строке 5 файла не заполнено поле «"+title+"»: сначала заполните его")
+	}
+	// Каждое обязательное поле сайта: пустое — отказ (поле, по которому считается правило, даёт вопрос правила — тоже отказ).
+	for _, key := range []string{"brand", "article", "color", "kind", "child", "gender", "usage", "upper", "lining", "sole", "sizes"} {
+		blank(key)()
+		refused(key+" пусто, обязательное", id, "[6,5]", "В строке 5 файла ")
+	}
+	for _, value := range []string{" ", "0", "12 пар"} {
+		change("totalPairs", func(cell *marking.Cell) { cell.Value = value })
+		refused("итого пар «"+value+"»", id, "[6,5]", "В строке 5 файла в поле «Итого пар» нужно число от 1")
+	}
+	remark := repository.JSON(`[{"rows":[5],"field":"usage","text":"сезон?","byPhoto":false}]`)
+	remarked := func() { repo.files[id].TableRows, repo.files[id].Remarks = table, remark }
+	remarked()
+	refused("замечание проверки", id, "[6,5]", "В строке 5 файла есть неразобранное замечание проверки: сначала разберите его")
+	for name, edit := range map[string]func(){"без наименования": blank("name"), "вопрос в цвете": func() { ask("color") },
+		"пустой артикул": blank("article"), "замечание проверки": remarked} {
+		repo.files[id].Remarks = repository.JSON("[]")
 		edit()
 		repo.codes = nil
 		decodeFile(t, stagesPut(server, id, `{"all":true,"stage":"received"}`), http.StatusOK)
@@ -205,8 +252,7 @@ func TestMarkingStagesAsk(t *testing.T) {
 			t.Errorf("все, %s: %+v %+v", name, rows[5], rows[6])
 		}
 	}
-	// Столбцы правила заполнены, а сочетания «Кожа» + «Валенки» в правиле нет — вопрос правила; без отметки «Заполнить по
-	// правилу» столбцы пустые и вопроса нет.
+	repo.files[id].Remarks = repository.JSON("[]")
 	// setStored — ячейка key строки row в сохранённой таблице заказа (статус и коды строки прежние).
 	setStored := func(id int64, row int, key string, cell marking.Cell) {
 		t.Helper()
@@ -225,6 +271,13 @@ func TestMarkingStagesAsk(t *testing.T) {
 	repo.codes, repo.files[id].TableRows = nil, table
 	decodeFile(t, stagesPut(server, id, `{"rows":[5],"stage":"received"}`), http.StatusOK)
 	codes := rowCodes(t, server, id, 5)
+	// Замечание общее для строки с кодами и строки без них: строке без кодов — отказ, коды первой прежние.
+	repo.files[id].Remarks = repository.JSON(`[{"rows":[5,6],"field":"usage","text":"сезон?","byPhoto":false}]`)
+	if response := stagesPut(server, id, `{"rows":[5,6],"stage":"received"}`); response.Code != http.StatusBadRequest ||
+		!strings.Contains(response.Body.String(), "В строке 6 файла есть неразобранное замечание проверки") || len(repo.codes) != 6 {
+		t.Errorf("замечание на строку с кодами и без: %d %s, кодов %d", response.Code, response.Body.String(), len(repo.codes))
+	}
+	repo.files[id].Remarks = repository.JSON("[]")
 	setStored(id, 5, "color", marking.Cell{Value: "Черный", Status: marking.StatusAsk})
 	if decodeFile(t, stagesPut(server, id, `{"rows":[5,6],"stage":"received"}`), http.StatusOK); len(repo.codes) != 10 || !slices.Equal(rowCodes(t, server, id, 5), codes) {
 		t.Errorf("строка с кодами и вопросом среди отмеченных: кодов %d", len(repo.codes))
@@ -239,13 +292,22 @@ func TestMarkingStagesAsk(t *testing.T) {
 		!strings.Contains(response.Body.String(), "Нет строк для выдачи кодов") || len(repo.codes) != 0 {
 		t.Errorf("вопрос правила, все: %d %s", response.Code, response.Body.String())
 	}
-	// Вопросы считаются по текущему правилу, а не по базе: отметки «Заполнить по правилу» нет — столбцы правила пустые
-	// и вопроса нет, хотя в базе остался старый; коды выдаются, ячейка в базе прежняя (пересчитанное не сохраняется).
+	// «Заполнить по правилу» не нажато (столбцы правила пустые, вопросов в них ещё нет) — коды не выдаются никому.
 	repo.files[ruled].RulesAppliedAt = nil
-	setStored(ruled, 2, "kpved", marking.Cell{Status: marking.StatusAsk, Note: "старый вопрос"})
-	if decodeFile(t, stagesPut(server, ruled, `{"rows":[2],"stage":"received"}`), http.StatusOK); len(repo.codes) != 1 ||
-		storedRows(t, repo, ruled)[2].Cells["kpved"].Note != "старый вопрос" {
-		t.Errorf("столбцы правила не заполнены: кодов %d, в базе %+v", len(repo.codes), storedRows(t, repo, ruled)[2].Cells["kpved"])
+	for _, body := range []string{`{"rows":[2],"stage":"received"}`, `{"all":true,"stage":"received"}`} {
+		before := *repo.files[ruled]
+		if response := stagesPut(server, ruled, body); response.Code != http.StatusBadRequest ||
+			!strings.Contains(response.Body.String(), "Сначала нажмите «Заполнить по правилу»") || !reflectEqualFile(before, *repo.files[ruled]) || len(repo.codes) != 0 {
+			t.Errorf("правило не заполнено, %s: %d %s", body, response.Code, response.Body.String())
+		}
+	}
+	// Вопросы считаются по текущему правилу, а не по базе: в базе остался старый вопрос столбца правила, по правилу его
+	// нет — коды выдаются, ячейка в базе прежняя (пересчитанное не сохраняется).
+	repo.codes, repo.files[id].TableRows = nil, table
+	setStored(id, 5, "kpved", marking.Cell{Status: marking.StatusAsk, Note: "старый вопрос"})
+	if decodeFile(t, stagesPut(server, id, `{"rows":[5],"stage":"received"}`), http.StatusOK); len(repo.codes) != 6 ||
+		storedRows(t, repo, id)[5].Cells["kpved"].Note != "старый вопрос" {
+		t.Errorf("старый вопрос правила в базе: кодов %d, в базе %+v", len(repo.codes), storedRows(t, repo, id)[5].Cells["kpved"])
 	}
 }
 
@@ -258,6 +320,7 @@ func TestMarkingStages(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	server = withChecker(server, repo)
 	id := addFile(t, repo, "заказ.xlsx", stagesRowsJSON(t), "")
+	readyForCodes(t, repo, id)
 	if response := markingSend(server, http.MethodPost, markingPath(id)+"/check", ""); response.Code != http.StatusOK {
 		t.Fatalf("проверка: %d %s", response.Code, response.Body.String())
 	}
@@ -272,7 +335,7 @@ func TestMarkingStages(t *testing.T) {
 		`{"rows":[5],"stage":"rejected"}`:                       "Укажите причину отклонения",
 		`{"rows":[5],"stage":"rejected","note":" "}`:            "Укажите причину отклонения",
 		`{"rows":[5],"stage":"rejected","note":"` + long + `"}`: "Причина длиннее 500 знаков",
-		`{"rows":[5,7],"stage":"received"}`:                     "В строке 7 не указано «Итого пар»",
+		`{"rows":[5,7],"stage":"received"}`:                     "В строке 7 файла в поле «Итого пар» нужно число от 1",
 		`не JSON`:                                               "Не удалось прочитать статусы строк",
 	} {
 		before := *repo.files[id]
@@ -376,6 +439,7 @@ func TestMarkingStagesNotSavedWithTable(t *testing.T) {
 	repo.users[1] = repository.User{ID: 1, Name: "Клиент", Role: repository.RoleClient}
 	table := stagesRowsJSON(t)
 	id := addFile(t, repo, "заказ.xlsx", table, "")
+	readyForCodes(t, repo, id)
 	var forged []marking.Row
 	if err := json.Unmarshal([]byte(table), &forged); err != nil {
 		t.Fatal(err)
@@ -443,6 +507,7 @@ func TestMarkingBoxNo(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	table := stagesPairs(t, map[int]string{7: "2"})
 	id := addFile(t, repo, "заказ.xlsx", table, "")
+	readyForCodes(t, repo, id)
 	boxes := func(name string, want [3]int64) {
 		t.Helper()
 		rows := storedRows(t, repo, id)
@@ -491,7 +556,7 @@ func TestMarkingBoxNo(t *testing.T) {
 // трогают.
 func TestMarkingStagesSubmit(t *testing.T) {
 	repo, id := sentOrder(t)
-	setCells(t, repo, id, "name", map[int]string{2: "Валенки"})
+	readyForCodes(t, repo, id)
 	admin := as(repo, 5, repository.RoleAdmin)
 	client := withChecker(as(repo, 1, repository.RoleClient), repo)
 	path := markingPath(id)
@@ -546,7 +611,7 @@ func TestMarkingStagesSheetChange(t *testing.T) {
 	noTempLeft(t)
 	server, repo := markingServer(repository.RoleAdmin)
 	created := decodeFile(t, serveMarking(server, true, multipartRequest(t, "заказ.xlsx", twoSheetBook(t), "Sheet1")), http.StatusCreated)
-	repo.files[created.ID].TableRows = repository.JSON(namedRows(t, string(repo.files[created.ID].TableRows)))
+	readyForCodes(t, repo, created.ID)
 	if response := stagesPut(server, created.ID, `{"all":true,"stage":"received"}`); response.Code != http.StatusOK || len(repo.codes) != 8 {
 		t.Fatalf("выдача: %d %s, кодов %d", response.Code, response.Body.String(), len(repo.codes))
 	}
@@ -612,6 +677,7 @@ func TestMarkingRowCodes(t *testing.T) {
 func TestMarkingStagesRace(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	id := addFile(t, repo, "заказ.xlsx", stagesRowsJSON(t), "")
+	readyForCodes(t, repo, id)
 	repo.beforeStages = func() { repo.files[id].UpdatedAt = repo.files[id].UpdatedAt.Add(time.Microsecond) }
 	response := stagesPut(server, id, `{"rows":[5],"stage":"received"}`)
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Таблица изменилась, повторите") || len(repo.codes) != 0 ||
@@ -628,6 +694,7 @@ func TestMarkingStagesRace(t *testing.T) {
 func TestMarkingStagesPairsLikeCheck(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	id := addFile(t, repo, "заказ.xlsx", stagesPairs(t, map[int]string{5: "1 200", 6: "12,00"}), "")
+	readyForCodes(t, repo, id)
 	if response := stagesPut(server, id, `{"rows":[5,6],"stage":"received"}`); response.Code != http.StatusOK {
 		t.Fatalf("%d %s", response.Code, response.Body.String())
 	}
@@ -642,6 +709,7 @@ func TestMarkingStagesPairsLikeCheck(t *testing.T) {
 func TestMarkingStagesAllNothing(t *testing.T) {
 	server, repo := markingServer(repository.RoleAdmin)
 	id := addFile(t, repo, "заказ.xlsx", stagesPairs(t, map[int]string{7: "12 пар"}), "")
+	readyForCodes(t, repo, id)
 	for _, body := range []string{`{"rows":[5],"stage":"received"}`, `{"rows":[6],"stage":"rejected","note":"брак"}`} {
 		if response := stagesPut(server, id, body); response.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", body, response.Code, response.Body.String())
@@ -651,7 +719,7 @@ func TestMarkingStagesAllNothing(t *testing.T) {
 		t.Helper()
 		before, codes := *repo.files[id], len(repo.codes)
 		response := stagesPut(server, id, `{"all":true,"stage":"received"}`)
-		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "Нет строк для выдачи кодов: проверьте «Наименование», «Итого пар» и вопросы в строках") {
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "Нет строк для выдачи кодов: проверьте вопросы, обязательные поля и замечания в строках") {
 			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
 		}
 		if !reflectEqualFile(before, *repo.files[id]) || !repo.files[id].UpdatedAt.Equal(before.UpdatedAt) || len(repo.codes) != codes {
@@ -672,6 +740,7 @@ func TestMarkingStagesClientNewRow(t *testing.T) {
 	repo.users[1] = repository.User{ID: 1, Name: "Клиент", Role: repository.RoleClient}
 	table := stagesRowsJSON(t)
 	id := addFile(t, repo, "заказ.xlsx", table, "")
+	readyForCodes(t, repo, id)
 	var rows []marking.Row
 	if err := json.Unmarshal([]byte(table), &rows); err != nil {
 		t.Fatal(err)
@@ -738,6 +807,7 @@ func pendingOrder(t *testing.T) (*markingRepository, int64) {
 	t.Helper()
 	repo, _ := assigneeSetup(t)
 	id := addFile(t, repo, "заказ.xlsx", stagesRowsJSON(t), "")
+	readyForCodes(t, repo, id)
 	repo.files[id].SentCount, repo.files[id].AssigneeID = 3, new(int64(2))
 	decodeFile(t, stagesPut(as(repo, 2, repository.RoleImporter), id, `{"rows":[5,6],"stage":"received"}`), http.StatusOK)
 	if len(repo.codes) != 10 {
@@ -906,7 +976,7 @@ func TestMarkingMarksClosed(t *testing.T) {
 func TestMarkingMarksResubmit(t *testing.T) {
 	for _, action := range []string{"return", "withdraw"} {
 		repo, id := sentOrder(t)
-		setCells(t, repo, id, "name", map[int]string{2: "Валенки"})
+		readyForCodes(t, repo, id)
 		admin := as(repo, 5, repository.RoleAdmin)
 		client := withChecker(as(repo, 1, repository.RoleClient), repo)
 		decodeFile(t, stagesPut(admin, id, `{"rows":[2],"stage":"received"}`), http.StatusOK)
@@ -961,7 +1031,7 @@ func TestMarkingSubmitIssuesNothing(t *testing.T) {
 		if tc.role == repository.RoleImporter {
 			continue
 		}
-		setCells(t, repo, id, "name", map[int]string{2: "Валенки"})
+		readyForCodes(t, repo, id)
 		decodeFile(t, stagesPut(as(repo, 5, repository.RoleAdmin), id, `{"all":true,"stage":"received"}`), http.StatusOK)
 		view := decodeMarks(t, markingGet(owner, markingPath(id)))
 		if view.MarksOpenedAt == nil || view.row(2).Stage != marking.StageReceived || view.row(2).Marks != 1 || view.row(2).BoxNo != 15271 {
@@ -1034,7 +1104,7 @@ func TestMarkingStaffOwnMarks(t *testing.T) {
 		{"импортер", 2, repository.RoleImporter, o.own},
 		{"модератор", 4, repository.RoleModerator, o.moder},
 	} {
-		setCells(t, repo, tc.id, "name", map[int]string{2: "Валенки"})
+		readyForCodes(t, repo, tc.id)
 		decodeFile(t, stagesPut(as(repo, 5, repository.RoleAdmin), tc.id, `{"rows":[2],"stage":"received"}`), http.StatusOK)
 		owner := as(repo, tc.user, tc.role)
 		view := decodeMarks(t, markingGet(owner, markingPath(tc.id)))
@@ -1081,7 +1151,7 @@ func TestMarkingSupplierOrder(t *testing.T) {
 	if response := markingSend(importer, http.MethodPost, path+"/take", ""); !markingDone(response) || !sameID(repo.files[id].AssigneeID, new(int64(2))) {
 		t.Fatalf("взять: %d %s", response.Code, response.Body.String())
 	}
-	setCells(t, repo, id, "name", map[int]string{2: "Валенки"})
+	readyForCodes(t, repo, id)
 	decodeFile(t, stagesPut(importer, id, `{"rows":[2],"stage":"received"}`), http.StatusOK)
 	opened := repo.files[id].MarksOpenedAt
 	if len(repo.codes) == 0 || opened == nil {

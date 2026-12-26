@@ -99,7 +99,8 @@ func TestMarkingLockedRow(t *testing.T) {
 		setValue(rows[7], "color", "Чёрный")
 		rows[5].Locked, rows[7].Locked = false, true
 	})
-	if rows := storedRows(t, repo, id); rows[5].Cells["totalPairs"].Status != marking.StatusFixed || rows[5].Cells["document"].Value != "" ||
+	if rows := storedRows(t, repo, id); rows[5].Cells["totalPairs"].Status != marking.StatusFixed || rows[5].Cells["document"].By != marking.ByRule ||
+		rows[5].Cells["document"].Value == "" || rows[5].Cells["document"].Value == "посчитано по прежнему правилу" ||
 		rows[7].Cells["totalPairs"].Value != "3" || rows[7].Cells["color"].Value != "Чёрный" || rows[5].Marks != 6 {
 		t.Errorf("разрешённые правки не записаны: %+v %+v", rows[5], rows[7])
 	}
@@ -141,6 +142,7 @@ func staffOrder(t *testing.T) (*markingRepository, int64) {
 	repo, _ := shipmentOrder(t)
 	repo.users[11] = repository.User{ID: 11, Name: "Поставщик", Role: repository.RoleSupplier}
 	id := addFile(t, repo, "заказ сотрудника.xlsx", stagesRowsJSON(t), "")
+	readyForCodes(t, repo, id)
 	repo.files[id].CreatedBy, repo.files[id].ClientID = new(int64(2)), new(shipClient)
 	decodeFile(t, stagesPut(as(repo, 2, repository.RoleImporter), id, `{"rows":[5,6],"stage":"received"}`), http.StatusOK)
 	return repo, id
@@ -197,6 +199,7 @@ func TestMarkingStaffActsForClient(t *testing.T) {
 	}
 	// Заказ того же клиента, но создал его он сам: в списке false (сотрудник за него не действует), в заказе — true.
 	own := addFile(t, repo, "свой.xlsx", stagesRowsJSON(t), "")
+	readyForCodes(t, repo, own)
 	repo.files[own].CreatedBy, repo.files[own].ClientID = new(shipClient), new(shipClient)
 	var list []repository.MarkingFileSummary
 	if err := json.Unmarshal(markingGet(admin, "/api/marking/files").Body.Bytes(), &list); err != nil {
@@ -218,6 +221,7 @@ func TestMarkingStaffActsForClient(t *testing.T) {
 
 	// Чужая накладная через свой заказ: клиент тот же, но строк заказа id в ней нет — ничего не отозвано.
 	other := addFile(t, repo, "чужой.xlsx", stagesRowsJSON(t), "")
+	readyForCodes(t, repo, other)
 	repo.shipments = append(repo.shipments, repository.MarkingShipment{ID: 2, Status: repository.MarkingShipmentSent, ClientID: shipClient, CargoID: shipCargo,
 		Items: []byte(`[{"fileId":` + strconv.FormatInt(other, 10) + `,"sourceRow":5,"count":1,"status":"sent"}]`)})
 	before := shipState(repo)
@@ -705,6 +709,7 @@ func TestMarkingWaybillDeletedOrder(t *testing.T) {
 	} {
 		repo, id, shipment := actOrder(t, false, false)
 		second := addFile(t, repo, "второй.xlsx", stagesRowsJSON(t), "")
+		readyForCodes(t, repo, second)
 		file := repo.files[second]
 		file.CreatedBy, file.ClientID, file.SentCount, file.AssigneeID, file.MarksOpenedAt = new(int64(4)), new(shipClient), 3, new(shipImporter), new(time.Now())
 		if tc.foreign {

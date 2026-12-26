@@ -390,7 +390,7 @@ func TestCreateMarkingShipmentHTTP(t *testing.T) {
 		{"нет заказа", shipBody(shipCargo, id, `[{"fileId":999,"sourceRow":5,"count":1}]`), http.StatusNotFound, "Заказ не найден"},
 		{"кодов меньше", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":5,"count":7}]`), http.StatusConflict, "На складе меньше кодов, чем вы отправляете"},
 		{"строки нет", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":99,"count":1}]`), http.StatusBadRequest, "Строка «99» заказа «заказ.xlsx»: сначала нанесите коды"},
-		{"строка без кодов", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":7,"count":1}]`), http.StatusBadRequest, "Строка «7» заказа «заказ.xlsx»: сначала нанесите коды"},
+		{"строка без кодов", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":7,"count":1}]`), http.StatusBadRequest, "Строка «A1» заказа «заказ.xlsx»: сначала нанесите коды"},
 		{"одной из позиций не хватает", shipBody(shipCargo, id, `[{"fileId":{file},"sourceRow":6,"count":4},{"fileId":{file},"sourceRow":5,"count":7}]`), http.StatusConflict, "На складе меньше кодов"},
 	} {
 		response := markingSend(client, http.MethodPost, "/api/marking/shipments", tc.body)
@@ -1137,6 +1137,7 @@ func TestMarkingCargoShipmentItems(t *testing.T) {
 func secondShipmentOrder(t *testing.T, repo *markingRepository, name string) int64 {
 	t.Helper()
 	id := addFile(t, repo, name, stagesRowsJSON(t), "")
+	readyForCodes(t, repo, id)
 	repo.files[id].SentCount, repo.files[id].AssigneeID = 3, new(int64(2))
 	for _, body := range []string{`{"rows":[5,6],"stage":"received"}`, `{"rows":[7],"stage":"rejected","note":"нет пар"}`} {
 		decodeFile(t, stagesPut(as(repo, 2, repository.RoleImporter), id, body), http.StatusOK)
@@ -1411,7 +1412,7 @@ func TestAddMarkingShipmentItemsHTTP(t *testing.T) {
 	failed("пусто", client, path, `{"items":[]}`, http.StatusBadRequest, "Выберите строки для передачи")
 	failed("без позиций", client, path, `{}`, http.StatusBadRequest, "Выберите строки для передачи")
 	failed("строка без кодов", client, path, editBody("items", id, `[{"fileId":{file},"sourceRow":7,"count":1}]`), http.StatusBadRequest,
-		"Строка «7» заказа «заказ.xlsx»: сначала нанесите коды")
+		"Строка «A1» заказа «заказ.xlsx»: сначала нанесите коды")
 	failed("нет заказа", client, path, `{"items":[{"fileId":999,"sourceRow":5,"count":1}]}`, http.StatusNotFound, "")
 	failed("нет передачи", client, shipmentPath(99, "items"), editBody("items", id, `[{"fileId":{file},"sourceRow":5,"count":1}]`), http.StatusNotFound, "")
 	failed("другой клиент", as(repo, shipStranger, repository.RoleClient), path, editBody("items", id, `[{"fileId":{file},"sourceRow":5,"count":1}]`),

@@ -2026,7 +2026,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     : submitReady && (client
       ? <Button icon={<ArrowRightIcon />} onClick={() => void submit()} loading={submitting} loadingText="Отправляем…" disabled={parsing}>Отправить на модерацию</Button>
       : sendable && <Button icon={<ArrowRightIcon />} onClick={() => void setStage({ all: true, stage: 'received' })} loading={staging === 'all'} loadingText="Получаем маркировки…"
-        disabled={parsing || staging !== null}>Отправить на получение маркировки</Button>))
+        disabled={parsing || checking || staging !== null}>Отправить на получение маркировки</Button>))
   // Идёт действие именно этой кнопки (она сама показывает ход); проверка, запущенная из меню «⋯», — не оно.
   const stageBusy = Boolean(stageButton && stageButton.props.loading)
   // Шапка «с кнопкой шага»: за «Скачать коды» идёт кнопка — действия шире, и на экране уже 1300px путь у неё своей строкой
