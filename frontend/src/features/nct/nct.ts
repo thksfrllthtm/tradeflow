@@ -28,7 +28,7 @@ export const sendable = (row: NctRow) => row.oktruConfirmed && row.fields.oktru 
 export const fieldLabels: Record<keyof NctFields, string> = {
   oktru: 'ОКТРУ', name_ru: 'Полное наименование (рус)', name_kk: 'Полное наименование (қаз)', short_name_ru: 'Краткое наименование (рус)',
   country: 'Страна происхождения', measure_unit: 'Единица измерения', quantity: 'Количественное значение', tnved: 'ТН ВЭД',
-  a4282e5d: 'Наименование производителя',
+  a4282e5d: 'Наименование производителя', gtin: 'GTIN',
 }
 
 // Ждёт действия сотрудника: замечания, похожие карточки, отказ без NTIN, ошибка отправки.
@@ -75,13 +75,14 @@ export function ntinSources(rows: NctRow[]): Map<number, number> {
   return new Map(rows.filter((row) => row.status === 'existingProductSelected').map((row) => [row.id, created.get(row.ntin) ?? 0]))
 }
 
-// Колонки инвойса по заголовкам: наименование, HC code, производитель (−1 — не найдена; сотрудник выберет сам).
-export function guessColumns(headers: string[]): { name: number; hsCode: number; manufacturer: number } {
+// Колонки инвойса по заголовкам: наименование, HC code, производитель и GTIN (−1 — не найдена; сотрудник выберет сам).
+export function guessColumns(headers: string[]): { name: number; hsCode: number; manufacturer: number; gtin: number } {
   const find = (test: (header: string) => boolean) => headers.findIndex((header) => test(header.toLowerCase()))
   return {
     name: find((h) => h.includes('наименование') || h.includes('品名') || h.includes('description')),
     hsCode: find((h) => /\bhs\b|\bhc\b|тн ?вэд|hs code|hc code|海关编码/.test(h)),
     manufacturer: find((h) => h.includes('производител') || h.includes('manufacturer') || h.includes('生产')),
+    gtin: find((h) => /gtin|штрих|bar ?code|条码|条形码/.test(h)),
   }
 }
 
@@ -218,10 +219,11 @@ function errorKey(row: NctRow): string {
   return text ? 't:' + text : ''
 }
 
-// Другие строки, ждущие действия, с той же ошибкой — для «Применить к строкам с той же ошибкой».
+// Другие строки, ждущие действия, с той же ошибкой — для «Применить к строкам с той же ошибкой». Ошибка про GTIN у
+// каждой строки своя (GTIN не повторяется): для неё других строк нет — иначе один GTIN записался бы в несколько строк.
 export function sameErrorRows(rows: NctRow[], row: NctRow): NctRow[] {
   const key = errorKey(row)
-  if (!key) return []
+  if (!key || /gtin/i.test(key)) return []
   return rows.filter((item) => item.id !== row.id && needsAction(item) && errorKey(item) === key)
 }
 

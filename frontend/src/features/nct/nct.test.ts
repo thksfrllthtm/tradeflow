@@ -7,7 +7,7 @@ import type { NctRow } from './nctApi'
 
 const row = (id: number, sourceRow: number, name: string, patch: Partial<NctRow> = {}): NctRow => ({
   id, sourceRow, source: { name, hsCode: '', manufacturer: '' },
-  fields: { oktru: 'X', name_ru: name, name_kk: name, short_name_ru: name, country: 'Китай', measure_unit: 'Штука', quantity: '796', tnved: '', a4282e5d: '' },
+  fields: { oktru: 'X', name_ru: name, name_kk: name, short_name_ru: name, country: 'Китай', measure_unit: 'Штука', quantity: '796', tnved: '', a4282e5d: '', gtin: '' },
   oktruCandidates: [], oktruState: 'done', oktruConfirmed: true, oktruName: '', requestId: null, status: 'draft', ntin: '', productUrl: '',
   statusDetail: {}, duplicates: [], error: '', updatedAt: '', ...patch,
 })
@@ -46,7 +46,11 @@ describe('manufacturerPatch', () => {
 describe('guessColumns', () => {
   it('находит колонки инвойса 357-72', () => {
     const headers = ['№', 'HC code', 'Наименование товара / 品名', 'Количество мест / 装车件数', 'Колонка 10', 'марка', 'модель', 'производитель']
-    expect(guessColumns(headers)).toEqual({ name: 2, hsCode: 1, manufacturer: 7 })
+    expect(guessColumns(headers)).toEqual({ name: 2, hsCode: 1, manufacturer: 7, gtin: -1 })
+  })
+
+  it('находит колонку GTIN (обувь): GTIN, штрих-код, barcode', () => {
+    for (const header of ['GTIN', 'Штрих-код / 条形码', 'Barcode', 'Bar code']) expect(guessColumns(['№', header]).gtin).toBe(1)
   })
 })
 
@@ -236,6 +240,13 @@ describe('sameErrorRows', () => {
     const a = failed(1, 'Ошибка')
     const done = row(2, 2, 'x', { requestId: 12, status: 'completed', ntin: '0200121958529', error: 'Ошибка' })
     expect(sameErrorRows([a, done], a)).toEqual([])
+  })
+  it('ошибка про GTIN — у каждой строки своя: других строк нет (иначе один GTIN ушёл бы в несколько строк)', () => {
+    const a = remarks(1, [{ attributeCode: 'gtin', comment: 'Неверный код' }])
+    const b = remarks(2, [{ attributeCode: 'gtin', comment: 'Неверный код' }])
+    expect(sameErrorRows([a, b], a)).toEqual([])
+    const noGtin = 'Это обувь, а GTIN у строки нет — впишите GTIN в строке и отправьте снова'
+    expect(sameErrorRows([failed(3, noGtin), failed(4, noGtin)], failed(3, noGtin))).toEqual([])
   })
   it('строка без ошибки — пустой результат', () => {
     const a = row(1, 1, 'a', { requestId: 11, status: 'rejected' })

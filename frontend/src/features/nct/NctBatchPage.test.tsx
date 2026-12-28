@@ -17,7 +17,7 @@ const admin: User = { id: 1, name: 'Администратор', email: 'admin@e
 
 const row = (id: number, country: string): NctRow => ({
   id, sourceRow: id + 1, source: { name: 'Сверло', hsCode: '', manufacturer: '' },
-  fields: { oktru: 'X', name_ru: 'Сверло', name_kk: 'Сверло', short_name_ru: 'Сверло', country, measure_unit: 'Штука', quantity: '796', tnved: '', a4282e5d: '' },
+  fields: { oktru: 'X', name_ru: 'Сверло', name_kk: 'Сверло', short_name_ru: 'Сверло', country, measure_unit: 'Штука', quantity: '796', tnved: '', a4282e5d: '', gtin: '' },
   oktruCandidates: [], oktruState: 'done', oktruConfirmed: true, oktruName: '', requestId: null, status: 'draft', ntin: '', productUrl: '',
   statusDetail: {}, duplicates: [], error: '', updatedAt: '',
 })

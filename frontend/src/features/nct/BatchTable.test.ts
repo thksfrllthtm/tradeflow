@@ -4,7 +4,7 @@ import type { NctRow } from './nctApi'
 
 const row = (id: number, patch: Partial<NctRow> = {}): NctRow => ({
   id, sourceRow: id, source: { name: 'Отбойный молоток', hsCode: '', manufacturer: '' },
-  fields: { oktru: 'X', name_ru: 'Отбойный молоток', name_kk: '', short_name_ru: '', country: 'Китай', measure_unit: 'Штука', quantity: '796', tnved: '8467298509', a4282e5d: '' },
+  fields: { oktru: 'X', name_ru: 'Отбойный молоток', name_kk: '', short_name_ru: '', country: 'Китай', measure_unit: 'Штука', quantity: '796', tnved: '8467298509', a4282e5d: '', gtin: '' },
   oktruCandidates: [], oktruState: 'done', oktruConfirmed: true, oktruName: '', requestId: null, status: 'draft', ntin: '', productUrl: '',
   statusDetail: {}, duplicates: [], error: '', updatedAt: '', ...patch,
 })

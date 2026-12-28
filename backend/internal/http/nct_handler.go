@@ -136,7 +136,7 @@ func (s *Server) listNCTBatches(c *gin.Context) {
 }
 
 // createNCTBatch — multipart: file (инвойс .xlsx), invoiceNumber (название инвойса), company (компания с ключом НКТ) и
-// mapping (JSON: sheet, headerRow, name, hsCode, manufacturer).
+// mapping (JSON: sheet, headerRow, name, hsCode, manufacturer, gtin — необязательная, shoes — обувь: тогда gtin обязательна).
 func (s *Server) createNCTBatch(c *gin.Context) {
 	data, filename, ok := nctFile(c)
 	if !ok {

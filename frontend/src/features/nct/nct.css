@@ -157,9 +157,8 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .nct-progress li { display: grid; gap: 6px; min-width: 0; color: var(--tf-text-2); font-family: var(--tf-num); font-size: var(--fs-xs); line-height: var(--lh-xs); white-space: nowrap; }
 .nct-attention { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-block: 4px; }
 
-/* Загрузка инвойса: зона перетаскивания, затем настройка колонок над листом «Как в Excel». */
+/* Загрузка инвойса: настройка колонок над листом «Как в Excel». */
 .nct-import { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-/* Зона перетаскивания — общий DropZone. */
 
 /* Лист инвойса — на всю оставшуюся высоту страницы, прокрутка внутри (высоту по окну ExcelPreview
    считает только на странице смет). */
@@ -179,6 +178,8 @@ select.nct-cell:not(:disabled) { background-color: inherit; cursor: pointer; }
 .nct-details { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nct-details-form { display: grid; gap: 16px; }
 .nct-details-form .nct-missing { margin: 0; font-size: var(--fs-sm); }
+.nct-check { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; cursor: pointer; }
+.nct-check em { margin-left: auto; color: var(--tf-muted); font-size: var(--fs-xs); font-style: normal; }
 .nct-setup-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; padding-top: 12px; border-top: 1px solid var(--tf-border-inner); }
 .nct-missing { color: var(--tf-warn-text); font-weight: 500; }
 .nct-setup-foot > span { margin-right: auto; color: var(--tf-text-2); font-size: var(--fs-md); }

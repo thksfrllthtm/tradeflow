@@ -28,11 +28,12 @@ export function draftPatch(fields: NctFields, edits: Partial<NctFields>): Partia
 }
 
 // Правка для строки с той же ошибкой: только поля замечаний (keys). Производитель меняется и в её наименованиях
-// (manufacturerPatch), одинаковые наименования меняются все три — как правка в самой панели.
+// (manufacturerPatch), одинаковые наименования меняются все три — как правка в самой панели. GTIN в другую строку не
+// переносится никогда: у каждой строки он свой.
 export function sameErrorPatch(target: NctRow, patch: Partial<NctFields>, keys: (keyof NctFields)[]): Partial<NctFields> {
   const { fields } = target
   const result: Partial<NctFields> = keys.includes('a4282e5d') && patch.a4282e5d !== undefined ? manufacturerPatch(fields, patch.a4282e5d) : {}
-  for (const key of keys) if (key !== 'a4282e5d' && patch[key] !== undefined) result[key] = patch[key]
+  for (const key of keys) if (key !== 'a4282e5d' && key !== 'gtin' && patch[key] !== undefined) result[key] = patch[key]
   const linked = fields.name_kk === fields.name_ru && fields.short_name_ru === fields.name_ru
   if (linked && result.name_ru !== undefined) for (const key of ['name_kk', 'short_name_ru'] as const) if (!keys.includes(key)) result[key] = result.name_ru
   return result
@@ -338,6 +339,7 @@ export function RowPanel({ row, rows, history = [], units, countries, busy, runn
             {field('country', 'Страна', asBatch(common.countries, values.country))}
             {field('measure_unit', 'Единица', asBatch(common.units, values.measure_unit), `код ${values.quantity || '—'}`)}
           </div>
+          {field('gtin', 'GTIN')}
         </section>
 
         <section className="drawer-section">

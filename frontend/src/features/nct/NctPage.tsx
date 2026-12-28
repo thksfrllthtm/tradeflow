@@ -1,5 +1,6 @@
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { ChangeEvent, Fragment, useCallback, useEffect, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
+import { FileButton } from '@/shared/components/Button/Button'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
@@ -17,7 +18,7 @@ import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
 import { navigate, paths } from '@/shared/router/router'
 import { isAdmin, User } from '@/shared/types/user'
-import { InvoiceImport } from './InvoiceImport'
+import { InvoiceImport, xlsxAccept, xlsxError } from './InvoiceImport'
 import { NctBatchSummary, nctApi } from './nctApi'
 import { batchAttention, batchProgress, batchState, batchTab, dateGroup, deleteBatchQuestion } from './nct'
 import { SettingsDrawer } from './SettingsDrawer'
@@ -39,7 +40,9 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<Tab>('all')
-  const [importing, setImporting] = useState(false)
+  // Выбранный инвойс: с ним открыта «Новая партия» (окно «Инвойс» и лист); null — список партий.
+  const [invoice, setInvoice] = useState<File | null>(null)
+  const importing = invoice !== null
   const [settingsOpen, setSettingsOpen] = useState(false)
   const ask = useConfirm()
   // Партия, которая удаляется сейчас: её меню показывает спиннер, остальные недоступны.
@@ -75,6 +78,17 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
     }
   }
 
+  // «Загрузить инвойс» сразу открывает выбор файла — отдельной страницы с зоной перетаскивания нет.
+  const pickInvoice = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    const problem = xlsxError(file)
+    setError(problem)
+    if (!problem) setInvoice(file)
+  }
+  const uploadButton = (icon: boolean) => <FileButton variant="primary" accept={xlsxAccept} onChange={pickInvoice}>{icon && <UploadIcon />}Загрузить инвойс</FileButton>
+
   const counts: Record<Tab, number> = { all: items.length, action: 0, work: 0, done: 0 }
   for (const item of items) counts[batchTab(item)]++
   const needle = query.trim().toLowerCase()
@@ -88,18 +102,19 @@ export function NctPage({ user, onLogout }: { user: User; onLogout: () => void }
     <AppHeader user={user} section="nct" onLogout={onLogout} />
     <section className="directory-page nct-page">
       <PageHead title={importing ? 'Новая партия' : 'Получение NTIN'}
-        back={importing ? <BackLink onClick={() => setImporting(false)}>Назад к партиям</BackLink> : undefined}
+        back={importing ? <BackLink onClick={() => setInvoice(null)}>Назад к партиям</BackLink> : undefined}
         subtitle={importing ? 'Инвойс поставщика → заявки на карточки товаров в Национальном каталоге товаров: одна строка — одна заявка.'
           : 'Загрузите инвойс: система подберёт ОКТРУ, отправит заявки в Национальный каталог товаров и соберёт коды NTIN.'}
         actions={<>
           <button type="button" className="secondary with-icon" onClick={() => setSettingsOpen(true)}><BookIcon />Справочники и настройки</button>
-          {!importing && !empty && <button type="button" className="with-icon" onClick={() => setImporting(true)}><UploadIcon />Загрузить инвойс</button>}
+          {!importing && !empty && uploadButton(true)}
         </>} />
       {loadError && !importing && <Alert>{loadError}</Alert>}
-      {importing ? <InvoiceImport onCreated={(id) => navigate(paths.nct(id))} />
+      {invoice ? <InvoiceImport initial={invoice} onCreated={(id) => navigate(paths.nct(id))}
+        onCancel={(message) => { setInvoice(null); if (message) setError(message) }} />
         : empty ? <EmptyState icon={<UploadIcon size={20} />} title="Партий пока нет"
           text="Загрузите инвойс в Excel. Система подберёт ОКТРУ и подготовит заявки в НКТ."
-          action={<button type="button" onClick={() => setImporting(true)}>Загрузить инвойс</button>} />
+          action={uploadButton(false)} />
         : <>
           <div className="dir-toolbar nct-list-toolbar">
             <SearchField className="nct-list-search" value={query} onChange={setQuery} label="Поиск партий" placeholder="Номер инвойса или компания" />

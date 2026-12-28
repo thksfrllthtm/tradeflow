@@ -28,7 +28,7 @@ var importHeader = [][]string{
 
 func importValues(f Fields) map[string]string {
 	return map[string]string{
-		"oktru": f.OKTRU, "name_ru": f.NameRu, "name_kk": f.NameKk, "short_name_ru": f.ShortNameRu, "country": f.Country,
+		"oktru": f.OKTRU, "gtin": f.GTIN, "name_ru": f.NameRu, "name_kk": f.NameKk, "short_name_ru": f.ShortNameRu, "country": f.Country,
 		"measure_unit": f.MeasureUnit, "quantity": f.Quantity, "tnved": f.TNVED, "a4282e5d": f.Manufacturer,
 	}
 }

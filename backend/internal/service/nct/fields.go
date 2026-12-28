@@ -6,6 +6,7 @@ package nct
 // из кавычек целиком. Текст не исправляется и не транслитерируется.
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -17,6 +18,7 @@ type InvoiceRow struct {
 	Name         string `json:"name"`
 	HSCode       string `json:"hsCode"`
 	Manufacturer string `json:"manufacturer"`
+	GTIN         string `json:"gtin"`
 }
 
 // Fields — поля заявки под кодами атрибутов НКТ. Страна и единица — названиями, как в шаблоне;
@@ -31,7 +33,14 @@ type Fields struct {
 	Quantity     string `json:"quantity"`
 	TNVED        string `json:"tnved"`
 	Manufacturer string `json:"a4282e5d"`
+	// GTIN — штрих-код товара (нужен обуви); пусто — заявка без него.
+	GTIN string `json:"gtin"`
 }
+
+// gtinPattern — как у атрибута gtin в НКТ: 8, 12, 13 или 14 цифр.
+var gtinPattern = regexp.MustCompile(`^(\d{8}|\d{12}|\d{13}|\d{14})$`)
+
+const gtinMessage = "GTIN — это 8, 12, 13 или 14 цифр без пробелов и букв"
 
 // Settings — настройки модуля (app_settings, ключ nct.settings).
 type Settings struct {
@@ -66,6 +75,7 @@ func BuildFields(row InvoiceRow, settings Settings, unitCode string) Fields {
 		NameRu: name, NameKk: name, ShortNameRu: name,
 		Country: country, MeasureUnit: settings.MeasureUnit, Quantity: unitCode,
 		TNVED: strings.Join(strings.Fields(row.HSCode), ""), Manufacturer: manufacturer,
+		GTIN: strings.Join(strings.Fields(row.GTIN), ""),
 	}
 }
 
@@ -203,6 +213,7 @@ func RequestBody(f Fields, countryCode, unitCode string) ProductRequest {
 			attributes = append(attributes, Attribute{Code: code, Value: value})
 		}
 	}
+	add("gtin", f.GTIN)
 	add("name_ru", f.NameRu)
 	add("name_kk", f.NameKk)
 	add("short_name_ru", f.ShortNameRu)

@@ -13,6 +13,8 @@ export type NctFields = {
   quantity: string
   tnved: string
   a4282e5d: string
+  // Штрих-код товара (нужен обуви); пусто — заявка без него.
+  gtin: string
 }
 
 export type OktruCandidate = { code: string; name: string; confidence: number; reason: string; source: 'memory' | 'ai' | 'search' }
@@ -59,8 +61,9 @@ export type NctBatchSummary = { id: number; name: string; company: string; invoi
 export type NctModuleStatus = { configured: boolean; companies: string[]; baseUrl: string; aiConfigured: boolean; dictionaries: Record<'oktru' | 'country' | 'measure_unit', number> }
 export type NctSettings = { measureUnit: string; units: string[]; autoDuplicateThreshold: number }
 export type NctUnit = { code: string; name: string }
-// Номера колонок (с 1) и строки Excel, отмеченные в предпросмотре.
-export type NctMapping = { sheet: string; headerRow: number; name: number; hsCode: number; manufacturer: number; rows: number[] }
+// Номера колонок (с 1) и строки Excel, отмеченные в предпросмотре; gtin — необязательная колонка (0 — не выбрана).
+// shoes — инвойс обуви: колонка GTIN обязательна, строки партии без GTIN в НКТ не отправляются.
+export type NctMapping = { sheet: string; headerRow: number; name: number; hsCode: number; manufacturer: number; gtin: number; shoes: boolean; rows: number[] }
 
 async function upload<T>(path: string, form: FormData, fallback: string): Promise<T> {
   const response = await fetch(path, { method: 'POST', credentials: 'include', body: form })

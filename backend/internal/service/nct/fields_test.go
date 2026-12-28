@@ -196,3 +196,57 @@ func TestReadInvoiceWithoutHeaderRow(t *testing.T) {
 		t.Fatalf("%+v %v", rows, err)
 	}
 }
+
+// GTIN — необязательная колонка инвойса (обувь). Число Excel из 13 цифр в ячейке «Общий» читается цифрами, а не
+// «4.60701E+12»; текст с нулём в начале и пробелами — цифрами с нулём; колонка не выбрана — заявка без GTIN.
+func TestReadInvoiceGTIN(t *testing.T) {
+	book := excelize.NewFile()
+	defer book.Close()
+	for cell, value := range map[string]any{
+		"A1": "Наименование", "B1": "HS code", "C1": "Производитель", "D1": "GTIN",
+		"A2": "Кроссовки", "B2": "6404110000", "C2": "ACME", "D2": 4607012345678,
+		"A3": "Ботинки", "B3": "6403919300", "C3": "ACME", "D3": "0460 7012 345685",
+		"A4": "Тапочки", "B4": "6404199000", "C4": "ACME",
+	} {
+		if err := book.SetCellValue("Sheet1", cell, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	buffer, err := book.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapping := Mapping{HeaderRow: 1, Name: 1, HSCode: 2, Manufacturer: 3, GTIN: 4}
+	rows, err := ReadInvoice(buffer.Bytes(), mapping)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+	for i, want := range []string{"4607012345678", "04607012345685", ""} {
+		fields := BuildFields(rows[i].InvoiceRow, DefaultSettings(), "796")
+		if fields.GTIN != want {
+			t.Errorf("строка %d: GTIN %q, ожидался %q", rows[i].Row, fields.GTIN, want)
+		}
+		body := RequestBody(fields, "CN", "796")
+		sent := ""
+		for _, attribute := range body.Attributes {
+			if attribute.Code == "gtin" {
+				sent = attribute.Value
+			}
+		}
+		if sent != want {
+			t.Errorf("строка %d: в заявке GTIN %q, ожидался %q", rows[i].Row, sent, want)
+		}
+	}
+
+	mapping.GTIN = 0
+	rows, err = ReadInvoice(buffer.Bytes(), mapping)
+	if err != nil || len(rows) != 3 || rows[0].GTIN != "" {
+		t.Fatalf("без колонки GTIN: %+v %v", rows, err)
+	}
+
+	// Обувь: без колонки GTIN инвойс не принимается.
+	mapping.Shoes = true
+	if _, err := ReadInvoice(buffer.Bytes(), mapping); err == nil || !strings.Contains(err.Error(), "GTIN") {
+		t.Fatalf("обувь без колонки GTIN: ожидалась ошибка, получено %v", err)
+	}
+}

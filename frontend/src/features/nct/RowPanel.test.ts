@@ -4,7 +4,7 @@ import type { NctFields, NctHistory, NctRow } from './nctApi'
 
 const fields = (patch: Partial<NctFields> = {}): NctFields => ({
   oktru: 'X', name_ru: 'Молоток ABC', name_kk: 'Молоток ABC', short_name_ru: 'Молоток ABC', country: 'Китай', measure_unit: 'Штука',
-  quantity: '796', tnved: '8467', a4282e5d: 'ABC', ...patch,
+  quantity: '796', tnved: '8467', a4282e5d: 'ABC', gtin: '', ...patch,
 })
 const row = (patch: Partial<NctFields> = {}): NctRow => ({
   id: 2, sourceRow: 35, source: { name: '', hsCode: '', manufacturer: '' }, fields: fields(patch), oktruCandidates: [], oktruState: 'done',
@@ -27,6 +27,9 @@ describe('sameErrorPatch', () => {
   it('одинаковые наименования строки меняются вместе, разные — только замеченное', () => {
     expect(sameErrorPatch(row(), { name_ru: 'Дрель' }, ['name_ru'])).toEqual({ name_ru: 'Дрель', name_kk: 'Дрель', short_name_ru: 'Дрель' })
     expect(sameErrorPatch(row({ name_kk: 'Балға' }), { name_ru: 'Дрель' }, ['name_ru'])).toEqual({ name_ru: 'Дрель' })
+  })
+  it('GTIN в другую строку не переносится, даже если замечание — к нему', () => {
+    expect(sameErrorPatch(row(), { gtin: '4607012345678', tnved: '6404' }, ['gtin', 'tnved'])).toEqual({ tnved: '6404' })
   })
 })
 

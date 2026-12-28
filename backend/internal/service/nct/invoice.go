@@ -19,6 +19,10 @@ type Mapping struct {
 	Name         int    `json:"name"`
 	HSCode       int    `json:"hsCode"`
 	Manufacturer int    `json:"manufacturer"`
+	// GTIN — колонка GTIN (нужна обуви); 0 — не выбрана, заявки уходят без GTIN.
+	GTIN int `json:"gtin"`
+	// Shoes — инвойс обуви (отметка сотрудника): колонка GTIN обязательна, партия запоминает отметку.
+	Shoes bool `json:"shoes"`
 	// Rows — строки Excel, отмеченные в предпросмотре; пусто — все строки с товарами.
 	Rows []int `json:"rows"`
 }
@@ -34,6 +38,9 @@ const maxInvoiceRows = 2000
 func ReadInvoice(data []byte, m Mapping) ([]SourceRow, error) {
 	if m.Name < 1 || m.HSCode < 1 || m.Manufacturer < 1 {
 		return nil, &service.ValidationError{Field: "mapping", Message: "Выберите колонки наименования, HC code и производителя"}
+	}
+	if m.Shoes && m.GTIN < 1 {
+		return nil, &service.ValidationError{Field: "mapping", Message: "Это обувь — выберите колонку GTIN"}
 	}
 	book, err := excelize.OpenReader(bytes.NewReader(data))
 	if err != nil {
@@ -55,7 +62,7 @@ func ReadInvoice(data []byte, m Mapping) ([]SourceRow, error) {
 		picked[row] = true
 	}
 	cell := func(row []string, column int) string {
-		if column <= len(row) {
+		if column >= 1 && column <= len(row) {
 			return strings.TrimSpace(row[column-1])
 		}
 		return ""
@@ -63,7 +70,7 @@ func ReadInvoice(data []byte, m Mapping) ([]SourceRow, error) {
 	out := []SourceRow{}
 	for index := header; index < len(rows); index++ {
 		row := rows[index]
-		item := InvoiceRow{Name: cell(row, m.Name), HSCode: cell(row, m.HSCode), Manufacturer: cell(row, m.Manufacturer)}
+		item := InvoiceRow{Name: cell(row, m.Name), HSCode: cell(row, m.HSCode), Manufacturer: cell(row, m.Manufacturer), GTIN: cell(row, m.GTIN)}
 		if item.Name == "" && item.HSCode == "" || totalRow(row) || len(picked) > 0 && !picked[index+1] {
 			continue
 		}

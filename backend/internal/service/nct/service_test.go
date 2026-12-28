@@ -21,6 +21,7 @@ import (
 type fakeStore struct {
 	mu       sync.Mutex
 	company  string // компания партий; пусто — testCompany
+	shoes    bool   // партии — обувь
 	rows     map[int64]repository.NCTRow
 	history  []string
 	settings string
@@ -43,9 +44,9 @@ func oneCompany(client *Client) map[string]*Client { return map[string]*Client{t
 
 func (s *fakeStore) NCTBatch(_ context.Context, id int64) (repository.NCTBatch, error) {
 	if s.company != "" {
-		return repository.NCTBatch{ID: id, Company: s.company}, nil
+		return repository.NCTBatch{ID: id, Company: s.company, Shoes: s.shoes}, nil
 	}
-	return repository.NCTBatch{ID: id, Company: testCompany}, nil
+	return repository.NCTBatch{ID: id, Company: testCompany, Shoes: s.shoes}, nil
 }
 
 func (s *fakeStore) ClaimNCTRow(_ context.Context, id int64) (bool, error) {
@@ -425,6 +426,61 @@ func TestSendRowRequiresCountry(t *testing.T) {
 	_ = svc.sendRow(context.Background(), 1)
 	if api.creates.Load() != 0 || !strings.Contains(st.rows[1].Error, "страна") || st.rows[1].Status != "draft" {
 		t.Fatalf("%+v", st.rows[1])
+	}
+}
+
+// GTIN не из цифр (в ячейке инвойса было «нет» или «4.6E+12») в НКТ не уходит: строка — с понятной ошибкой.
+func TestSendRowRejectsBadGTIN(t *testing.T) {
+	api := &fakeNCT{}
+	row := confirmedRow(1)
+	var fields Fields
+	_ = json.Unmarshal(row.Fields, &fields)
+	fields.GTIN = "4.60701E+12"
+	row.Fields, _ = json.Marshal(fields)
+	svc, st := testService(t, api, row)
+	_ = svc.sendRow(context.Background(), 1)
+	if api.creates.Load() != 0 || !strings.Contains(st.rows[1].Error, "GTIN") || st.rows[1].Status != "draft" {
+		t.Fatalf("%+v", st.rows[1])
+	}
+}
+
+// Партия обуви: строка без GTIN в НКТ не уходит — у неё понятная ошибка; с GTIN та же строка отправляется. Повторная
+// отправка (заявка уже есть, НКТ вернул на доработку) с очищенным или негодным GTIN заявку тоже не обновляет, и совет
+// «очистите» обуви не даётся. У партии без отметки «обувь» строка без GTIN уходит как раньше (остальные тесты отправки).
+func TestSendRowShoesNeedGTIN(t *testing.T) {
+	api := &fakeNCT{}
+	svc, st := testService(t, api, confirmedRow(1))
+	st.shoes = true
+	ctx := context.Background()
+	_ = svc.sendRow(ctx, 1)
+	if api.creates.Load() != 0 || !strings.Contains(st.rows[1].Error, "GTIN") || st.rows[1].Status != "draft" {
+		t.Fatalf("без GTIN: создано заявок %d, строка %+v", api.creates.Load(), st.rows[1])
+	}
+
+	row := st.rows[1]
+	var fields Fields
+	_ = json.Unmarshal(row.Fields, &fields)
+	fields.GTIN = "4607012345678"
+	row.Fields, _ = json.Marshal(fields)
+	row.Error = ""
+	st.rows[1] = row
+	if err := svc.sendRow(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if api.creates.Load() != 1 || st.rows[1].Status != "onModeration" {
+		t.Fatalf("с GTIN: создано заявок %d, строка %+v", api.creates.Load(), st.rows[1])
+	}
+
+	for _, gtin := range []string{"", "нет"} {
+		row = st.rows[1]
+		fields.GTIN = gtin
+		row.Fields, _ = json.Marshal(fields)
+		row.Status, row.Error = "underRevision", ""
+		st.rows[1] = row
+		_ = svc.sendRow(ctx, 1)
+		if got := st.rows[1]; api.updates.Load() != 0 || !strings.Contains(got.Error, "GTIN") || strings.Contains(got.Error, "очистите") || got.Status != "underRevision" {
+			t.Fatalf("повторная отправка с GTIN %q: обновлено заявок %d, строка %+v", gtin, api.updates.Load(), got)
+		}
 	}
 }
 

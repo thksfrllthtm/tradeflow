@@ -228,7 +228,7 @@ func (s *Service) CreateBatch(ctx context.Context, userID int64, company, invoic
 	if name == "" {
 		name = "Инвойс"
 	}
-	batch := repository.NCTBatch{Name: name, Company: company, InvoiceNumber: invoiceNumber, CreatedBy: &userID}
+	batch := repository.NCTBatch{Name: name, Company: company, InvoiceNumber: invoiceNumber, Shoes: mapping.Shoes, CreatedBy: &userID}
 	if err := s.db.CreateNCTBatch(ctx, &batch, rows); err != nil {
 		return 0, err
 	}
@@ -378,6 +378,9 @@ func (s *Service) UpdateRow(ctx context.Context, id int64, fields Fields, confir
 		}
 		fields.Country = item.NameRu
 	}
+	if fields.GTIN != previous.GTIN && fields.GTIN != "" && !gtinPattern.MatchString(fields.GTIN) {
+		return RowView{}, &service.ValidationError{Field: "gtin", Message: gtinMessage}
+	}
 	if fields.OKTRU == "" {
 		confirmed = false
 	}
@@ -489,7 +492,7 @@ func (s *Service) ConfirmRows(ctx context.Context, ids []int64, userID int64) (i
 // trimFields — пробелы по краям; в наименованиях и производителе — без кириллических двойников в латинице
 // (сотрудник мог снова вставить текст из инвойса).
 func trimFields(f Fields) Fields {
-	for _, value := range []*string{&f.OKTRU, &f.NameRu, &f.NameKk, &f.ShortNameRu, &f.Country, &f.MeasureUnit, &f.Quantity, &f.TNVED, &f.Manufacturer} {
+	for _, value := range []*string{&f.OKTRU, &f.NameRu, &f.NameKk, &f.ShortNameRu, &f.Country, &f.MeasureUnit, &f.Quantity, &f.TNVED, &f.Manufacturer, &f.GTIN} {
 		*value = strings.TrimSpace(*value)
 	}
 	return latinizeFields(f)
@@ -626,6 +629,22 @@ func (s *Service) prepareRow(ctx context.Context, id int64) (*Client, int64, err
 	_ = json.Unmarshal(row.Fields, &fields)
 	if !row.OKTRUConfirmed || fields.OKTRU == "" {
 		return nil, 0, s.store.SetNCTRowError(ctx, id, "Подтвердите ОКТРУ перед отправкой")
+	}
+	// GTIN — до обращения к НКТ. Обувь (отметка «Это обувь» при загрузке инвойса) без GTIN не уходит: решение владельца,
+	// 2026-12-28. Формат при загрузке не проверяется (в ячейке бывает «нет» или «4.6E+12») — отказ здесь.
+	batch, err := s.store.NCTBatch(ctx, row.BatchID)
+	if err != nil {
+		return nil, 0, err
+	}
+	switch {
+	case batch.Shoes && fields.GTIN == "":
+		return nil, 0, s.store.SetNCTRowError(ctx, id, "Это обувь, а GTIN у строки нет — впишите GTIN в строке и отправьте снова")
+	case fields.GTIN != "" && !gtinPattern.MatchString(fields.GTIN):
+		fix := "исправьте его в строке или очистите"
+		if batch.Shoes { // обуви без GTIN нельзя: очистка не поможет
+			fix = "исправьте его в строке"
+		}
+		return nil, 0, s.store.SetNCTRowError(ctx, id, fmt.Sprintf("GTIN «%s» не подходит: %s — %s", fields.GTIN, gtinMessage, fix))
 	}
 	body, err := s.requestBody(ctx, fields)
 	if err != nil {

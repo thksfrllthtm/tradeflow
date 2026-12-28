@@ -19,8 +19,10 @@ type NCTBatch struct {
 	Name          string
 	Company       string
 	InvoiceNumber string
-	CreatedBy     *int64
-	CreatedAt     time.Time `gorm:"default:now()"`
+	// Shoes — партия обуви (отметка при загрузке инвойса): строка без GTIN в НКТ не отправляется.
+	Shoes     bool
+	CreatedBy *int64
+	CreatedAt time.Time `gorm:"default:now()"`
 	// CreatedByName — имя (или email) загрузившего; только чтение (NCTBatch), в таблице колонки нет.
 	CreatedByName string `gorm:"->;-:migration"`
 }

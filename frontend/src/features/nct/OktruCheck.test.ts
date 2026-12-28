@@ -5,7 +5,7 @@ import type { NctRow, OktruCandidate } from './nctApi'
 const candidate = (code: string, source: OktruCandidate['source'] = 'ai'): OktruCandidate => ({ code, name: `Категория ${code}`, confidence: 50, reason: '', source })
 const row = (oktru: string, candidates: OktruCandidate[]): NctRow => ({
   id: 1, sourceRow: 1, source: { name: 'Болгарка', hsCode: '', manufacturer: '' },
-  fields: { oktru, name_ru: '', name_kk: '', short_name_ru: '', country: '', measure_unit: '', quantity: '', tnved: '', a4282e5d: '' },
+  fields: { oktru, name_ru: '', name_kk: '', short_name_ru: '', country: '', measure_unit: '', quantity: '', tnved: '', a4282e5d: '', gtin: '' },
   oktruCandidates: candidates, oktruState: 'done', oktruConfirmed: false, oktruName: 'Из справочника', requestId: null, status: 'draft', ntin: '', productUrl: '',
   statusDetail: {}, duplicates: [], error: '', updatedAt: '',
 })

@@ -25,6 +25,7 @@ var nctFieldNames = map[string]string{
 	"tn ved":   "ТН ВЭД", "tnved": "ТН ВЭД", "tn ved code": "ТН ВЭД", "hs code": "ТН ВЭД",
 	"manufacturer": "Наименование производителя", "manufacturer name": "Наименование производителя", "a4282e5d": "Наименование производителя",
 	"oktru": "ОКТРУ", "oktru code": "ОКТРУ", "category": "ОКТРУ",
+	"gtin": "GTIN",
 }
 
 func fieldName(raw string) string {
