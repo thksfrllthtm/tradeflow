@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Маркировки: окно «Принять накладную», варианты таблиц</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..600&family=JetBrains+Mono:wght@400..600&display=swap">
+<style>
+/* Макет, не код для вставки: цвета, размеры и шрифт взяты из frontend/src/shared/styles/base.css, окно — из modal.css,
+   таблицы — из list-page.css и sheet.css. */
+@font-face { font-family: "TF Digits"; font-weight: 400 600; src: url(https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbv2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKwBNntkaToggR7BYRbKPxDcwg.woff2) format("woff2"); unicode-range: U+0030-0039; size-adjust: 95%; }
+:root {
+  --tf-font: "Golos Text", system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+  --tf-num: "TF Digits", var(--tf-font);
+  --tf-bg: #f4f3ef; --tf-card: #fbfaf7; --tf-border: #e4e2da; --tf-border-inner: #e9e7e0; --tf-border-strong: #8a918c;
+  --tf-text: #1f2622; --tf-text-2: #4f5752; --tf-muted: #5b635e; --tf-chip: #efede6;
+  --tf-green: #1e5b3c; --tf-green-soft: #e6f0ea; --tf-green-border: #b8d3c1;
+  --tf-warn-text: #7a4e00; --tf-warn-bg: #fff3d6; --tf-warn-border: #f0d58a; --tf-warn-dot: #e0a21b;
+  --tf-error: #a32626;
+  --tf-shadow-1: 0 1px 2px rgba(23, 32, 27, .08); --tf-shadow-modal: 0 20px 60px rgba(23, 32, 27, .22);
+  --doc-bg: #ffffff; --doc-line: #dedcd3; --stage: #a6a9a4; /* страница под затемнением окна */
+}
+* { box-sizing: border-box; }
+html { background: var(--doc-bg); }
+body { margin: 0; font-family: var(--tf-font); font-size: 15px; line-height: 1.5; color: var(--tf-text); font-synthesis: none; -webkit-font-smoothing: antialiased; }
+svg.icon { flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ── Лист с вариантами ── */
+.doc { width: 1164px; margin: 0 auto; padding: 40px 32px 80px; }
+.doc h1 { margin: 0 0 8px; font-size: 26px; font-weight: 600; line-height: 1.25; text-wrap: balance; }
+.doc section { margin-top: 64px; }
+.doc h2 { margin: 0 0 6px; font-size: 20px; font-weight: 600; line-height: 1.25; }
+.doc .lead { max-width: 76ch; margin: 0 0 20px; color: var(--tf-text-2); }
+.notes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 48px; margin: 20px 0 0; }
+.notes h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--tf-text-2); }
+.notes ul, .same { margin: 0; padding-left: 18px; } .notes li, .same li { margin: 2px 0; }
+.problems { max-width: 76ch; margin: 16px 0 0; padding: 0; list-style: none; counter-reset: p; }
+.problems li { position: relative; margin: 6px 0; padding-left: 30px; counter-increment: p; }
+.problems li::before { content: counter(p); position: absolute; left: 0; top: 1px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--tf-error); color: #fff; font: 600 12px/1 var(--tf-num); }
+.compare { width: 100%; margin: 16px 0 0; border-collapse: collapse; font-size: 14px; }
+.compare th, .compare td { padding: 8px 12px; border-bottom: 1px solid var(--doc-line); text-align: left; vertical-align: top; }
+.compare th { color: var(--tf-text-2); font-size: 13px; font-weight: 600; }
+.compare td:first-child { font-weight: 600; }
+.pick { max-width: 76ch; margin: 20px 0 0; }
+
+/* ── Кадр: окно поверх затемнённой страницы. Высота окна 640 px — экран 1920 при масштабе 125 %. ── */
+.stage { display: grid; place-items: center; width: 1100px; padding: 36px 0; border-radius: 8px; background: var(--stage); }
+.modal { display: flex; flex-direction: column; height: 640px; overflow: hidden; border-radius: 12px; background: var(--tf-card); box-shadow: var(--tf-shadow-modal); }
+.modal-head { display: flex; flex: none; align-items: flex-start; gap: 12px; padding: 16px 20px 12px; border-bottom: 1px solid var(--tf-border-inner); }
+.modal-head h2 { flex: 1 1 auto; margin: 0; font-size: 16px; font-weight: 600; line-height: 28px; }
+.modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px 20px; }
+.modal-body.fit { display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.modal-foot { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--tf-border); }
+
+/* ── Общие элементы интерфейса (как в приложении) ── */
+button { font: inherit; cursor: pointer; }
+.btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border: 1px solid transparent; border-radius: 8px; background: var(--tf-green); color: #fff; font-size: 14px; font-weight: 600; line-height: 20px; white-space: nowrap; }
+.btn.secondary { border-color: var(--tf-border); background: var(--tf-card); color: var(--tf-text); }
+.x { display: inline-grid; flex: none; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--tf-text-2); }
+input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--tf-green); vertical-align: middle; }
+.note { flex: none; margin: 0; color: var(--tf-text-2); font-size: 14px; }
+.tools { display: flex; flex: none; align-items: center; gap: 12px; }
+.search { position: relative; flex: 0 1 300px; color: var(--tf-muted); }
+.search svg { position: absolute; left: 11px; top: 10px; }
+.search input, .reason input { width: 100%; height: 36px; padding: 7px 12px; border: 1px solid var(--tf-border-strong); border-radius: 8px; background: var(--tf-card); color: var(--tf-text); font: 400 14px/20px var(--tf-font); }
+.search input { padding-left: 34px; } .search input::placeholder { color: var(--tf-muted); }
+.seg { display: flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--tf-border); border-radius: 8px; background: var(--tf-chip); }
+.seg button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--tf-text-2); font-size: 14px; font-weight: 500; white-space: nowrap; }
+.seg button.on { background: var(--tf-card); color: var(--tf-text); font-weight: 600; box-shadow: var(--tf-shadow-1); }
+.seg .n { color: var(--tf-muted); font-weight: 400; font-family: var(--tf-num); }
+.reason { display: flex; flex: none; align-items: center; gap: 12px; color: var(--tf-text-2); font-size: 13px; font-weight: 600; }
+.part { display: inline-flex; align-items: center; gap: 8px; color: var(--tf-warn-text); font-weight: 600; }
+.part::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--tf-warn-dot); }
+.num { font-family: var(--tf-num); }
+
+/* Таблица-список (.dir-table): шапка 36, строка 40. */
+.wrap { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--tf-border); border-radius: 12px; background: var(--tf-card); }
+table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+th { position: sticky; top: 0; z-index: 2; height: 36px; padding: 5px 12px; border-bottom: 1px solid var(--tf-border); background: var(--tf-bg); font-size: 13px; font-weight: 600; text-align: left; white-space: nowrap; }
+td { height: 40px; padding: 5px 12px; border-bottom: 1px solid var(--tf-border-inner); vertical-align: middle; white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+th.c, td.c { width: 40px; padding-right: 0; } th.r, td.r { text-align: right; }
+td.go { width: 44px; padding: 0 8px 0 0; text-align: right; }
+tr.lost td { background: var(--tf-warn-bg); }
+
+/* Таблица-лист (.sheet): строка 36, линии сетки. */
+table.sheet td { height: 36px; padding: 0 10px; border-right: 1px solid var(--tf-border-inner); }
+table.sheet th { padding: 0 10px; border-right: 1px solid var(--tf-border-inner); }
+table.sheet :is(th, td):last-child { padding-right: 16px; border-right: 0; }
+table.sheet tr.first td { border-top: 1px solid var(--tf-border-strong); }
+
+/* Сейчас: список отметок, как в MissingBoxesDialog. */
+.now { display: flex; flex-direction: column; gap: 12px; }
+.now .group { display: flex; flex-direction: column; gap: 8px; }
+.now label, .boxes label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.now .name { color: var(--tf-text-2); font-size: 13px; font-weight: 600; }
+.now .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 8px 12px; padding-left: 22px; font-family: var(--tf-num); }
+
+/* А: коробки раскрытого товара. */
+tr.sub td { height: auto; padding: 4px 12px 14px; background: var(--tf-bg); white-space: normal; }
+tr.open td { border-bottom-color: transparent; background: var(--tf-bg); }
+.boxes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 12px; font-family: var(--tf-num); }
+.boxes .gone { color: var(--tf-warn-text); font-weight: 600; }
+
+/* Б: товары слева, коробки справа. */
+.split { display: grid; flex: 1 1 auto; grid-template-columns: 436px minmax(0, 1fr); gap: 12px; min-height: 0; }
+.split .wrap { display: flex; flex-direction: column; }
+.split .scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
+tr.sel td { background: var(--tf-green-soft); } tr.sel td:first-child { box-shadow: inset 3px 0 var(--tf-green); }
+.pane-head { display: flex; flex: none; align-items: baseline; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--tf-border); font-size: 14px; }
+.pane-head b { font-weight: 600; } .pane-head span { color: var(--tf-text-2); } .pane-head .part { margin-left: auto; }
+</style>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+  <symbol id="i-right" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+</svg>
+
+<main class="doc">
+  <h1>Окно «Принять накладную»: варианты для большого списка коробок</h1>
+  <p class="lead">На всех кадрах одна накладная № 52513: 12 товаров, 96 коробок, три коробки не приехали — две у TEST-K02 и одна у TEST-D05. Окно нарисовано высотой 640 px: столько оно занимает на экране 1920 при масштабе 125 %.</p>
+
+  <section id="now">
+    <h2>Сейчас</h2>
+    <p class="lead">Все коробки идут одним списком отметок. На двух коробках это удобно, на 96 — уже нет.</p>
+    <div class="stage" inert></div>
+    <ol class="problems">
+      <li>Список длиной в три экрана уже на 96 коробках. На 300 будет около десяти.</li>
+      <li>Не видно, сколько коробок у товара и сколько из них приехало.</li>
+      <li>Коробку по номеру не найти — только листать и искать глазами.</li>
+      <li>Снятые отметки теряются среди остальных: перед «Принять» не проверить, что именно снято.</li>
+      <li>Поле «Причина» стоит в самом низу списка — до него надо долистать.</li>
+    </ol>
+  </section>
+
+  <section id="same">
+    <h2>Что одинаково во всех трёх вариантах</h2>
+    <ul class="same">
+      <li>Поиск по артикулу и по коду коробки.</li>
+      <li>Переключатель «Все / Не приехали»: перед приёмкой видно всё снятое разом.</li>
+      <li>У товара написано, сколько коробок приехало: «10 из 12». Неполные выделены жёлтым.</li>
+      <li>«Причина» закреплена внизу окна и занимает одну строку. Появляется, когда снята хоть одна коробка, — как сейчас.</li>
+      <li>Отметка в шапке таблицы ставит или снимает всё сразу. Кнопки внизу те же: «Принять 93 из 96», а когда не приехало ничего — «Отклонить накладную».</li>
+    </ul>
+  </section>
+
+  <section id="a">
+    <h2>Вариант А. Таблица товаров, коробки раскрываются</h2>
+    <p class="lead">Строка — товар. Коробки спрятаны, пока товар не раскрыт стрелкой. Товар, где приехало не всё, раскрыт сам.</p>
+    <div class="stage" inert></div>
+    <div class="notes">
+      <div><h3>Удобно</h3><ul>
+        <li>Список короткий: 12 строк вместо 96. Вся накладная видна почти без прокрутки.</li>
+        <li>Обычный случай «приехало всё» — посмотреть на счётчики и нажать «Принять».</li>
+        <li>Снять весь товар — одна отметка в строке.</li>
+      </ul></div>
+      <div><h3>Неудобно</h3><ul>
+        <li>Чтобы снять коробку, товар надо сначала раскрыть (поиск по коду раскрывает сам).</li>
+        <li>Товар на 50 и больше коробок в раскрытом виде занимает весь экран.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section id="b">
+    <h2>Вариант Б. Товары слева, таблица коробок справа</h2>
+    <p class="lead">Слева выбирают товар, справа — его коробки таблицей. Окно шире: 960 px вместо 560.</p>
+    <div class="stage" inert></div>
+    <div class="notes">
+      <div><h3>Удобно</h3><ul>
+        <li>Ничего не раздвигается и не прыгает: товары и коробки каждый на своём месте.</li>
+        <li>Хорошо держит товар с большим числом коробок: у таблицы справа своя прокрутка.</li>
+        <li>У коробки видно, сколько в ней кодов.</li>
+      </ul></div>
+      <div><h3>Неудобно</h3><ul>
+        <li>Коробки видны только у одного товара. Проверить всё снятое — через «Не приехали».</li>
+        <li>Две прокрутки в одном окне и широкое окно: на узком экране таблицы встанут друг под другом.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section id="c">
+    <h2>Вариант В. Одна таблица всех коробок</h2>
+    <p class="lead">Строка — коробка, как лист Excel. Товары отделены линией. Всё делается поиском и переключателем.</p>
+    <div class="stage" inert></div>
+    <div class="notes">
+      <div><h3>Удобно</h3><ul>
+        <li>Всё в одной таблице, ничего не надо раскрывать и выбирать.</li>
+        <li>Снять товар целиком: набрать артикул в поиске и снять отметку в шапке.</li>
+        <li>У коробки видно, сколько в ней кодов.</li>
+      </ul></div>
+      <div><h3>Неудобно</h3><ul>
+        <li>Таблица длинная: 96 строк, на 300 коробках — 300. Без поиска остаётся та же прокрутка.</li>
+        <li>Нет счётчика по товару: сколько приехало у TEST-K02, видно только после поиска по нему.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section id="cmp">
+    <h2>Сравнение</h2>
+    <table class="compare">
+      <thead><tr><th></th><th>А. Товары, коробки раскрываются</th><th>Б. Товары слева, коробки справа</th><th>В. Одна таблица коробок</th></tr></thead>
+      <tbody>
+        <tr><td>Строк на 96 коробок</td><td>12</td><td>12 слева, справа коробки одного товара</td><td>96</td></tr>
+        <tr><td>Приехало всё</td><td>Счётчики видны сразу, «Принять»</td><td>Счётчики видны сразу, «Принять»</td><td>«Принять»; счётчиков по товарам нет</td></tr>
+        <tr><td>Снять одну коробку</td><td>Раскрыть товар или найти по коду, снять</td><td>Выбрать товар или найти по коду, снять</td><td>Найти по коду, снять</td></tr>
+        <tr><td>Снять весь товар</td><td>Отметка в строке товара</td><td>Отметка в строке товара</td><td>Поиск по артикулу и отметка в шапке</td></tr>
+        <tr><td>Товар на 50+ коробок</td><td>Раскрытый занимает экран</td><td>Своя прокрутка справа</td><td>50 строк подряд</td></tr>
+        <tr><td>Ширина окна</td><td>720 px</td><td>960 px</td><td>800 px</td></tr>
+      </tbody>
+    </table>
+    <p class="pick"><b>Что бы взял я:</b> вариант А. В обычной приёмке приезжает всё, и короткая таблица товаров со счётчиками отвечает на главный вопрос быстрее остальных. Если у вас бывают товары на десятки коробок в одной накладной — тогда Б.</p>
+    <p class="pick">То же окно открывают импортёр и клиент («Приехало не всё»): выбранный вариант получат и они. Товар, у которого коды коробок не известны, во всех вариантах остаётся одной отметкой на всю строку, как сейчас.</p>
+  </section>
+</main>
+
+<script>
+const use = (id, size = 16) => `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 16 16" stroke-width="${size > 14 ? 1.5 : 1.7}"><use href="#${id}"/></svg>`
+// Товар: вид, артикул, размеры, номер в коде коробки, коробок, кодов в коробке.
+const goods = [
+  ['Кроссовки', 'TEST-K02', '37-1, 38-1, 39-1', 15502, 12, 3],
+  ['Полуботинки (Лоферы)', 'TEST-L03', '41-1, 42-1', 15503, 6, 2],
+  ['Ботинки', 'TEST-B01', '40-1, 41-2, 42-1', 15501, 8, 4],
+  ['Сапоги', 'TEST-S04', '36-2, 37-2, 38-2', 15504, 10, 6],
+  ['Кеды', 'TEST-D05', '39-2, 40-2, 41-2, 42-2', 15505, 14, 8],
+  ['Туфли', 'TEST-T06', '36-1, 37-2, 38-2, 39-1', 15506, 6, 6],
+  ['Сандалии', 'TEST-N07', '35-2, 36-2, 37-2', 15507, 8, 6],
+  ['Кроссовки', 'TEST-K08', '41-2, 42-2, 43-2, 44-2', 15508, 10, 8],
+  ['Ботинки', 'TEST-B09', '39-1, 40-2, 41-2, 42-1', 15509, 6, 6],
+  ['Полусапоги', 'TEST-P10', '37-2, 38-2, 39-2', 15510, 5, 6],
+  ['Мокасины', 'TEST-M11', '40-2, 41-2, 42-2', 15511, 7, 6],
+  ['Тапочки', 'TEST-H12', '36-3, 38-3, 40-3', 15512, 4, 9],
+].map(([kind, article, sizes, base, count, per]) => ({ kind, article, sizes, per, boxes: Array.from({ length: count }, (_, i) => `${base}-001-${String(i + 1).padStart(3, '0')}`) }))
+const gone = new Set(['15502-001-003', '15502-001-007', '15505-001-003'])
+const total = goods.reduce((sum, good) => sum + good.boxes.length, 0), here = total - gone.size
+
+const lostOf = (good) => good.boxes.filter((box) => gone.has(box)).length
+const stateOf = (good) => lostOf(good) === 0 ? 'on' : lostOf(good) === good.boxes.length ? 'off' : 'mid'
+const cb = (state) => `<input type="checkbox"${state === 'on' ? ' checked' : ''}${state === 'mid' ? ' data-mid' : ''}>`
+const came = (good) => { const text = `${good.boxes.length - lostOf(good)} из ${good.boxes.length}`; return lostOf(good) ? `<span class="part">${text}</span>` : text }
+const box = (code) => `<label${gone.has(code) ? ' class="gone"' : ''}>${cb(gone.has(code) ? 'off' : 'on')}<span>${code}</span></label>`
+
+const modal = (width, body, fit = true) => `<div class="modal" style="width:${width}px">
+  <div class="modal-head"><h2>Принять накладную № 52513</h2><button class="x">${use('i-close')}</button></div>
+  <div class="modal-body${fit ? ' fit' : ''}">${body}</div>
+  <div class="modal-foot"><button class="btn secondary">${use('i-close')}Отмена</button><button class="btn">${use('i-check')}Принять ${here} из ${total}</button></div>
+</div>`
+const note = '<p class="note">Снимите отметку с коробок, которые не приехали</p>'
+const tools = `${note}<div class="tools"><label class="search">${use('i-search')}<input placeholder="Артикул или код коробки"></label>
+  <span class="seg"><button class="on">Все <span class="n">${total}</span></button><button>Не приехали <span class="n">${gone.size}</span></button></span></div>`
+const reason = '<label class="reason">Причина<input value="Не приехала"></label>'
+
+const now = modal(560, `<div class="now">${note}${goods.map((good) => `<div class="group">
+  <label>${cb(stateOf(good) === 'off' ? 'off' : 'on')}<span class="name">${good.kind} · ${good.article} · ${good.sizes}</span></label>
+  <div class="grid">${good.boxes.map(box).join('')}</div></div>`).join('')}</div>`, false)
+
+const a = modal(720, `${tools}<div class="wrap"><table>
+  <thead><tr><th class="c">${cb('mid')}</th><th>Товар</th><th>Артикул</th><th>Размеры</th><th class="r">Приехало коробок</th><th></th></tr></thead>
+  <tbody>${goods.map((good) => { const open = stateOf(good) === 'mid'; return `<tr${open ? ' class="open"' : ''}>
+    <td class="c">${cb(stateOf(good))}</td><td>${good.kind}</td><td class="num">${good.article}</td><td class="num">${good.sizes}</td><td class="r num">${came(good)}</td>
+    <td class="go"><button class="x">${use(open ? 'i-down' : 'i-right', 14)}</button></td></tr>
+    ${open ? `<tr class="sub"><td></td><td colspan="5"><div class="boxes">${good.boxes.map(box).join('')}</div></td></tr>` : ''}` }).join('')}</tbody>
+</table></div>${reason}`)
+
+const picked = goods[0]
+const b = modal(960, `${tools}<div class="split">
+  <div class="wrap"><div class="scroll"><table>
+    <thead><tr><th class="c">${cb('mid')}</th><th>Товар</th><th>Артикул</th><th class="r">Приехало</th></tr></thead>
+    <tbody>${goods.map((good) => `<tr${good === picked ? ' class="sel"' : ''}><td class="c">${cb(stateOf(good))}</td><td>${good.kind}</td><td class="num">${good.article}</td><td class="r num">${came(good)}</td></tr>`).join('')}</tbody>
+  </table></div></div>
+  <div class="wrap"><div class="pane-head"><b>${picked.kind} · ${picked.article}</b><span class="num">${picked.sizes}</span>${came(picked)}</div><div class="scroll"><table>
+    <thead><tr><th class="c">${cb('mid')}</th><th>Код коробки</th><th class="r">Кодов</th></tr></thead>
+    <tbody>${picked.boxes.map((code) => `<tr${gone.has(code) ? ' class="lost"' : ''}><td class="c">${cb(gone.has(code) ? 'off' : 'on')}</td><td class="num">${code}</td><td class="r num">${picked.per}</td></tr>`).join('')}</tbody>
+  </table></div></div>
+</div>${reason}`)
+
+const c = modal(800, `${tools}<div class="wrap"><table class="sheet">
+  <thead><tr><th class="c">${cb('mid')}</th><th style="width:150px">Код коробки</th><th style="width:120px">Артикул</th><th>Товар</th><th style="width:210px">Размеры</th><th class="r" style="width:84px">Кодов</th></tr></thead>
+  <tbody>${goods.map((good, at) => good.boxes.map((code, i) => `<tr class="${[i === 0 && at > 0 ? 'first' : '', gone.has(code) ? 'lost' : ''].join(' ').trim()}">
+    <td class="c">${cb(gone.has(code) ? 'off' : 'on')}</td><td class="num">${code}</td><td class="num">${good.article}</td><td>${good.kind}</td><td class="num">${good.sizes}</td><td class="r num">${good.per}</td></tr>`).join('')).join('')}</tbody>
+</table></div>${reason}`)
+
+for (const [id, html] of Object.entries({ now, a, b, c })) document.querySelector(`#${id} .stage`).innerHTML = html
+for (const input of document.querySelectorAll('[data-mid]')) input.indeterminate = true
+</script>
+</body>
+</html>

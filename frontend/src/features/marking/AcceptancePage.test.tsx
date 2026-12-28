@@ -608,20 +608,22 @@ describe('Приёмка импортёра: решение', () => {
       boxes.mockResolvedValue([{ fileId: 5, sourceRow: 1, boxes: [{ code: '15271-001', count: 60 }, { code: '15271-002', count: 60 }] }, { fileId: 5, sourceRow: 2, boxes: [] }])
       const actor = await openAt('/marking/importer-shipments?id=12')
       await actor.click(within(details()).getByRole('button', { name: 'Приехало не всё' }))
-      await waitFor(() => expect(within(box()).getAllByRole('checkbox')).toHaveLength(3))
+      // Отметка в шапке таблицы и три коробки.
+      await waitFor(() => expect(within(box()).getAllByRole('checkbox')).toHaveLength(4))
       return actor
     }
 
     it('строки и их коробки отмечены, строка без кодов коробок — одной отметкой; снята часть — accept с count, коробками и причиной; итог — «Принято частично»', async () => {
       const actor = await openMissing()
       expect(boxes).toHaveBeenCalledWith(12)
-      expect(within(box()).getAllByRole('group').map((group) => [group.getAttribute('aria-label'), within(group).getAllByRole('checkbox').map((one) => one.closest('label')?.textContent)]))
-        .toEqual([['Товар 1', ['15271-001 · 60 кодов', '15271-002 · 60 кодов']], ['Товар 2', ['Вся строка · 60 кодов']]])
+      // Строка таблицы — коробка: код, артикул, товар, размеры, кодов.
+      expect(within(within(box()).getByRole('table', { name: 'Коробки' })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell').slice(1).map((cell) => cell.textContent)))
+        .toEqual([['15271-001', '', 'Товар 1', '', '60'], ['15271-002', '', 'Товар 1', '', '60'], ['Вся строка', '', 'Товар 2', '', '60']])
       expect((within(box()).getAllByRole('checkbox') as HTMLInputElement[]).every((one) => one.checked)).toBe(true)
       expect(submit().disabled).toBe(true)
 
-      await actor.click(check('15271-002 · 60 кодов'))
-      await actor.click(check('Вся строка · 60 кодов'))
+      await actor.click(check('15271-002'))
+      await actor.click(check('Вся строка: Товар 2'))
       accept.mockResolvedValue({} as ImporterShipment)
       importerShipments.mockResolvedValue(withTwo(two({ status: 'accepted', decidedAt: '2026-12-15T10:00:00Z' },
         { status: 'accepted', missing: 60, missingBoxes: ['15271-002'], note: 'Не приехала' }, { status: 'rejected', note: 'Не приехала' })))
@@ -641,10 +643,10 @@ describe('Приёмка импортёра: решение', () => {
 
     it('сняты все коробки строки — вся строка (boxes: []); снято всё — принять нельзя', async () => {
       const actor = await openMissing()
-      for (const name of ['15271-001 · 60 кодов', '15271-002 · 60 кодов', 'Вся строка · 60 кодов']) await actor.click(check(name))
+      for (const name of ['15271-001', '15271-002', 'Вся строка: Товар 2']) await actor.click(check(name))
       expect(submit().disabled).toBe(true)
 
-      await actor.click(check('Вся строка · 60 кодов'))
+      await actor.click(check('Вся строка: Товар 2'))
       await actor.click(submit())
       expect(accept.mock.calls).toEqual([[12, 180, [{ fileId: 5, sourceRow: 1, boxes: [] }], 'Не приехала']])
     })
@@ -652,11 +654,11 @@ describe('Приёмка импортёра: решение', () => {
     it('ошибка — в окне, отметки на месте; передачу тем временем решили — окна нет, ошибка на странице', async () => {
       accept.mockRejectedValue(Object.assign(new Error('Логист изменил передачу'), { status: 409 }))
       const actor = await openMissing()
-      await actor.click(check('15271-002 · 60 кодов'))
+      await actor.click(check('15271-002'))
       await actor.click(submit())
       expect((await within(box()).findByRole('alert')).textContent).toBe('Логист изменил передачу')
       await waitFor(() => expect(submit().disabled).toBe(false))
-      expect([check('15271-001 · 60 кодов').checked, check('15271-002 · 60 кодов').checked]).toEqual([true, false])
+      expect([check('15271-001').checked, check('15271-002').checked]).toEqual([true, false])
 
       importerShipments.mockResolvedValue(withTwo(two({ status: 'accepted', decidedAt: '2026-12-15T10:00:00Z' })))
       await actor.click(submit())
@@ -666,8 +668,8 @@ describe('Приёмка импортёра: решение', () => {
 
     it('409: логист изменил передачу — в окне новые коробки, отметка и причина целы, повтор уходит с новым codeCount', async () => {
       const actor = await openMissing()
-      await actor.click(check('15271-002 · 60 кодов'))
-      const reason = () => within(box()).getByRole('textbox', { name: 'Причина' }) as HTMLTextAreaElement
+      await actor.click(check('15271-002'))
+      const reason = () => within(box()).getByRole('textbox', { name: 'Причина' }) as HTMLInputElement
       await actor.clear(reason())
       await actor.type(reason(), 'Потеряли')
       accept.mockRejectedValueOnce(Object.assign(new Error('Логист изменил передачу'), { status: 409 }))
@@ -676,9 +678,9 @@ describe('Приёмка импортёра: решение', () => {
       boxes.mockResolvedValue([{ fileId: 5, sourceRow: 1, boxes: [{ code: '15271-001', count: 60 }, { code: '15271-002', count: 60 }] }])
       await actor.click(submit())
 
-      await waitFor(() => expect(within(box()).getAllByRole('checkbox')).toHaveLength(2))
+      await waitFor(() => expect(within(box()).getAllByRole('checkbox')).toHaveLength(3))
       expect(within(box()).getByRole('alert').textContent).toBe('Логист изменил передачу')
-      expect([check('15271-001 · 60 кодов').checked, check('15271-002 · 60 кодов').checked, reason().value]).toEqual([true, false, 'Потеряли'])
+      expect([check('15271-001').checked, check('15271-002').checked, reason().value]).toEqual([true, false, 'Потеряли'])
       await waitFor(() => expect(submit().disabled).toBe(false))
       await actor.click(submit())
       expect(accept.mock.calls.map(([, count]) => count)).toEqual([180, 120])
@@ -688,7 +690,7 @@ describe('Приёмка импортёра: решение', () => {
 
     it.each([['в списке есть другие', () => importerList().slice(1)], ['передач не осталось', () => []]])('409: логист забрал передачу целиком (%s) — окна нет, ошибка видна', async (_, rest) => {
       const actor = await openMissing()
-      await actor.click(check('15271-002 · 60 кодов'))
+      await actor.click(check('15271-002'))
       accept.mockRejectedValue(Object.assign(new Error('Логист забрал передачу'), { status: 409 }))
       importerShipments.mockResolvedValue(rest())
       await actor.click(submit())
@@ -1329,7 +1331,7 @@ describe('Приёмка клиента', () => {
     const actor = await openClient('/marking/acceptance?id=12')
     await actor.click(within(details()).getByRole('button', { name: 'Приехало не всё' }))
     const box = within(screen.getByRole('dialog', { name: 'Приехало не всё' }))
-    await actor.click(await box.findByRole('checkbox', { name: '15271-002 · 60 кодов' }))
+    await actor.click(await box.findByRole('checkbox', { name: '15271-002' }))
     api.shipments.mockResolvedValue(decided({ status: 'accepted', items: [item(5, 1, 120, { status: 'accepted', missing: 60, missingBoxes: ['15271-002'], note: 'Не приехала' }), item(5, 2, 60, { status: 'accepted' })] }))
     await actor.click(box.getByRole('button', { name: /^Принять/ }))
     expect(api.boxes).toHaveBeenCalledWith(12)

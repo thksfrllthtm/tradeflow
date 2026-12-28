@@ -405,14 +405,36 @@ table.sheet.mk-table tbody tr > td.mk-band { position: sticky; top: var(--row-he
 .mk-send-cargo.on svg { color: var(--tf-green); }
 .mk-send-cargo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mk-send-cargo small { display: block; color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 400; }
-/* Окна «Приехало не всё» и «Принять накладную»: коробки строки с отметками; у второго — сеткой под отметкой строки, над
-   ними — переключатель накладных. */
-.mk-missing-head { display: flex; margin-bottom: 12px; }
-.mk-missing-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 8px 12px; padding-left: 22px; font-family: var(--tf-num); }
-.mk-missing { display: flex; flex-direction: column; gap: 8px; }
-.mk-missing-error { margin-top: 12px; }
-.mk-missing p { margin: 0; overflow-wrap: anywhere; }
-.mk-missing label { display: flex; align-items: center; gap: 8px; color: var(--tf-text); font-size: var(--fs-md); font-weight: 400; cursor: pointer; }
+/* Окна «Приехало не всё» и «Принять накладную»: таблица коробок (строка — коробка) с поиском и фильтром «Не приехали»;
+   у второго над ней — переключатель накладных. Прокручивается таблица, а не окно: поиск, «Причина» и кнопки всегда видны. */
+.mk-missing-modal .modal-body { display: flex; flex-direction: column; gap: 12px; }
+.mk-missing-modal .modal-body > * { flex: none; }
+.mk-missing-head { display: flex; }
+.mk-missing-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.mk-missing-tools .dir-search { flex: 0 1 300px; }
+/* Не ниже шапки и одной строки: таблица короче не бывает. */
+.mk-missing-modal .mk-missing-wrap { flex: 0 1 auto; min-height: 72px; }
+.mk-missing-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); }
+.mk-missing-table :is(th, td) { height: var(--row-sheet); padding: 0 10px; text-align: left; white-space: nowrap; }
+.mk-missing-table th { position: sticky; top: 0; z-index: var(--z-raised); font-size: var(--fs-sm); }
+/* Доли ширины — чтобы столбцы не прыгали, когда поиск или «Не приехали» меняют строки. */
+.mk-missing-table th:first-child { width: 40px; }
+.mk-missing-table th:nth-child(2) { width: 21%; }
+.mk-missing-table th:nth-child(3) { width: 17%; }
+.mk-missing-table th:nth-child(4) { width: 27%; }
+.mk-missing-table th:nth-child(5) { width: 25%; }
+/* Шестой столбец, а не последний: у строки «Ничего не найдено» ячейка одна, и она по центру. */
+.mk-missing-table :is(th, td):nth-child(6) { padding-right: 16px; text-align: right; }
+.mk-missing-table td:is(:nth-child(2), :nth-child(3), :nth-child(5), :nth-child(6)) { font-family: var(--tf-num); }
+.mk-missing-table tbody tr:last-child > td { border-bottom: 0; }
+/* Рука — только пока строку можно щёлкнуть: не во время запроса и не у строки «Ничего не найдено». */
+.mk-missing-table tbody tr:has(input:enabled) { cursor: pointer; }
+/* Между товарами — линия темнее (нижняя граница строки перед первой коробкой следующего товара); снятая отметка —
+   жёлтая строка, и под курсором тоже. */
+.mk-missing-table tr:has(+ tr.first) > td { border-bottom-color: var(--tf-border-strong); }
+.mk-missing-table tr.gone > td, .mk-missing-table tbody tr.gone:hover > td { background: var(--tf-warn-bg); }
+.mk-missing-reason { display: flex; align-items: center; gap: 12px; }
+.mk-missing-reason input { margin: 0; }
 .mk-marks-note { margin: 0; color: var(--tf-text-2); font-size: var(--fs-md); }
 .mk-marks-note + form { margin-top: 12px; }
 .mk-marks-list { margin: 0; padding-left: 40px; color: var(--tf-text); font-family: var(--tf-mono); font-size: var(--fs-sm); line-height: var(--lh-text); overflow-wrap: anywhere; }

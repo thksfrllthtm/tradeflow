@@ -13512,7 +13512,7 @@ describe('MarkingPage: логистика (cargo)', () => {
   const boxChecks = (id = 5) => within(billDialog(id)).getAllByRole('checkbox') as HTMLInputElement[]
   // Главная кнопка окна: «Принять…» или «Отклонить накладную».
   const submit = (name: string | RegExp = /^(Принять|Отклонить)/, id = 5) => within(billDialog(id)).getByRole('button', { name }) as HTMLButtonElement
-  const note = () => within(billDialog()).getByLabelText('Причина') as HTMLTextAreaElement
+  const note = () => within(billDialog()).getByLabelText('Причина') as HTMLInputElement
   // Щелчок «Принять» на карточке и ожидание коробок (по умолчанию коды коробок не известны: у строки одна отметка).
   async function openAccept(user: Ev, id = 5) {
     await user.click(acceptButton(id)!)
@@ -13693,7 +13693,8 @@ describe('MarkingPage: логистика (cargo)', () => {
       await waitFor(() => expect(cards()).toHaveLength(1))
 
       await openAccept(user, 6)
-      expect(within(billDialog(6)).getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Кеды · A-1 · 36-40', 'Сапоги · A-1 · 36-40'])
+      expect(within(billDialog(6)).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell').slice(1).map((cell) => cell.textContent)))
+        .toEqual([['Вся строка', 'A-1', 'Кеды', '36-40', '2'], ['Вся строка', 'A-1', 'Сапоги', '36-40', '3']])
       await user.click(submit('Принять', 6))
 
       expect(accept.mock.calls).toEqual([[6, [{ fileId: 12, sourceRow: 3, count: 2 }, { fileId: 12, sourceRow: 4, count: 3 }], undefined]])
@@ -14082,7 +14083,7 @@ describe('MarkingPage: логистика (cargo)', () => {
   })
 
   describe('окно приёмки, отмена приёмки, передачи импортёру', () => {
-    // Отметки коробок (у строки — своя, над ними).
+    // Отметки коробок (в шапке таблицы — своя, на все показанные).
     const codeChecks = () => within(billDialog()).getAllByRole('checkbox', { name: /^15272-/ }) as HTMLInputElement[]
     const undoButton = () => screen.queryByRole('button', { name: 'Отменить приёмку накладной № 4' }) as HTMLButtonElement | null
     const recallLabels = () => screen.queryAllByRole('button', { name: /^Вернуть строку \d+ от импортёра$/ }).map((button) => button.getAttribute('aria-label'))
@@ -14104,7 +14105,7 @@ describe('MarkingPage: логистика (cargo)', () => {
     it('окно: все коробки отмечены, причины нет — принять можно; снято всё — «Отклонить накладную»; пустая причина — нельзя; иначе — accept с неприехавшими коробками и причиной', async () => {
       const { user } = await openMissing()
       expect(boxes.mock.calls).toEqual([[5]])
-      expect(codeChecks().map((box) => [box.closest('label')?.textContent, box.checked])).toEqual([['15272-001', true], ['15272-002', true]])
+      expect(codeChecks().map((box) => [box.getAttribute('aria-label'), box.checked])).toEqual([['15272-001', true], ['15272-002', true]])
       expect(submit('Принять 2 коробки').disabled).toBe(false)
       expect(within(billDialog()).queryByLabelText('Причина')).toBeNull()
 
@@ -14463,13 +14464,14 @@ describe('MarkingPage: логистика (cargo)', () => {
 
     await user.click(submit())
     await waitFor(() => expect(file).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(boxChecks(6)).toHaveLength(1))
+    // Отметка в шапке таблицы и строка накладной № 6.
+    await waitFor(() => expect(boxChecks(6)).toHaveLength(2))
     await act(async () => undefined)
 
     const decideButtons = () => [submit(/^Принять/, 6), within(billDialog(6)).getByRole('button', { name: 'Отмена' }) as HTMLButtonElement, ...boxChecks(6)]
-    expect(decideButtons().map((button) => button.disabled)).toEqual([true, true, true])
+    expect(decideButtons().map((button) => button.disabled)).toEqual([true, true, true, true])
     await act(async () => stockDone(mixedStock()))
-    await waitFor(() => expect(decideButtons().map((button) => button.disabled)).toEqual([false, false, false]))
+    await waitFor(() => expect(decideButtons().map((button) => button.disabled)).toEqual([false, false, false, false]))
     expect(accept).toHaveBeenCalledTimes(1)
   })
 
