@@ -9330,12 +9330,17 @@ describe('MarkingPage: проверка программой (ИИ недост�
     data.check = { remarks: [
       { rows: [2], field: 'article', text: 'Артикул повторяется с другим составом' },
       { rows: [3], field: 'totalPairs', text: 'Итого пар не равно коробки × пар в коробке' },
+      // Количество не числом (с 2026-12-28) — замечания по полям, по которым раньше их не было.
+      { rows: [2], field: 'boxes', text: 'Нужно целое число, а записано «одна»' },
+      { rows: [3], field: 'pairsPerBox', text: 'Нужно целое число, а записано «6 шт»' },
     ], checked: 0, ai: { used: [], error: 'ИИ выключен', skipped: 2 } }
     await openFile(data)
 
     const block = remarksRegion()
-    expect(captions(block)).toEqual(['Строка 1 · Артикул', 'Строка 2 · Итого пар'])
-    for (const [caption, text] of [['Строка 1 · Артикул', 'Артикул повторяется с другим составом'], ['Строка 2 · Итого пар', 'Итого пар не равно коробки × пар в коробке']]) {
+    const shown = [['Строка 1 · Артикул', 'Артикул повторяется с другим составом'], ['Строка 2 · Итого пар', 'Итого пар не равно коробки × пар в коробке'],
+      ['Строка 1 · Количество коробок', 'Нужно целое число, а записано «одна»'], ['Строка 2 · Количество пар в одной коробке', 'Нужно целое число, а записано «6 шт»']]
+    expect(captions(block)).toEqual(shown.map(([caption]) => caption))
+    for (const [caption, text] of shown) {
       const item = remarkGroup(caption)
       expect(within(item).getByText(text)).toBeTruthy()
       expect([...item.querySelectorAll('.mk-check-actions button')].map((button) => button.textContent)).toEqual(['Изменить ▾', 'Оставить'])

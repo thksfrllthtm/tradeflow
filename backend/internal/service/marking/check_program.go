@@ -1,6 +1,7 @@
 package marking
 
-// Проверка программой: обязательные поля, значения не из списков сайта, явные противоречия между полями и количества.
+// Проверка программой: обязательные поля, значения не из списков сайта, явные противоречия между полями и количества
+// (в том числе записанные не числом).
 // Без ИИ, работает всегда; тексты — для клиента. Только поля сайта (fieldOrder); ячейки-вопросы пропускаются.
 
 import (
@@ -113,6 +114,17 @@ func programRemarks(rows []Row) []Remark {
 		B, _ := parseCount(value("boxes"))
 		P, _ := parseCount(value("pairsPerBox"))
 		T, _ := parseCount(value("totalPairs"))
+		// Количество не числом («6 пар», «шесть») молча не проходит; итого — ещё и от 1: по нему выдаются коды (codesBlock).
+		for _, field := range []string{"boxes", "pairsPerBox", "totalPairs"} {
+			need := "Нужно целое число"
+			n, ok := parseCount(value(field))
+			if field == "totalPairs" {
+				need, ok = need+" от 1", ok && n >= 1
+			}
+			if filled(field) && !ok {
+				add(field, need+", а записано «"+strings.TrimSpace(value(field))+"»", "")
+			}
+		}
 		if B > 0 && P > 0 && T > 0 && B*P != T {
 			add("totalPairs", fmt.Sprintf("Коробок %d × пар в коробке %d = %d, а итого %d", B, P, B*P, T), "")
 		}

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfirmProvider } from '@/shared/components/ConfirmDialog/ConfirmDialog'
@@ -854,7 +854,7 @@ describe('MarkingListPage', () => {
       expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
     })
 
-    it('у клиента выбран файл — заказ создаётся сразу, без окна клиента; во время загрузки кнопка недоступна и строка статуса; после — заказ сверху списка, выбранный шаг и поиск сброшены', async () => {
+    it('у клиента выбран файл — заказ создаётся сразу, без окна клиента; во время загрузки кнопка недоступна и строка статуса; после — открыт новый заказ, а в списке, куда вернутся, выбранный шаг и поиск сброшены', async () => {
       const asked = summary({ id: 14, name: 'вопросы.xlsx', createdBy: 3, rows: 2, ready: 1 })
       files.mockResolvedValue([asked, ...list()])
       const { user } = await openList({ ...admin, id: 3, role: 'client' })
@@ -881,52 +881,44 @@ describe('MarkingListPage', () => {
       await user.click(chip('Ждут ответа'))
       await user.type(screen.getByRole('searchbox', { name: 'Поиск заказов' }), 'вопросы')
       expect(bodyRows()).toEqual(['вопросы.xlsx'])
-      files.mockResolvedValue([summary({ id: 15, name: 'новый.xlsx', createdBy: 3, parsing: true }), asked, ...list()])
+      expect(listPath()).not.toBe('/marking')
       await act(async () => finish({ id: 15 } as MarkingFile))
 
-      expect(window.location.pathname).toBe('/marking')
-      expect(bodyRows()).toEqual(['новый.xlsx', 'вопросы.xlsx', 'заказ.xlsx', 'Ёлки.xlsx', 'обувь.xlsx', 'старый.xls'])
-      expect(chip('Ждут ответа').getAttribute('aria-pressed')).toBe('false')
-      expect(row('новый.xlsx').querySelector('.mkl-state-col')?.textContent).toBe('Обрабатывается')
-      expect(row('новый.xlsx').querySelector('.mkl-attention-col')?.textContent).toBe('—')
-      expect(screen.getByRole('button', { name: 'Создать заказ' })).toBeTruthy()
+      // Заказ открыт сразу; список заново не запрашивается — его перечитает сама страница списка, когда в неё вернутся.
+      expect(window.location.pathname).toBe('/marking/15')
+      expect(listPath()).toBe('/marking')
+      expect(files).toHaveBeenCalledTimes(1)
     })
 
-    it('администратор: после создания сброшены выбранный шаг, поиск и страница — новый заказ сверху, список «Все» прежний', async () => {
+    it('администратор: после создания открыт новый заказ; в списке, куда вернутся, сброшены выбранный шаг, поиск и страница, список «Все» прежний', async () => {
       files.mockResolvedValue(many(30).map((item) => ({ ...item, ready: 0, waiting: 1 })))
       const { user } = await openList(admin, 'Заказ 30.xlsx')
       await user.click(chip('Ждут ответа'))
       await user.type(screen.getByRole('searchbox', { name: 'Поиск заказов' }), 'заказ')
       await user.click(screen.getByRole('button', { name: '2' }))
       expect(numbers()[0]).toBe('26')
+      expect(listPath()).not.toBe('/marking')
       createFile.mockResolvedValue({ id: 31 } as MarkingFile)
-      files.mockResolvedValue([summary({ id: 31, name: 'новый.xlsx', parsing: true }), ...many(30).map((item) => ({ ...item, ready: 0, waiting: 1 }))])
 
       await user.upload(fileInput(), excel())
       await chooseClient(user)
 
-      expect(await screen.findByRole('link', { name: 'новый.xlsx' })).toBeTruthy()
-      expect([bodyRows()[0], numbers()[0]]).toEqual(['новый.xlsx', '1'])
-      expect(shownText()).toBe('Показано 25 из 31')
-      expect((screen.getByRole('searchbox', { name: 'Поиск заказов' }) as HTMLInputElement).value).toBe('')
-      expect(chip('Ждут ответа').getAttribute('aria-pressed')).toBe('false')
-      expect(scopeSelect()?.value).toBe('all')
+      await waitFor(() => expect(window.location.pathname).toBe('/marking/31'))
+      expect(listPath()).toBe('/marking')
     })
 
-    it('импортёр создал заказ из «Свободных» — открыт список «Мои» с новым заказом', async () => {
+    it('импортёр создал заказ из «Свободных» — открыт новый заказ, вернутся в список «Мои»', async () => {
       const free = summary({ id: 1, name: 'свободен.xlsx', createdBy: 3, sent: 1, free: true })
       files.mockResolvedValue([summary({ id: 2, name: 'свой.xlsx' }), free])
       const { user } = await openList(importer, 'свой.xlsx')
       await chooseScope(user, 'Свободные')
       createFile.mockResolvedValue({ id: 3 } as MarkingFile)
-      files.mockResolvedValue([summary({ id: 3, name: 'новый.xlsx', parsing: true }), summary({ id: 2, name: 'свой.xlsx' }), free])
 
       await user.upload(fileInput(), excel())
       await chooseClient(user)
 
-      expect(await screen.findByRole('link', { name: 'новый.xlsx' })).toBeTruthy()
-      expect(scopeSelect()?.value).toBe('mine')
-      expect(bodyRows()).toEqual(['новый.xlsx', 'свой.xlsx'])
+      await waitFor(() => expect(window.location.pathname).toBe('/marking/3'))
+      expect(listPath()).toBe('/marking?scope=mine')
     })
 
     it('страницу закрыли, пока файл загружался, — ответ ничего не запрашивает и никуда не переводит', async () => {
@@ -964,8 +956,7 @@ describe('MarkingListPage', () => {
       await tick()
       expect(files).toHaveBeenCalledTimes(3)
       files.mockResolvedValue(order(false))
-      createFile.mockResolvedValue({ id: 15 } as MarkingFile)
-      await act(async () => { fireEvent.change(fileInput(), { target: { files: [excel()] } }) })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Повторить' })) })
       expect(screen.queryByRole('alert')).toBeNull()
       expect(state()).toBe('Черновик')
 

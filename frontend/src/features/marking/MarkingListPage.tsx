@@ -108,17 +108,19 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const opened = useRef(false)
   useEffect(() => { opened.current = true; return () => { opened.current = false } }, [])
 
-  // Новый заказ: появляется сверху списка (выбранный шаг, поиск, страница и «Свободные» его бы спрятали — сбрасываются), значения ИИ
-  // подбирает в фоне.
+  // Новый заказ сразу открывается (значения ИИ подбирает в фоне — страница заказа показывает его и пока он обрабатывается). В
+  // списке, куда вернутся («Все заказы», «Назад»), он сверху: выбранный шаг, поиск, страница и «Свободные» его бы спрятали —
+  // сбрасываются.
   async function create(upload: File, clientId?: number, importerId?: number) {
     setPending(null); setUploading(upload.name)
     try {
-      await markingApi.createFile(upload, { clientId, importerId })
+      const created = await markingApi.createFile(upload, { clientId, importerId })
       if (!opened.current) return
       // Список могли сменить, пока файл загружался, — смотрим адрес, а не значение на момент выбора файла.
       const now = new URLSearchParams(window.location.search).get('scope') ?? ''
       setParams({ step: '', q: '', page: '', scope: now === 'free' ? 'mine' : now })
-      await load()
+      rememberList(window.location.search)
+      navigate(paths.marking(created.id))
     } catch (reason) {
       setParseError(errorMessage(reason))
     }
