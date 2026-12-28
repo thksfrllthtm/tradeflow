@@ -1,21 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
-import { Button } from '@/shared/components/Button/Button'
-import { CheckIcon, RestoreIcon, TruckIcon } from '@/shared/components/icons'
+import { Button, IconButton } from '@/shared/components/Button/Button'
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, RestoreIcon, TruckIcon } from '@/shared/components/icons'
 import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
-import { Segmented } from '@/shared/components/Segmented/Segmented'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
+import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { Link } from '@/shared/router/Link'
 import { navigate, pageOf, pageParam, paths, useQueryParams } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { AcceptBillDialog } from './AcceptBillDialog'
 import { importerShipmentsApi } from './importerShipmentsApi'
 import { markingApi } from './markingApi'
-import { CARGO_STAGE_TITLES, CargoOrder, CargoTab, cargoAction, cargoMatches, cargoOrders, cargoStageDetails, cargoStages, cargoState, inCargoTab } from './markingList'
+import { CARGO_STAGE_TITLES, CargoOrder, CargoPlace, cargoAction, cargoGroupPage, cargoGroups, cargoMatches, cargoOrders, cargoPath, cargoRows, cargoStageDetails, cargoStages, cargoStep, cargoStrip, daysText } from './markingList'
 import { PAGE_SIZE, Pager, Stages, createdText, stageTitle } from './MarkingListPage'
 import { SendDialog } from './SendDialog'
 import { Shipment, shipmentsApi } from './shipmentsApi'
@@ -24,15 +24,9 @@ import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 import './MarkingPage.css'
 
-const TABS: { value: CargoTab; label: string; warn?: true }[] = [
-  { value: 'take', label: 'Принять', warn: true }, { value: 'send', label: 'Отправить импортёру', warn: true },
-  { value: 'gone', label: 'Отправлено' }, { value: 'rejected', label: 'Отклонено' }, { value: 'all', label: 'Все' },
-]
-// Пустая вкладка, когда заказы есть.
-const EMPTY: Partial<Record<CargoTab, string>> = {
-  take: 'Всё, что приехало, уже принято', send: 'Нет заказов, готовых к отправке',
-  gone: 'Импортёру пока ничего не отправляли', rejected: 'Отклонённых накладных нет',
-}
+// Группы, свёрнутые при открытии страницы: от логиста там ничего не ждут.
+const CLOSED: CargoPlace[] = ['client', 'rejected']
+const COLUMNS = 12
 // Этапы заказа без файла (все строки отклонены).
 const NO_STAGES = { accepted: 0, acceptedPart: 0, importer: 0, importerPart: 0, circulated: 0, circulatedPart: 0, handed: 0, handedPart: 0 }
 
@@ -49,19 +43,19 @@ function billsText({ bills }: CargoOrder): { text: string; label: string; tip?: 
   return { text, label: `${numbers.length > 1 ? 'накладные' : 'накладная'} ${text}`, tip: more ? all : undefined }
 }
 
-// «Маркировки» логиста: одна строка — один заказ с одной кнопкой следующего действия — «Принять» (AcceptBillDialog) или
-// «Отправить» импортёру (SendDialog).
+// «Маркировки» логиста: полоса «Где товар» (сколько кодов в каждом месте) и заказы группами по этим местам. Строка — один
+// заказ с одной кнопкой следующего действия — «Принять» (AcceptBillDialog) или «Отправить» импортёру (SendDialog);
+// уголок слева раскрывает его путь и строки.
 export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => void }) {
   // null — ещё не пришли.
   const [orders, setOrders] = useState<CargoOrder[] | null>(null)
   const [loadError, setLoadError] = useState('')
-  // Вкладка (?tab=), поиск (?q=) и страница (?page=) — в адресе: переживают обновление страницы. Вкладки в адресе нет
-  // (её ещё не выбирали) — та, что подобрана при первой загрузке (auto).
+  // Место (?place= — сегмент полосы; пусто — все), поиск (?q=) и страница (?page=) — в адресе: переживают обновление страницы.
   const [params, setParams] = useQueryParams()
-  const [auto, setAuto] = useState<CargoTab>('all')
-  const tab = TABS.find(({ value }) => value === params.get('tab'))?.value ?? auto
   const query = params.get('q') ?? ''
-  const page = pageOf(params)
+  // Свёрнутые группы и раскрытые заказы (fileId).
+  const [closed, setClosed] = useState<ReadonlySet<CargoPlace>>(() => new Set(CLOSED))
+  const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set())
   // Заказ, накладные которого принимают (0 — нет), и заказ, который отправляют (строки — на момент открытия окна).
   const [accepting, setAccepting] = useState(0)
   const [sending, setSending] = useState<Pick<CargoOrder, 'fileId' | 'toSend' | 'file'> | null>(null)
@@ -70,17 +64,10 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
 
   // Показывается ответ только последнего запроса; прежний список, пока идёт новый, остаётся.
   const request = useRef(0)
-  const opened = useRef(false)
   function load() {
     const current = ++request.current
     setLoadError('')
-    return loadOrders().then((next) => {
-      if (current !== request.current) return
-      setOrders(next)
-      // Вкладка подбирается один раз — при первой загрузке: первая, где есть что делать.
-      if (!opened.current) setAuto((['take', 'send'] as const).find((value) => next.some((order) => inCargoTab(order, value))) ?? 'all')
-      opened.current = true
-    }, (reason) => { if (current === request.current) setLoadError(errorMessage(reason)) })
+    return loadOrders().then((next) => { if (current === request.current) setOrders(next) }, (reason) => { if (current === request.current) setLoadError(errorMessage(reason)) })
   }
   useEffect(() => {
     void load()
@@ -101,72 +88,108 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
   }
 
   const all = orders ?? []
-  const inTab = all.filter((order) => inCargoTab(order, tab))
-  const visible = inTab.filter((order) => cargoMatches(order, query))
-  const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))
-  // Список стал короче — номер страницы мог выйти за край: показываем последнюю.
-  const current = Math.min(page, pages)
-  const offset = (current - 1) * PAGE_SIZE
-  const shown = visible.slice(offset, offset + PAGE_SIZE)
   const now = new Date()
+  const strip = cargoStrip(all, now)
+  const place = strip.find((one) => one.place === params.get('place'))?.place
+  // Место — заказы с кодами в нём (как считает полоса), а не одна группа: заказ со склада, ждущий приёмки остальных строк, тоже здесь.
+  const visible = all.filter((order) => (!place || order.at[place] > 0) && cargoMatches(order, query))
+  // Выбрано место или идёт поиск — группы раскрыты все: найденное не должно прятаться в свёрнутой.
+  const allOpen = place !== undefined || query.trim() !== ''
+  const list = cargoGroups(visible, allOpen ? new Set() : closed, pageOf(params), PAGE_SIZE)
+  // Заголовок группы после щелчка остаётся перед глазами: открывается страница, где он теперь стоит.
+  function toggleGroup(group: CargoPlace) {
+    const next = toggled(closed, group)
+    setClosed(next)
+    setParams({ page: pageParam(cargoGroupPage(visible, next, group, PAGE_SIZE)) })
+  }
   const next = all.find((order) => order.fileId === toast?.fileId && order.waiting === 0 && order.toSend.length > 0)
 
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="marking" onLogout={onLogout} />
     <section className="directory-page mkl-page">
-      <PageHead title="Маркировки" />
+      <PageHead title="Маркировки" actions={orders && <SearchField className="mkl-head-search" value={query} onChange={(value) => setParams({ q: value, page: '' })} label="Поиск заказов" placeholder="Клиент, накладная или коробка" />} />
       {loadError && <Alert action={<Button variant="secondary" size="sm" icon={<RestoreIcon size={14} />} onClick={() => void load()}>Повторить</Button>}>{loadError}</Alert>}
       {!orders ? !loadError && <p className="loading-text">Загружаем…</p>
         : <section className="card mkl-card" aria-label="Заказы">
-          <div className="mkl-card-head">
-            <Segmented role="radiogroup" label="Заказы" className="mkl-bill-tabs" value={tab} onChange={(value) => setParams({ tab: value, page: '' })} options={TABS.map(({ value, label, warn }) => {
-              const count = all.filter((order) => inCargoTab(order, value)).length
-              return { value, label, count, countTone: warn && count > 0 ? 'warn' : undefined }
-            })} />
-            <SearchField className="mkl-search" value={query} onChange={(value) => setParams({ q: value, page: '' })} label="Поиск заказов" placeholder="Клиент, накладная или коробка" />
+          <div className="mkl-places" role="group" aria-label="Где товар">
+            {strip.map((one, index) => <button key={one.place} type="button" className={one.mine ? 'mkl-place mine' : 'mkl-place'} aria-pressed={one.place === place}
+              onClick={() => setParams({ place: one.place === place ? '' : one.place, page: '' })}>
+              <span className="mkl-place-text">
+                <span className="mkl-place-title">{one.title}</span>
+                <span className="mkl-place-codes"><b>{formatRuNumber(one.codes)}</b> {one.unit}</span>
+                <span className={one.tone ? `mkl-place-sub ${one.tone}` : 'mkl-place-sub'}>{one.sub}</span>
+              </span>
+              {index < strip.length - 1 && <ChevronRightIcon />}
+            </button>)}
           </div>
           <div className="dir-table-wrap">
-            <table className={`sheet dir-table tall mkl-table mkl-bills${shown.some((order) => cargoAction(order, tab)) ? ' mkl-bills-pin' : ''} mkl-cargo`}>
+            <table className={`sheet dir-table tall mkl-table mkl-bills${list.groups.some((group) => group.orders.some(cargoAction)) ? ' mkl-bills-pin' : ''} mkl-cargo`}>
               <thead><tr>
+                <th className="mkl-open-col" aria-label="Строки заказа" />
                 <th className="mkl-num-col">№</th>
                 <th className="mkl-client-col">Клиент</th>
                 <th className="mkl-file-col">Накладная</th>
+                <th className="mkl-codes-col">Кодов</th>
+                <th className="mkl-importer-col">Импортёр</th>
                 {CARGO_STAGE_TITLES.map((title) => <th key={title} className="mkl-stage-col">{stageTitle(title)}</th>)}
-                <th className="mkl-state-col">Статус</th>
+                <th className="mkl-step-col">На этом шаге</th>
                 <th className="mkl-accept-col" aria-label="Действие" />
               </tr></thead>
               <tbody>
-                {shown.length === 0 ? <EmptyRow colSpan={9}>{all.length === 0 ? 'Передач от клиентов пока нет' : inTab.length === 0 ? EMPTY[tab] : undefined}</EmptyRow>
-                  : shown.map((order, index) => {
-                    // Заказ, где отклонено всё, сервер логисту не открывает — вместо него подробности накладной.
-                    const href = order.file ? paths.marking(order.fileId) : paths.acceptance({ id: order.bills[0].id })
-                    const bills = billsText(order)
-                    const stages = { ...NO_STAGES, ...order.file, rows: order.rows }
-                    const state = cargoState(order, tab)
-                    const action = cargoAction(order, tab)
-                    return <tr key={order.fileId} onClick={() => navigate(href)}>
-                      <td className="mkl-num-col">{offset + index + 1}</td>
-                      <td className="mkl-client-col">{order.client ? <span className="mkl-client">{order.client}</span> : <span className="dir-none">—</span>}</td>
-                      <td className="mkl-file-col">
-                        <Link className="mkl-name" href={href} data-tip={bills.tip} onClick={(event) => event.stopPropagation()}>{bills.text}</Link>
-                        {order.senders.length > 0 && <span className="mkl-sub">от {order.senders.join(', ')}</span>}
-                        <span className="mkl-sub">{rowsText(order.rows)} · {createdText(order.createdAt, now)}</span>
-                      </td>
-                      <Stages stages={cargoStages(stages)} details={cargoStageDetails(stages)} mine={action === 'take' ? [0] : action === 'send' ? [1] : undefined} />
-                      <td className="mkl-state-col"><span className={`badge ${state.tone}`}>{state.label}</span></td>
-                      {/* Щелчок по кнопке и рядом с ней не открывает заказ. */}
-                      <td className="mkl-accept-col" onClick={(event) => event.stopPropagation()}>
-                        {action === 'take' && <Button size="sm" icon={<CheckIcon size={14} />} aria-label={`Принять заказ: ${bills.label}`} onClick={() => openAccept(order.fileId)}>Принять</Button>}
-                        {action === 'send' && <Button size="sm" icon={<TruckIcon size={14} />} aria-label={`Отправить заказ: ${bills.label}`} onClick={() => openSend(order)}>Отправить</Button>}
-                      </td>
-                    </tr>
-                  })}
+                {list.total === 0 ? <EmptyRow colSpan={COLUMNS}>{all.length === 0 ? 'Передач от клиентов пока нет' : query.trim() ? undefined : 'Здесь заказов нет'}</EmptyRow>
+                  : list.groups.map((group) => <Fragment key={group.place}>
+                    <tr className="mkl-group"><td colSpan={COLUMNS}>
+                      {/* Группы раскрыты поиском или выбранным местом — сворачивать нечего: кнопка — просто заголовок. */}
+                      <button type="button" aria-expanded={group.open} disabled={allOpen} onClick={() => toggleGroup(group.place)}>
+                        {!allOpen && (group.open ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />)}{group.title}
+                      </button>
+                      <span className={group.place === 'take' || group.place === 'stock' ? 'count warn' : 'count'}>{group.count}</span>
+                    </td></tr>
+                    {group.orders.map((order, index) => {
+                      // Заказ, где отклонено всё, сервер логисту не открывает — вместо него подробности накладной.
+                      const href = order.file ? paths.marking(order.fileId) : paths.acceptance({ id: order.bills[0].id })
+                      const bills = billsText(order)
+                      const stages = { ...NO_STAGES, ...order.file, rows: order.rows }
+                      const step = cargoStep(order, now)
+                      const action = cargoAction(order)
+                      const open = opened.has(order.fileId)
+                      return <Fragment key={order.fileId}>
+                        <tr onClick={() => navigate(href)}>
+                          {/* Щелчок по уголку, кнопке действия и рядом с ними не открывает заказ. */}
+                          <td className="mkl-open-col" onClick={(event) => event.stopPropagation()}>
+                            <IconButton size="sm" tone="ghost" label={`Строки заказа: ${bills.label}`} aria-expanded={open} onClick={() => setOpened(toggled(opened, order.fileId))}>
+                              {open ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}
+                            </IconButton>
+                          </td>
+                          <td className="mkl-num-col">{group.from + index}</td>
+                          <td className="mkl-client-col">{order.client ? <span className="mkl-client">{order.client}</span> : <span className="dir-none">—</span>}</td>
+                          <td className="mkl-file-col">
+                            <Link className="mkl-name" href={href} data-tip={bills.tip} onClick={(event) => event.stopPropagation()}>{bills.text}</Link>
+                            {order.senders.length > 0 && <span className="mkl-sub">от {order.senders.join(', ')}</span>}
+                            <span className="mkl-sub">{rowsText(order.rows)} · {createdText(order.createdAt, now)}</span>
+                          </td>
+                          <td className="mkl-codes-col">{formatRuNumber(order.codes)}</td>
+                          <td className="mkl-importer-col">{order.importers.length > 0 ? <span className="mkl-client">{order.importers.join(', ')}</span> : <span className="dir-none">—</span>}</td>
+                          <Stages stages={cargoStages(stages)} details={cargoStageDetails(stages)} mine={action === 'take' ? [0] : action === 'send' ? [1] : undefined} />
+                          <td className="mkl-step-col">
+                            {step.days !== null && <b className={step.slow ? 'mkl-days slow' : 'mkl-days'}>{daysText(step.days)}</b>}
+                            <span className={step.tone ? `mkl-step-note ${step.tone}` : 'mkl-step-note'}>{step.note}</span>
+                          </td>
+                          <td className="mkl-accept-col" onClick={(event) => event.stopPropagation()}>
+                            {action === 'take' && <Button variant="secondary" size="sm" className="mkl-act" icon={<CheckIcon size={14} />} aria-label={`Принять заказ: ${bills.label}`} onClick={() => openAccept(order.fileId)}>Принять</Button>}
+                            {action === 'send' && <Button variant="secondary" size="sm" className="mkl-act" icon={<TruckIcon size={14} />} aria-label={`Отправить заказ: ${bills.label}`} onClick={() => openSend(order)}>Отправить</Button>}
+                          </td>
+                        </tr>
+                        {open && <tr className="mkl-details"><td colSpan={COLUMNS}><OrderDetails order={order} href={href} label={bills.label} now={now} /></td></tr>}
+                      </Fragment>
+                    })}
+                  </Fragment>)}
               </tbody>
             </table>
           </div>
           <div className="mkl-foot">
-            <span className="mkl-shown">Показано <b>{shown.length}</b> из {visible.length}</span>
-            <Pager page={current} pages={pages} onPage={(next) => setParams({ page: pageParam(next) })} />
+            <span className="mkl-shown">Показано <b>{list.shown}</b> из {list.total}</span>
+            <Pager page={list.page} pages={list.pages} onPage={(next) => setParams({ page: pageParam(next) })} />
           </div>
         </section>}
     </section>
@@ -176,4 +199,56 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
       onClose={() => setSending(null)} onSent={() => void sent()} onStale={() => void load()} />}
     {toast && <Toast tone={toast.tone} onClose={() => setToast(null)} action={next && { label: 'Отправить импортёру', onClick: () => openSend(next) }}>{toast.text}</Toast>}
   </main>
+}
+
+// Набор без значения, если оно в нём было, иначе — с ним.
+function toggled<T>(set: ReadonlySet<T>, value: T): Set<T> {
+  const next = new Set(set)
+  if (!next.delete(value)) next.add(value)
+  return next
+}
+
+// Раскрытый заказ: его путь и строки — где коды каждой сейчас и с какого числа.
+function OrderDetails({ order, href, label, now }: { order: CargoOrder; href: string; label: string; now: Date }) {
+  return <>
+    <div className="mkl-path">
+      <b>Путь заказа</b>
+      <ol aria-label="Путь заказа">
+        {cargoPath(order).map((step, index) => <li key={step.label}>
+          {index > 0 && <ChevronRightIcon size={12} />}
+          <span className={step.tone ? `chip ${step.tone}` : 'chip'}>{step.label}{step.at && <time dateTime={step.at}>{createdText(step.at, now)}</time>}</span>
+        </li>)}
+      </ol>
+      <Link href={href}>Открыть заказ</Link>
+    </div>
+    <div className="mkl-lines">
+      <table aria-label={`Строки заказа: ${label}`}>
+        <thead><tr>
+          <th className="mkl-line-num">№</th>
+          <th className="mkl-line-article">Артикул</th>
+          <th>Товар</th>
+          <th className="mkl-line-box">Коробка</th>
+          <th className="mkl-line-codes">Кодов</th>
+          <th className="mkl-line-where">Где сейчас</th>
+          <th className="mkl-line-since">С какого числа</th>
+        </tr></thead>
+        <tbody>
+          {cargoRows(order).map((row, index) => <tr key={row.sourceRow}>
+            <td className="mkl-line-num">{index + 1}</td>
+            <td className="mkl-line-article">{row.article || <span className="dir-none">—</span>}</td>
+            <td>{row.name || <span className="dir-none">—</span>}{row.sizes && <span className="mkl-sub">{row.sizes}</span>}</td>
+            <td className="mkl-line-box">{row.boxCode || <span className="dir-none">—</span>}</td>
+            <td className="mkl-line-codes">{formatRuNumber(row.codes)}</td>
+            <td className="mkl-line-where">
+              {row.parts.length === 0 ? <span className="dir-none">—</span> : row.parts.map((part) => <div key={part.label}>
+                <span className={`badge ${part.tone}`}>{part.label}{row.parts.length > 1 && `: ${formatRuNumber(part.count)}`}</span>
+                {part.note && <span className={part.tone === 'error' ? 'mkl-step-note error' : 'mkl-step-note'}>{part.note}</span>}
+              </div>)}
+            </td>
+            <td className="mkl-line-since">{row.since ? createdText(row.since, now) : <span className="dir-none">—</span>}</td>
+          </tr>)}
+        </tbody>
+      </table>
+    </div>
+  </>
 }

@@ -94,14 +94,11 @@
 /* Списки накладных — «Приёмка» (AcceptancePage, .mkl-inbox) и заказы логиста (CargoOrders, .mkl-cargo): та же таблица,
    столбцов меньше — прокрутка вбок только на узком экране. */
 .mkl-bills { min-width: 860px; }
-/* На телефоне вкладки логиста переносятся: обрезанное карточкой «Отклонено» было бы не нажать. */
-.mkl-bill-tabs { flex-shrink: 1; flex-wrap: wrap; }
 .mkl-bills .mkl-num-col { width: 56px; }
 .mkl-bills .mkl-codes-col { width: 80px; font-family: var(--tf-num); text-align: center; }
 .mkl-bills .mkl-stage-col { width: 88px; padding-inline: 8px; }
 /* position — текст для диктора (.sr-only) обрезается прокруткой таблицы, а не растягивает документ. */
-.mkl-bills .mkl-state-col { position: relative; width: 208px; }
-.mkl-bills .mkl-accept-col { width: 124px; padding-inline: 8px; text-align: center; cursor: default; }
+.mkl-bills .mkl-state-col { position: relative; }
 /* «Приёмка»: кнопок в строках нет — шаг делают в накладной. «Статус» — слева, шире: плашка и под ней пояснение (причина
    отказа, что вернул клиент, чей клиент) не больше двух строк; последний столбец — стрелка «строка открывает накладную»,
    темнеет под курсором. У импортёра три этапа — таблица шире. */
@@ -113,21 +110,93 @@
 .mkl-go-col .icon { vertical-align: middle; }
 .mkl-table tr:hover > .mkl-go-col { color: var(--tf-text); }
 .mkl-bills-steps { min-width: 1000px; }
-/* Заказы логиста прокручиваются вбок (min-width 860px и поля страницы) — столбец с кнопкой закреплён справа, пока на странице
-   есть хоть одна (.mkl-bills-pin). Фон при наведении — общий (sheet.css), он сильнее. */
-@media (max-width: 910px) {
+
+/* Список логиста (CargoOrders). Полоса «Где товар» — пять мест в одну линию; линии между ними — фон полосы в просветах, и
+   когда на узком экране места переносятся; жёлтые (.mine) — ход логиста, нажатое — с зелёной чертой снизу. */
+.mkl-head-search { width: 320px; }
+@media (max-width: 560px) { .mkl-head-search { width: 100%; } }
+.mkl-places { display: flex; flex: none; flex-wrap: wrap; gap: 1px; border-bottom: 1px solid var(--tf-border); background: var(--tf-border-inner); }
+.mkl-place { display: flex; flex: 1 1 200px; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 10px 14px 10px 16px; border: 0; border-radius: 0; background: var(--tf-card); color: var(--tf-text); font-weight: 400; text-align: left; white-space: normal; }
+.mkl-place:hover:not(:disabled) { background: var(--xl-hover); }
+.mkl-place.mine, .mkl-place.mine:hover:not(:disabled) { background: var(--tf-warn-bg); }
+.mkl-place[aria-pressed="true"] { box-shadow: inset 0 -3px var(--tf-green); }
+.mkl-place[aria-pressed="true"]:not(.mine), .mkl-place[aria-pressed="true"]:not(.mine):hover { background: var(--tf-green-soft); }
+/* Карточка обрезает содержимое по краю — рамка фокуса внутри. */
+.mkl-places .mkl-place:focus-visible { outline-offset: -2px; }
+.mkl-place > .icon { flex: none; color: var(--tf-border-strong); }
+.mkl-place-text { display: grid; gap: 1px; min-width: 0; }
+.mkl-place-title { color: var(--tf-text-2); font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-xs); }
+.mkl-place.mine .mkl-place-title, .mkl-place-sub.warn { color: var(--tf-warn-text); }
+.mkl-place-codes { color: var(--tf-muted); font-size: var(--fs-sm); }
+.mkl-place-codes b { color: var(--tf-text); font-family: var(--tf-num); font-size: var(--fs-2xl); font-weight: 600; line-height: 28px; }
+.mkl-place-sub { color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); }
+
+/* Таблица логиста: «Накладная» — остаток, без прокрутки вбок помещается от 1220px (min-width и поля страницы). */
+.mkl-cargo { min-width: 1150px; }
+.mkl-cargo .mkl-open-col { width: 40px; padding-inline: 4px; text-align: center; cursor: default; }
+.mkl-open-col [aria-expanded="true"] { background: var(--tf-green-soft); }
+.mkl-cargo .mkl-num-col { width: 44px; }
+.mkl-cargo .mkl-client-col { width: clamp(110px, 10vw, 180px); }
+.mkl-cargo .mkl-codes-col { width: 84px; font-weight: 600; text-align: right; white-space: nowrap; }
+.mkl-cargo .mkl-importer-col { width: clamp(116px, 11vw, 190px); }
+.mkl-cargo .mkl-stage-col { width: 76px; padding-inline: 4px; }
+.mkl-cargo .mkl-step-col { width: clamp(160px, 14.5vw, 220px); }
+.mkl-cargo .mkl-accept-col { width: 130px; padding-inline: 8px; text-align: center; cursor: default; }
+.mkl-days { display: block; font-weight: 600; }
+.mkl-days.slow { color: var(--tf-warn-text); }
+.mkl-step-note { display: block; color: var(--tf-muted); font-size: var(--fs-xs); line-height: var(--lh-xs); overflow-wrap: anywhere; }
+.mkl-step-note.error { color: var(--tf-error); }
+/* Действие строки — светлая кнопка: рамка и текст зелёные. */
+.mkl-act.secondary { border-color: var(--tf-green); background: transparent; color: var(--tf-green); }
+.mkl-act.secondary:hover:not(:disabled) { border-color: var(--tf-green); background: var(--tf-green-soft); }
+
+/* Заголовок группы и раскрытый заказ — строки на всю ширину с фоном шапки таблицы, и под курсором: селектор сильнее sheet.css. */
+.mkl-table.mkl-cargo tr:is(.mkl-group, .mkl-details) > td { background: var(--xl-head); cursor: default; }
+.mkl-table.mkl-cargo .mkl-group > td { height: auto; padding-block: 7px; font-size: var(--fs-sm); }
+.mkl-group :is(button, .count) { vertical-align: middle; }
+.mkl-group button { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; padding: 0; border: 0; background: none; color: var(--tf-text); font-size: inherit; }
+.mkl-group button:hover:not(:disabled) { background: none; color: var(--tf-green); }
+.mkl-group button:disabled { opacity: 1; cursor: default; }
+.mkl-table.mkl-cargo .mkl-details > td { padding: 12px 16px 16px 48px; }
+.mkl-path { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin-bottom: 10px; font-size: var(--fs-sm); }
+.mkl-path b { font-weight: 600; }
+.mkl-path ol { display: flex; flex: 1 1 320px; flex-wrap: wrap; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }
+.mkl-path li { display: inline-flex; align-items: center; gap: 8px; }
+.mkl-path li > .icon { color: var(--tf-border-strong); }
+.mkl-path .chip { min-height: 24px; padding-inline: 10px; font-size: var(--fs-xs); font-weight: 600; }
+.mkl-path .chip:not(.warn, .error) { border-color: var(--tf-border); background: var(--tf-card); color: var(--tf-text); }
+.mkl-path time { font-weight: 400; }
+.mkl-path .chip:not(.warn, .error) time { color: var(--tf-muted); }
+.mkl-path a { margin-left: auto; color: var(--tf-green); font-weight: 600; text-decoration: none; }
+.mkl-path a:hover { text-decoration: underline; }
+/* Строки раскрытого заказа — таблица внутри таблицы: селекторы сильнее правил внешней (закреплённая шапка, высота строк,
+   фон под курсором, последняя строка без линии). */
+.mkl-lines { overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); }
+.mkl-lines table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: var(--fs-sm); }
+.mkl-table.mkl-cargo .mkl-lines th { position: static; height: auto; padding: 6px 12px; font-size: var(--fs-xs); line-height: var(--lh-xs); }
+.mkl-table.mkl-cargo .mkl-lines td { height: auto; padding: 7px 12px; border-bottom: 1px solid var(--xl-grid); background: var(--tf-card); overflow-wrap: anywhere; cursor: default; }
+.mkl-table.mkl-cargo .mkl-lines tr:last-child > td { border-bottom: 0; }
+.mkl-table.mkl-cargo .mkl-lines .mkl-line-num { width: 48px; padding-inline: 4px; color: var(--tf-muted); text-align: center; }
+.mkl-lines .mkl-line-article { width: 13%; }
+.mkl-lines .mkl-line-box { width: 11%; }
+.mkl-lines td:is(.mkl-line-article, .mkl-line-box) { font-family: var(--tf-num); }
+.mkl-lines td:is(.mkl-line-article, .mkl-line-codes) { font-weight: 600; }
+.mkl-table .mkl-lines .mkl-line-codes { width: 84px; font-family: var(--tf-num); text-align: right; white-space: nowrap; }
+.mkl-lines .mkl-line-where { width: 32%; }
+.mkl-line-where > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.mkl-line-where > div + div { margin-top: 4px; }
+.mkl-lines .mkl-line-since { width: 132px; }
+.mkl-lines td.mkl-line-since { color: var(--tf-muted); white-space: nowrap; }
+
+/* На узком экране таблица прокручивается вбок — столбец с кнопкой закреплён справа, пока на странице есть хоть одна
+   (.mkl-bills-pin). Фон при наведении — общий (sheet.css), он сильнее. */
+@media (max-width: 1220px) {
   .mkl-bills-pin .mkl-accept-col { position: sticky; right: 0; box-shadow: -1px 0 var(--xl-grid); }
   .mkl-bills-pin td.mkl-accept-col { z-index: 1; background: var(--tf-card); }
 }
-/* Список логиста (CargoOrders): четыре этапа — таблица шире, столбец действия закрепляется раньше (1080px и поля страницы). */
-.mkl-cargo { min-width: 1080px; }
-@media (max-width: 1130px) {
-  :where(.mkl-cargo).mkl-bills-pin .mkl-accept-col { position: sticky; right: 0; box-shadow: -1px 0 var(--xl-grid); }
-  :where(.mkl-cargo).mkl-bills-pin td.mkl-accept-col { z-index: 1; background: var(--tf-card); }
-}
 @media (max-width: 760px) {
-  .mkl-bills .mkl-accept-col { width: 108px; padding-inline: 4px; }
-  .mkl-accept-col button { padding-inline: 4px; }
+  .mkl-cargo .mkl-accept-col { width: 108px; padding-inline: 4px; }
+  .mkl-accept-col .mkl-act { padding-inline: 4px; }
 }
 
 /* Подвал: «Показано X из Y», страницы справа. */

@@ -7,8 +7,12 @@ import type { BillRows, RowBoxes, SendError, ShipmentInput, ShipmentItem, Shipme
 export type ReturnedCodes = { boxes: string[] | null; count: number; note: string; bySystem: boolean; at: string; importerName?: string }
 // Строка склада карго — одна строка заказа (fileId, sourceRow) клиента clientName с кодами в принятых карго передачах:
 // atCargo — кодов у карго, sent — отправлено импортёру и ждёт приёмки, accepted — принято импортёром; sentTo и acceptedBy —
-// имена этих импортёров (у старого сервера полей нет). Порядок задаёт сервер.
-export type CargoStockRow = { fileId: number; fileName: string; fileCreatedAt: string; clientName: string; sourceRow: number; name: string; article: string; sizes: string; atCargo: number; sent: number; accepted: number; sentTo?: string; acceptedBy?: string; returned?: ReturnedCodes }
+// имена этих импортёров; circulated — из accepted введено в оборот (и переданные клиенту), handed — из circulated у клиента;
+// sentAt — когда отправлены импортёру коды, что ждут его или приняты им (последняя отправка), sentSince — с какого времени
+// ждут коды sent (самая ранняя ещё не принятая), acceptedAt — когда он принял, circulatedAt и handedAt — когда введены в
+// оборот и оказались у клиента. У старого сервера необязательных полей нет: 0 и нет даты. Порядок
+// задаёт сервер.
+export type CargoStockRow = { fileId: number; fileName: string; fileCreatedAt: string; clientName: string; sourceRow: number; name: string; article: string; sizes: string; atCargo: number; sent: number; accepted: number; sentTo?: string; acceptedBy?: string; circulated?: number; handed?: number; sentAt?: string; sentSince?: string; acceptedAt?: string; circulatedAt?: string; handedAt?: string; returned?: ReturnedCodes }
 export type Importer = { id: number; name: string }
 // Строка передачи, приехавшая не вся: boxes — неприехавшие коробки, пусто — не приехала вся строка.
 export type MissingRow = { fileId: number; sourceRow: number; boxes: string[] }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CargoStockRow } from './importerShipmentsApi'
 import { MarkingFileSummary, MarkingRow } from './markingApi'
-import { CARGO_STAGE_TITLES, cargoAction, cargoMatches, cargoOrders, cargoStageDetails, cargoStages, cargoState, hasStep, inCargoTab, marksReady, orderAttention, orderBadge, orderInScope, orderMatches, orderNotes, orderStages, orderStatus, orderSteps, pageOrder, scopeCounts, stageDetails, stepStages, turnSteps, waitingRows } from './markingList'
+import { CARGO_STAGE_TITLES, CargoOrder, CargoPlace, cargoAction, cargoGroupPage, cargoGroups, cargoMatches, cargoOrders, cargoPath, cargoPlace, cargoRows, cargoStageDetails, cargoStages, cargoStep, cargoStrip, daysText, hasStep, marksReady, orderAttention, orderBadge, orderInScope, orderMatches, orderNotes, orderStages, orderStatus, orderSteps, pageOrder, scopeCounts, stageDetails, stepStages, turnSteps, waitingRows } from './markingList'
 import { Shipment, ShipmentItem } from './shipmentsApi'
 import { Role } from '@/shared/types/user'
 
@@ -660,18 +660,30 @@ describe('orderInScope и scopeCounts', () => {
   })
 })
 
-describe('cargoOrders: заказы логиста', () => {
-  const line = (fileId: number, sourceRow: number, status: ShipmentItem['status'], extra: Partial<ShipmentItem> = {}): ShipmentItem =>
-    ({ fileId, fileName: `заказ ${fileId}.xlsx`, sourceRow, name: 'Ботинки', article: `A-${fileId}${sourceRow}`, sizes: '36-1', count: 8, status, ...extra })
-  const bill = (id: number, day: number, clientName: string, items: ShipmentItem[]): Shipment => ({
-    id, status: 'sent', note: '', clientId: 1, clientName, cargoId: 7, cargoName: 'Карго', cargoDeleted: false, rejectedBySystem: false, codeCount: 8 * items.length,
-    createdAt: `2026-12-${day}T10:00:00Z`, decidedAt: null, items,
-  })
-  const stock = (fileId: number, sourceRow: number, extra: Partial<CargoStockRow>): CargoStockRow => ({
-    fileId, fileName: '', fileCreatedAt: '', clientName: '', sourceRow, name: '', article: '', sizes: '', atCargo: 0, sent: 0, accepted: 0, ...extra,
-  })
-  const returned = { boxes: null, count: 3, note: 'Не та модель', bySystem: false, at: '' }
+// Заказы логиста: позиция накладной, накладная (день — декабря 2026) и строка склада. Время — местное (без Z): дни считаются по
+// местному календарю.
+const line = (fileId: number, sourceRow: number, status: ShipmentItem['status'], extra: Partial<ShipmentItem> = {}): ShipmentItem =>
+  ({ fileId, fileName: `заказ ${fileId}.xlsx`, sourceRow, name: 'Ботинки', article: `A-${fileId}${sourceRow}`, sizes: '36-1', count: 8, status, ...extra })
+const bill = (id: number, day: number, clientName: string, items: ShipmentItem[], extra: Partial<Shipment> = {}): Shipment => ({
+  id, status: 'sent', note: '', clientId: 1, clientName, cargoId: 7, cargoName: 'Карго', cargoDeleted: false, rejectedBySystem: false, codeCount: 8 * items.length,
+  createdAt: on(day), decidedAt: null, items, ...extra,
+})
+const stock = (fileId: number, sourceRow: number, extra: Partial<CargoStockRow>): CargoStockRow => ({
+  fileId, fileName: '', fileCreatedAt: '', clientName: '', sourceRow, name: '', article: '', sizes: '', atCargo: 0, sent: 0, accepted: 0, ...extra,
+})
+const on = (day: number, time = '10:00') => `2026-12-${day}T${time}:00`
+const returned = { boxes: null, count: 3, note: 'Не та модель', bySystem: false, at: on(20) }
+// «Сейчас» — утро 22 декабря.
+const NOW = new Date(2026, 11, 22, 9)
+// Заказ 1 с одной накладной от 19 декабря.
+const cargoOrder = (rows: number, items: ShipmentItem[], stocks: CargoStockRow[] = [], file: Partial<MarkingFileSummary> = {}) =>
+  cargoOrders([item({ rows, ...file })], [bill(12, 19, 'Alina', items)], stocks)[0]
+// Заказ из одной строки (8 кодов) целиком в этом месте; since — с какого дня он в пути.
+const placed = (fileId: number, place: CargoPlace, since = 22): CargoOrder => cargoOrders(place === 'rejected' ? [] : [item({ id: fileId, rows: 1 })],
+  [bill(fileId, 19, 'Alina', [line(fileId, 1, place === 'take' ? 'sent' : place === 'rejected' ? 'rejected' : 'accepted')])],
+  { take: [], stock: [stock(fileId, 1, { atCargo: 8 })], way: [stock(fileId, 1, { sent: 8, sentAt: on(since), sentSince: on(since) })], importer: [stock(fileId, 1, { accepted: 8 })], client: [stock(fileId, 1, { accepted: 8, circulated: 8, handed: 8 })], rejected: [] }[place])[0]
 
+describe('cargoOrders: заказы логиста', () => {
   it('ждущие приёмки — первыми, дальше как у сервера; в накладных заказа — только его строки', () => {
     const orders = cargoOrders([item({ id: 3 }), item({ id: 2 }), item({ id: 1 })],
       [bill(12, 12, 'Alina', [line(1, 1, 'sent'), line(2, 1, 'accepted')]), bill(11, 11, 'Alina', [line(3, 1, 'accepted')])], [])
@@ -681,7 +693,7 @@ describe('cargoOrders: заказы логиста', () => {
 
   it('строку отклонили и прислали снова — не отклонена; последней накладной отклонена — отклонена', () => {
     const resent = (status: ShipmentItem['status']) => cargoOrders([item({ rows: 1 })], [bill(12, 12, 'Alina', [line(1, 1, status)]), bill(11, 11, 'Alina', [line(1, 1, 'rejected')])], [])[0]
-    expect([resent('sent'), resent('accepted'), resent('rejected')].map((order) => [order.waiting, order.rejected])).toEqual([[1, 0], [0, 0], [0, 1]])
+    expect([resent('sent'), resent('accepted'), resent('rejected')].map((order) => [order.waiting, order.rejected, cargoPlace(order)])).toEqual([[1, 0, 'take'], [0, 0, 'stock'], [0, 1, 'rejected']])
     // Дослали в более раннюю накладную, которая ещё ждёт.
     expect(cargoOrders([item()], [bill(12, 12, 'Alina', [line(1, 1, 'rejected')]), bill(11, 11, 'Alina', [line(1, 1, 'sent')])], [])[0]).toMatchObject({ waiting: 1, rejected: 0 })
   })
@@ -691,71 +703,307 @@ describe('cargoOrders: заказы логиста', () => {
       .toMatchObject({ client: 'Волкова', senders: ['KNR'] })
   })
 
-  it('отклонено всё — заказа в списке сервера нет, он собран из накладной; клиент — orderClient, без него — отправитель', () => {
-    const [order] = cargoOrders([], [bill(12, 12, 'KNR', [line(5, 1, 'rejected', { orderClient: 'Ким' }), line(5, 2, 'rejected')])], [])
-    expect(order).toMatchObject({ fileId: 5, name: 'заказ 5.xlsx', client: 'Ким', senders: ['KNR'], rows: 2, rejected: 2, file: undefined })
-    expect(cargoState(order, 'all')).toEqual({ tone: 'error', label: 'Отклонено' })
-    expect(cargoAction(order, 'all')).toBeNull()
+  it('отклонено всё — заказа в списке сервера нет, он собран из накладной; клиент — orderClient, без него — отправитель; кодов — в отклонённых строках', () => {
+    const [order] = cargoOrders([], [bill(12, 12, 'KNR', [line(5, 1, 'rejected', { orderClient: 'Ким' }), line(5, 2, 'rejected', { count: 5 })])], [])
+    expect(order).toMatchObject({ fileId: 5, name: 'заказ 5.xlsx', client: 'Ким', senders: ['KNR'], rows: 2, rejected: 2, file: undefined, codes: 13 })
+    expect(order.at).toEqual({ take: 0, stock: 0, way: 0, importer: 0, client: 0 })
+    expect([cargoPlace(order), cargoAction(order)]).toEqual(['rejected', null])
     expect(cargoOrders([], [bill(12, 12, 'KNR', [line(5, 1, 'rejected')])], [])[0]).toMatchObject({ client: 'KNR', senders: [] })
   })
 
-  it('строк всего — вместе с отклонёнными, которых сервер в заказе не считает', () => {
-    const [order] = cargoOrders([item({ rows: 1 })], [bill(12, 12, 'Alina', [line(1, 1, 'accepted'), line(1, 2, 'rejected')])], [stock(1, 1, { atCargo: 8 })])
-    expect(order.rows).toBe(2)
-    expect(cargoState(order, 'all').label).toBe('Принято: 1')
-    expect(cargoState(order, 'rejected').label).toBe('Отклонено: 1')
+  it('строк всего — вместе с отклонёнными, которых сервер в заказе не считает; их кодов в числе заказа нет', () => {
+    const order = cargoOrder(1, [line(1, 1, 'accepted'), line(1, 2, 'rejected')], [stock(1, 1, { atCargo: 8 })])
+    expect(order).toMatchObject({ rows: 2, rejected: 1, codes: 8 })
+    expect([cargoPlace(order), cargoStep(order, NOW).note]).toEqual(['stock', 'на складе 1 строка из 2'])
   })
 
-  it('статус, действие и вкладки: ждёт одна строка, вернул импортёр — другую', () => {
-    const [order] = cargoOrders([item({ rows: 3 })], [bill(12, 12, 'Alina', [line(1, 1, 'sent'), line(1, 2, 'accepted'), line(1, 3, 'accepted')])],
+  it('смесь: ждёт одна строка, вернул импортёр — другую, третья на складе; строки чужого заказа не в счёт', () => {
+    const order = cargoOrder(3, [line(1, 1, 'sent'), line(1, 2, 'accepted'), line(1, 3, 'accepted')],
       [stock(1, 2, { atCargo: 3, accepted: 5, returned }), stock(1, 3, { atCargo: 8 }), stock(9, 1, { atCargo: 1 })])
-    expect(order.toSend).toEqual([{ sourceRow: 2, count: 3 }, { sourceRow: 3, count: 8 }])
-    expect(cargoState(order, 'all').label).toBe('Ждёт приёмки: 1')
-    expect(cargoState(order, 'gone').label).toBe('У импортёра: 1')
-    expect((['take', 'send', 'gone', 'rejected', 'all'] as const).map((tab) => [inCargoTab(order, tab), cargoAction(order, tab)]))
-      .toEqual([[true, 'take'], [false, 'take'], [true, null], [false, null], [true, 'take']])
+    expect(order).toMatchObject({ waiting: 1, returned: 1, sent: 0, accepted: 1, toSend: [{ sourceRow: 2, count: 3 }, { sourceRow: 3, count: 8 }] })
+    expect(order.stock.map((row) => row.sourceRow)).toEqual([2, 3])
+    expect([cargoPlace(order), cargoAction(order)]).toEqual(['take', 'take'])
   })
 
   it('отправить импортёру — только когда в заказе ничего не ждёт приёмки: все строки приняты или отклонены', () => {
     const send = (status: ShipmentItem['status'], waitingFile = 1) => {
       const [order] = cargoOrders([item({ rows: 2 })], [bill(13, 13, 'Alina', [line(waitingFile, 1, status)]), bill(12, 12, 'Alina', [line(1, 2, 'accepted')])], [stock(1, 2, { atCargo: 8 })])
         .filter((one) => one.fileId === 1)
-      return [inCargoTab(order, 'send'), cargoAction(order, 'send'), cargoAction(order, 'all')]
+      return [cargoPlace(order), cargoAction(order)]
     }
-    expect(send('sent')).toEqual([false, 'take', 'take'])
-    expect([send('accepted'), send('rejected')]).toEqual([[true, 'send', 'send'], [true, 'send', 'send']])
+    expect(send('sent')).toEqual(['take', 'take'])
+    expect([send('accepted'), send('rejected')]).toEqual([['stock', 'send'], ['stock', 'send']])
     // Ждёт строка другого заказа.
-    expect(send('sent', 2)).toEqual([true, 'send', 'send'])
+    expect(send('sent', 2)).toEqual(['stock', 'send'])
   })
 
-  it('приоритет статуса: убираем то, что важнее, — виден следующий; тоны', () => {
-    // Семь строк: ждёт, вернул импортёр, у логиста, ждёт импортёра, у импортёра, в обороте, у клиента; восьмая отклонена.
-    const statuses = ['sent', 'accepted', 'accepted', 'accepted', 'accepted', 'accepted', 'accepted', 'rejected'] as const
-    const rows = [stock(1, 2, { atCargo: 8, returned }), stock(1, 3, { atCargo: 8 }), stock(1, 4, { sent: 8 }), stock(1, 5, { accepted: 8 }), stock(1, 6, { accepted: 8 }), stock(1, 7, { accepted: 8 })]
-    const state = (from: number, file: Partial<MarkingFileSummary> = { circulated: 2, handed: 1 }) => cargoState(cargoOrders([item({ rows: 7, ...file })],
-      [bill(12, 12, 'Alina', statuses.map((status, at) => line(1, at + 1, at === 0 && from > 0 ? 'accepted' : status)))], rows.filter((row) => row.sourceRow > from))[0], 'all')
-    expect(state(0)).toEqual({ tone: 'warn', label: 'Ждёт приёмки: 1' })
-    // toSend — и возвращённая строка, и обычная, но статус считает только возвращённую.
-    expect(state(1)).toEqual({ tone: 'error', label: 'Вернул импортёр: 1' })
-    expect(state(2)).toEqual({ tone: 'ok', label: 'Принято: 1' })
-    expect(state(3)).toEqual({ tone: 'ok', label: 'Отправлено импортёру: 1' })
-    expect(state(4)).toEqual({ tone: 'ok', label: 'У импортёра: 1' })
-    expect(state(5)).toEqual({ tone: 'ok', label: 'Введено в оборот: 1' })
-    expect(state(6, { circulated: 1, handed: 1 })).toEqual({ tone: 'ok', label: 'У клиента: 1' })
-    expect(state(7, {})).toEqual({ tone: 'error', label: 'Отклонено: 1' })
+  it('at — кодов в каждом месте, codes — их сумма; у импортёра — без переданных клиенту', () => {
+    const order = cargoOrders([item({ rows: 4 })], [bill(13, 13, 'Alina', [line(1, 1, 'sent', { count: 5 })]), bill(12, 12, 'Alina', [line(1, 1, 'sent'), line(1, 2, 'accepted'), line(1, 3, 'accepted'), line(1, 4, 'accepted')])],
+      [stock(1, 2, { atCargo: 3, sent: 1 }), stock(1, 3, { atCargo: 2, sent: 4 }), stock(1, 4, { accepted: 10, circulated: 7, handed: 6 })])[0]
+    // Строка 1 ждёт в двух накладных: 5 + 8.
+    expect(order.at).toEqual({ take: 13, stock: 5, way: 5, importer: 4, client: 6 })
+    expect(order.codes).toBe(33)
+    // Старый сервер: handed нет — всё принятое у импортёра.
+    expect(cargoOrder(1, [line(1, 1, 'accepted')], [stock(1, 1, { accepted: 8 })]).at).toMatchObject({ importer: 8, client: 0 })
   })
 
-  it('статус после отправки — где строки ближе всего к логисту', () => {
-    const state = (file: Partial<MarkingFileSummary>, row: Partial<CargoStockRow>) => cargoState(cargoOrders([item({ rows: 2, ...file })], [], [stock(1, 1, row), stock(1, 2, { accepted: 8 })])[0], 'all').label
-    expect(state({}, { sent: 8 })).toBe('Отправлено импортёру: 1')
-    expect(state({ circulated: 1 }, { accepted: 8 })).toBe('У импортёра: 1')
-    expect(state({ circulated: 2, handed: 1 }, { accepted: 8 })).toBe('Введено в оборот: 1')
-    expect(state({ circulated: 2, handed: 2 }, { accepted: 8 })).toBe('У клиента')
+  it('importers — кому отправлено и кто принял, без повторов и пустых', () => {
+    const importers = (...rows: Partial<CargoStockRow>[]) => cargoOrder(3, [], rows.map((row, index) => stock(1, index + 1, row))).importers
+    expect(importers({ sentTo: 'ТОО Импорт, Ли Импорт', acceptedBy: '' }, { acceptedBy: 'Ли Импорт, Ким' }, { atCargo: 8 })).toEqual(['ТОО Импорт', 'Ли Импорт', 'Ким'])
+    expect(importers({ atCargo: 8 }, { sentTo: '' })).toEqual([])
   })
 
   it('поиск: клиент, отправитель, файл, накладная, артикул, код строки и одной коробки', () => {
     const [order] = cargoOrders([item({ clientName: 'Сёмин' })], [bill(86, 12, 'KNR', [line(1, 1, 'sent', { article: 'K23-08', boxCode: '15271-003' })])], [])
     for (const query of ['', 'семин', 'knr', 'заказ.xlsx', '86', '№ 86', '№86', 'k23-08', '15271', '15271-003', ' 15271-003-002 ']) expect(cargoMatches(order, query), query).toBe(true)
     for (const query of ['87', '15271-004', '15271-0031']) expect(cargoMatches(order, query), query).toBe(false)
+  })
+})
+
+describe('cargoPlace и cargoAction: место заказа и следующее действие', () => {
+  it('порядок мест: убираем то, что ближе к началу цепочки, — видно следующее', () => {
+    // Шесть строк: ждёт, у логиста, в пути, у импортёра, у клиента; шестая отклонена.
+    const statuses = ['sent', 'accepted', 'accepted', 'accepted', 'accepted', 'rejected'] as const
+    const rows = [stock(1, 2, { atCargo: 8 }), stock(1, 3, { sent: 8 }), stock(1, 4, { accepted: 8, circulated: 8, handed: 7 }), stock(1, 5, { accepted: 8, circulated: 8, handed: 8 })]
+    const state = (from: number) => {
+      const order = cargoOrder(5, statuses.map((status, index) => line(1, index + 1, index === 0 && from > 0 ? 'accepted' : status)), rows.filter((row) => row.sourceRow > from))
+      return [cargoPlace(order), cargoAction(order)]
+    }
+    expect([0, 1, 2, 3, 4, 5].map(state)).toEqual([['take', 'take'], ['stock', 'send'], ['way', null], ['importer', null], ['client', null], ['rejected', null]])
+  })
+
+  it('кодов нет нигде и отклонённых нет — остаётся «на складе», но отправлять нечего', () => {
+    const order = cargoOrder(1, [line(1, 1, 'accepted')])
+    expect([cargoPlace(order), cargoAction(order), order.codes]).toEqual(['stock', null, 0])
+  })
+})
+
+describe('daysText', () => {
+  it.each([[0, 'сегодня'], [1, '1 день'], [3, '3 дня'], [5, '5 дней'], [11, '11 дней'], [21, '21 день']])('%i — «%s»', (days, text) => {
+    expect(daysText(days)).toBe(text)
+  })
+})
+
+describe('cargoStep: сколько дней заказ на своём месте и что с ним', () => {
+  const taken = (sourceRow: number, day = 19, extra: Partial<ShipmentItem> = {}) => line(1, sourceRow, 'accepted', { decidedAt: on(day), ...extra })
+  const held = (sourceRow: number, extra: Partial<CargoStockRow> = {}) => stock(1, sourceRow, { atCargo: 8, ...extra })
+  const lines = (count: number, status: ShipmentItem['status'], from = 1) => Array.from({ length: count }, (_, index) => line(1, from + index, status))
+  const importer = (extra: Partial<CargoStockRow> = {}) => stock(1, 1, { accepted: 8, acceptedAt: on(10), ...extra })
+  const client = (sourceRow: number, handedAt?: string) => stock(1, sourceRow, { accepted: 8, circulated: 8, handed: 8, handedAt })
+
+  it.each<[string, CargoOrder, ReturnType<typeof cargoStep>]>([
+    ['ждёт одна строка — вся', cargoOrder(1, lines(1, 'sent')), { days: 3, slow: true, note: 'ждёт 1 строка' }],
+    ['ждут не все строки', cargoOrder(6, [...lines(4, 'sent'), ...lines(2, 'accepted', 5)]), { days: 3, slow: true, note: 'ждут 4 строки из 6' }],
+    ['ждут две накладные — дни от ранней из ждущих, принятая не в счёт',
+      cargoOrders([item({ rows: 3 })], [bill(14, 21, 'Alina', [line(1, 1, 'sent')]), bill(13, 20, 'Alina', [line(1, 2, 'sent')]), bill(12, 10, 'Alina', [line(1, 3, 'accepted')])], [])[0],
+      { days: 2, slow: false, note: 'ждут 2 строки из 3' }],
+    ['склад: приняты все строки — дни от самой ранней приёмки', cargoOrder(2, [taken(1, 20), taken(2, 18)], [held(1), held(2)]), { days: 4, slow: true, note: 'принято полностью' }],
+    ['склад: часть строк; ушедшая со склада на дни не влияет', cargoOrder(5, [taken(1, 21), taken(2, 21), taken(3, 11)], [held(1), held(2), stock(1, 3, { sent: 8, sentAt: on(12), sentSince: on(12) })]),
+      { days: 1, slow: false, note: 'на складе 2 строки из 5' }],
+    ['склад: вернул импортёр — дни от возврата, а не от приёмки; важнее недостачи', cargoOrder(1, [taken(1, 11, { missing: 2 })], [held(1, { returned })]),
+      { days: 2, slow: false, note: 'вернул импортёр: 1 строка', tone: 'error' }],
+    ['склад: не приехали коробки', cargoOrder(2, [taken(1, 19, { missing: 4, missingBoxes: ['1-001'] }), taken(2, 19, { missing: 4, missingBoxes: ['2-001'] })], [held(1), held(2)]),
+      { days: 3, slow: true, note: 'не приехало 2 коробки', tone: 'error' }],
+    ['склад: не приехала одна коробка', cargoOrder(1, [taken(1, 22, { missing: 4, missingBoxes: ['1-001'] })], [held(1)]), { days: 0, slow: false, note: 'не приехала 1 коробка', tone: 'error' }],
+    ['склад: коробки не известны — кодов', cargoOrder(1, [taken(1, 22, { missing: 48, missingBoxes: [] })], [held(1)]), { days: 0, slow: false, note: 'не приехало 48 кодов', tone: 'error' }],
+    ['склад: даты приёмки нет', cargoOrder(1, [line(1, 1, 'accepted')], [held(1)]), { days: null, slow: false, note: 'принято полностью' }],
+    ['склад: дата возврата пустая', cargoOrder(1, [taken(1)], [held(1, { returned: { ...returned, at: '' } })]), { days: null, slow: false, note: 'вернул импортёр: 1 строка', tone: 'error' }],
+    ['склад пуст', cargoOrder(1, [taken(1)]), { days: null, slow: false, note: 'кодов на складе нет' }],
+    // У строки 2 последняя отправка (21-го) уже принята, а ждёт импортёра ранняя (19-го).
+    ['в пути — от самой ранней ещё не принятой отправки, а не от последней; принятая строка не в счёт', cargoOrder(3, [], [stock(1, 1, { sent: 8, sentAt: on(20), sentSince: on(20) }), stock(1, 2, { sent: 8, accepted: 3, sentAt: on(21), sentSince: on(19) }), stock(1, 3, { accepted: 8, sentAt: on(10) })]),
+      { days: 3, slow: true, note: 'импортёр ещё не принял' }],
+    ['в пути: старый сервер, даты нет', cargoOrder(1, [], [stock(1, 1, { sent: 8 })]), { days: null, slow: false, note: 'импортёр ещё не принял' }],
+    ['у импортёра: 12 дней — не «долго»: ход не логиста', cargoOrder(1, [], [importer()]), { days: 12, slow: false, note: 'принято импортёром' }],
+    ['у импортёра: строка, целиком переданная клиенту, на дни не влияет', cargoOrder(2, [], [importer({ circulated: 8, handed: 8 }), stock(1, 2, { accepted: 8, handed: 3, acceptedAt: on(17) })]), { days: 5, slow: false, note: 'принято импортёром' }],
+    ['у импортёра: часть в обороте', cargoOrder(12, [], [importer()], { circulated: 8 }), { days: 12, slow: false, note: 'в обороте 8 строк из 12' }],
+    ['у импортёра: часть у клиента — важнее оборота', cargoOrder(6, [], [importer()], { circulated: 5, handed: 4 }), { days: 12, slow: false, note: 'у клиента 4 строки из 6' }],
+    ['у клиента — дата самой поздней передачи, дней нет', cargoOrder(2, [], [client(1, on(22, '08:00')), client(2, on(14))]), { days: null, slow: false, note: 'передано 22.12' }],
+    ['у клиента: передано в прошлом году — с годом', cargoOrder(1, [], [client(1, '2025-12-30T10:00:00')]), { days: null, slow: false, note: 'передано 30.12.2025' }],
+    ['у клиента: даты нет', cargoOrder(1, [], [client(1)]), { days: null, slow: false, note: 'передано' }],
+    ['отклонено: причина строки', cargoOrder(1, [line(1, 1, 'rejected', { note: ' Не тот рейс ' })]), { days: null, slow: false, note: 'Не тот рейс', tone: 'error' }],
+    ['отклонено: у строки причины нет — причина накладной', cargoOrders([], [bill(12, 19, 'Alina', [line(1, 1, 'rejected')], { note: 'Мокрые коробки' })], [])[0], { days: null, slow: false, note: 'Мокрые коробки', tone: 'error' }],
+    ['отклонено дважды — причина последней накладной', cargoOrders([], [bill(11, 11, 'Alina', [line(1, 1, 'rejected', { note: 'Старая' })]), bill(12, 12, 'Alina', [line(1, 1, 'rejected', { note: 'Новая' })])], [])[0],
+      { days: null, slow: false, note: 'Новая', tone: 'error' }],
+    ['отклонено без причины', cargoOrder(1, [line(1, 1, 'rejected')]), { days: null, slow: false, note: 'отклонено', tone: 'error' }],
+  ])('%s', (_, order, step) => {
+    expect(cargoStep(order, NOW)).toEqual(step)
+  })
+
+  it.each([[on(22, '08:59'), 0, false], [on(21, '23:59'), 1, false], [on(20, '00:01'), 2, false], [on(19, '23:59'), 3, true], ['2026-11-30T10:00:00', 22, true], [on(23), 0, false]])(
+    'дни — календарные, а не по 24 часа: отправлено %s — %i, долго — %s', (sentAt, days, slow) => {
+      expect(cargoStep(cargoOrder(1, [], [stock(1, 1, { sent: 8, sentAt, sentSince: sentAt })]), NOW)).toMatchObject({ days, slow })
+    })
+})
+
+describe('cargoStrip: полоса «Где товар»', () => {
+  it('пять мест по порядку: коды — там, где лежат, заказы — по группе; коды места только у заказов других групп — «в N заказах»', () => {
+    // Заказ 2 — «на складе» (есть что отправить), но часть его кодов в пути, у импортёра и у клиента.
+    const split = cargoOrders([item({ id: 2, rows: 3 })], [bill(2, 19, 'Alina', [line(2, 1, 'accepted'), line(2, 2, 'accepted')])],
+      [stock(2, 1, { atCargo: 1, sent: 2, sentAt: on(10), sentSince: on(10) }), stock(2, 2, { accepted: 14, circulated: 5, handed: 4 })])
+    expect(cargoStrip([placed(1, 'take'), ...split, placed(3, 'importer'), placed(4, 'rejected')], NOW)).toEqual([
+      { place: 'take', title: 'Едет к вам', codes: 8, unit: 'кодов', orders: 1, sub: '1 заказ ждёт приёмки', mine: true },
+      { place: 'stock', title: 'У вас на складе', codes: 1, unit: 'код', orders: 1, sub: '1 заказ можно отправить', mine: true },
+      { place: 'way', title: 'В пути к импортёру', codes: 2, unit: 'кода', orders: 0, sub: 'в 1 заказе', mine: false },
+      { place: 'importer', title: 'У импортёра', codes: 18, unit: 'кодов', orders: 1, sub: '1 заказ', mine: false },
+      { place: 'client', title: 'У клиента', codes: 4, unit: 'кода', orders: 0, sub: 'в 1 заказе', mine: false },
+    ])
+  })
+
+  it('коды места в нескольких заказах других групп — «в 2 заказах», хода нет; заказ без кодов (ответы разошлись) в «можно отправить» не входит', () => {
+    // Оба заказа ждут приёмки, а часть их кодов уже на складе; у заказа 3 накладная принята, а кодов нет нигде.
+    const waiting = [1, 2].map((id) => cargoOrders([item({ id, rows: 2 })], [bill(id, 19, 'Alina', [line(id, 1, 'sent'), line(id, 2, 'accepted')])], [stock(id, 2, { atCargo: 8 })])[0])
+    const empty = cargoOrders([item({ id: 3, rows: 1 })], [bill(3, 19, 'Alina', [line(3, 1, 'accepted')])], [])[0]
+    expect(cargoStrip([...waiting, empty], NOW).slice(0, 2).map(({ codes, orders, sub, mine }) => [codes, orders, sub, mine])).toEqual([[16, 2, '2 заказа ждут приёмки', true], [16, 0, 'в 2 заказах', false]])
+  })
+
+  it('заказов нет — нули, хода нет', () => {
+    expect(cargoStrip([], NOW).map(({ place, codes, unit, sub, mine, tone }) => [place, codes, unit, sub, mine, tone]))
+      .toEqual(['take', 'stock', 'way', 'importer', 'client'].map((place) => [place, 0, 'кодов', 'нет заказов', false, undefined]))
+  })
+
+  it.each<[CargoPlace, number[], string, boolean, 'warn' | undefined]>([
+    ['take', [22, 22], '2 заказа ждут приёмки', true, undefined],
+    ['stock', [22, 22, 22], '3 заказа можно отправить', true, undefined],
+    ['way', [20], '1 заказ', false, undefined],
+    ['way', [19], '1 заказ · не принят 3 дня', false, 'warn'],
+    ['way', [21, 17], '2 заказа · не приняты 5 дней', false, 'warn'],
+    ['way', [21, 20], '2 заказа', false, undefined],
+    ['importer', [22, 22], '2 заказа', false, undefined],
+    ['client', [22], '1 заказ передан полностью', false, undefined],
+    ['client', [22, 22], '2 заказа переданы полностью', false, undefined],
+  ])('%s, с каких дней — %j: «%s»', (place, days, sub, mine, tone) => {
+    const segment = cargoStrip(days.map((day, index) => placed(index + 1, place, day)), NOW).find((one) => one.place === place)
+    expect([segment?.orders, segment?.codes, segment?.sub, segment?.mine, segment?.tone]).toEqual([days.length, days.length * 8, sub, mine, tone])
+  })
+})
+
+describe('cargoRows: строки раскрытого заказа', () => {
+  const part = (label: string, count: number, tone: 'ok' | 'warn' | 'error' = 'ok', note = '') => ({ label, tone, count, note })
+  const row = (item: Partial<ShipmentItem> | null, stocked?: Partial<CargoStockRow>) => {
+    const { codes, parts, since } = cargoRows(cargoOrder(1, item ? [line(1, 1, 'accepted', item)] : [], stocked ? [stock(1, 1, stocked)] : []))[0]
+    return { codes, parts, since }
+  }
+
+  it.each<[string, ReturnType<typeof row>, ReturnType<typeof row>]>([
+    ['ждёт приёмки — с даты накладной', row({ status: 'sent' }), { codes: 8, parts: [part('Ждёт приёмки', 8, 'warn')], since: on(19) }],
+    ['на складе — с даты приёмки', row({ decidedAt: on(20) }, { atCargo: 8 }), { codes: 8, parts: [part('У вас на складе', 8)], since: on(20) }],
+    ['на складе, приехало не всё', row({ decidedAt: on(20), missing: 3 }, { atCargo: 5 }), { codes: 5, parts: [part('У вас на складе', 5, 'ok', 'не приехало 3 кода')], since: on(20) }],
+    ['часть вернул импортёр, часть у него', row({ decidedAt: on(11) }, { atCargo: 3, accepted: 5, acceptedAt: on(18), returned }),
+      { codes: 8, parts: [part('Вернул импортёр', 3, 'error', 'у вас на складе · Не та модель'), part('У импортёра', 5)], since: on(20) }],
+    ['вернул без причины', row({}, { atCargo: 3, returned: { ...returned, note: ' ', at: '' } }), { codes: 3, parts: [part('Вернул импортёр', 3, 'error', 'у вас на складе')], since: null }],
+    ['в пути — с самой ранней ещё не принятой отправки, а не с последней', row({}, { sent: 6, accepted: 2, sentAt: on(16), sentSince: on(12), acceptedAt: on(17) }),
+      { codes: 8, parts: [part('В пути к импортёру', 6), part('У импортёра', 2)], since: on(12) }],
+    ['часть на складе, часть в пути', row({ decidedAt: on(11) }, { atCargo: 2, sent: 6, sentTo: 'Ли Импорт', sentAt: on(12), sentSince: on(12) }),
+      { codes: 8, parts: [part('У вас на складе', 2), part('В пути к импортёру', 6, 'ok', 'Ли Импорт')], since: on(11) }],
+    ['часть у импортёра, часть в обороте, часть у клиента', row({}, { accepted: 10, circulated: 6, handed: 2, acceptedAt: on(13), circulatedAt: on(14), handedAt: on(15) }),
+      { codes: 10, parts: [part('У импортёра', 4), part('Введено в оборот', 4), part('У клиента', 2)], since: on(13) }],
+    ['в обороте и у клиента', row({}, { accepted: 8, circulated: 8, handed: 3, acceptedAt: on(13), circulatedAt: on(14), handedAt: on(15) }),
+      { codes: 8, parts: [part('Введено в оборот', 5), part('У клиента', 3)], since: on(14) }],
+    ['отклонена — с причиной и датой решения', row({ status: 'rejected', decidedAt: on(20), note: 'Не тот рейс' }), { codes: 8, parts: [part('Отклонено', 8, 'error', 'Не тот рейс')], since: on(20) }],
+    ['принята, а на складе её нет', row({}), { codes: 0, parts: [], since: null }],
+  ])('%s', (_, actual, expected) => {
+    expect(actual).toEqual(expected)
+  })
+
+  it('отклонили и прислали снова — «Ждёт приёмки», отказа уже нет', () => {
+    const [order] = cargoOrders([item({ rows: 1 })], [bill(13, 20, 'Alina', [line(1, 1, 'sent')]), bill(12, 19, 'Alina', [line(1, 1, 'rejected')])], [])
+    expect(cargoRows(order)[0]).toMatchObject({ parts: [part('Ждёт приёмки', 8, 'warn')], since: on(20) })
+  })
+
+  it('по порядку строк файла; данные — из последней накладной, строки в накладных нет — со склада', () => {
+    const [order] = cargoOrders([item({ rows: 3 })], [bill(12, 12, 'Alina', [line(1, 3, 'accepted', { name: 'Старое имя' })]), bill(13, 13, 'Alina', [line(1, 10, 'sent'), line(1, 3, 'sent', { boxCode: '15271-003' })])],
+      [stock(1, 3, { name: 'Склад', article: 'S-3', atCargo: 1 }), stock(1, 2, { name: 'Кеды', article: 'S-2', sizes: '40-2', atCargo: 4 })])
+    expect(cargoRows(order).map(({ sourceRow, article, name, sizes, boxCode }) => [sourceRow, article, name, sizes, boxCode])).toEqual([
+      [2, 'S-2', 'Кеды', '40-2', ''], [3, 'A-13', 'Ботинки', '36-1', '15271-003'], [10, 'A-110', 'Ботинки', '36-1', ''],
+    ])
+  })
+})
+
+describe('cargoPath: путь заказа', () => {
+  it('все шаги по порядку: числа — строк; дата ждущих — самая ранняя, остальных — самая поздняя', () => {
+    const [order] = cargoOrders([item({ rows: 7 })], [
+      bill(14, 21, 'Alina', [line(1, 1, 'sent')]), bill(13, 20, 'Alina', [line(1, 2, 'sent')]),
+      bill(12, 10, 'Alina', [line(1, 3, 'accepted', { decidedAt: on(11) }), line(1, 4, 'accepted', { decidedAt: on(12) }), line(1, 5, 'accepted', { decidedAt: on(11) }), line(1, 6, 'accepted', { decidedAt: on(11) }), line(1, 7, 'rejected', { decidedAt: on(13) })]),
+    ], [
+      stock(1, 3, { atCargo: 8, returned }), stock(1, 4, { sent: 8, sentAt: on(16), sentSince: on(16) }),
+      stock(1, 5, { accepted: 8, circulated: 8, sentAt: on(14), acceptedAt: on(15), circulatedAt: on(18) }),
+      stock(1, 6, { accepted: 8, circulated: 8, handed: 8, sentAt: on(14), acceptedAt: on(17), circulatedAt: on(17), handedAt: on(19) }),
+    ])
+    expect(cargoPath(order)).toEqual([
+      { label: 'Ждёт приёмки: 2', at: on(20), tone: 'warn' },
+      { label: 'Принято вами: 4', at: on(12) },
+      { label: 'Отклонено вами: 1', at: on(13), tone: 'error' },
+      { label: 'Отправлено импортёру', at: on(16) },
+      { label: 'Импортёр принял: 2', at: on(17) },
+      { label: 'Импортёр вернул: 1', at: on(20), tone: 'error' },
+      { label: 'Введено в оборот: 2', at: on(18) },
+      { label: 'У клиента: 1', at: on(19) },
+    ])
+  })
+
+  it('только случившиеся шаги; приняты все строки — «Принято вами» без числа; даты нет — null', () => {
+    expect(cargoPath(cargoOrder(2, [line(1, 1, 'accepted'), line(1, 2, 'accepted')], [stock(1, 1, { atCargo: 8 }), stock(1, 2, { atCargo: 8 })]))).toEqual([{ label: 'Принято вами', at: null }])
+    expect(cargoPath(cargoOrder(1, [line(1, 1, 'sent')]))).toEqual([{ label: 'Ждёт приёмки: 1', at: on(19), tone: 'warn' }])
+  })
+
+  it('отклонено: дата — только строк, оставшихся отклонёнными; отклонила система — без «вами»', () => {
+    // Строку 2 отклонили позже строки 1, но её прислали снова и приняли: в «Отклонено» её уже нет.
+    const [order] = cargoOrders([item({ rows: 2 })], [
+      bill(11, 10, 'Alina', [line(1, 1, 'rejected', { decidedAt: on(11) })]), bill(12, 14, 'Alina', [line(1, 2, 'rejected', { decidedAt: on(15) })]),
+      bill(13, 16, 'Alina', [line(1, 2, 'accepted', { decidedAt: on(17) })]),
+    ], [stock(1, 2, { atCargo: 8 })])
+    expect(cargoPath(order)).toEqual([{ label: 'Принято вами: 1', at: on(17) }, { label: 'Отклонено вами: 1', at: on(11), tone: 'error' }])
+    expect(cargoPath(cargoOrder(1, [line(1, 1, 'rejected', { decidedAt: on(13), bySystem: true })]))).toEqual([{ label: 'Отклонено: 1', at: on(13), tone: 'error' }])
+  })
+
+  it('строка принята двумя накладными — одна строка', () => {
+    const [order] = cargoOrders([item({ rows: 2 })], [bill(13, 13, 'Alina', [line(1, 1, 'accepted', { decidedAt: on(14) })]), bill(12, 12, 'Alina', [line(1, 1, 'accepted', { decidedAt: on(12) })])], [])
+    expect(cargoPath(order)).toEqual([{ label: 'Принято вами: 1', at: on(14) }])
+  })
+})
+
+describe('cargoGroups: группы и страницы', () => {
+  // Заказы вперемешку: ждут 1 и 2, на складе 3–5, в пути 6, у импортёра — никого, у клиента 7 и 8, отклонён 9.
+  const places: [number, CargoPlace][] = [[9, 'rejected'], [7, 'client'], [3, 'stock'], [1, 'take'], [6, 'way'], [4, 'stock'], [8, 'client'], [2, 'take'], [5, 'stock']]
+  const orders = places.map(([id, place]) => placed(id, place))
+  // Группа: место, заказов в ней, номер первой строки и строки на странице; свёрнутая — без номера и строк.
+  const view = (closed: CargoPlace[], page: number, size: number) => {
+    const { groups, ...rest } = cargoGroups(orders, new Set(closed), page, size)
+    return { ...rest, groups: groups.map((group) => group.open ? [group.place, group.count, group.from, group.orders.map((order) => order.fileId)] : [group.place, group.count, ...group.orders]) }
+  }
+
+  it('порядок и заголовки — как в CARGO_PLACES; пустых групп нет; номера сквозные', () => {
+    expect(cargoGroups(orders, new Set(), 1, 25).groups.map((group) => group.title)).toEqual(['Ждут приёмки', 'На складе — можно отправить импортёру', 'В пути к импортёру', 'У клиента', 'Отклонено'])
+    expect(view([], 1, 25)).toEqual({ page: 1, pages: 1, total: 9, shown: 9, groups: [['take', 2, 1, [1, 2]], ['stock', 3, 3, [3, 4, 5]], ['way', 1, 6, [6]], ['client', 2, 7, [7, 8]], ['rejected', 1, 9, [9]]] })
+    expect(cargoGroups([placed(1, 'importer')], new Set(), 1, 25).groups.map((group) => [group.place, group.title])).toEqual([['importer', 'У импортёра']])
+  })
+
+  it.each<[string, CargoPlace[], number, number, Partial<ReturnType<typeof view>>]>([
+    ['первая страница: свёрнутых в конце ещё нет', ['client', 'rejected'], 1, 3, { page: 1, pages: 2, shown: 3, groups: [['take', 2, 1, [1, 2]], ['stock', 3, 3, [3]]] }],
+    ['группа продолжается — заголовок повторяется, номера дальше; свёрнутые — после последней строки', ['client', 'rejected'], 2, 3,
+      { page: 2, pages: 2, shown: 3, groups: [['stock', 3, 4, [4, 5]], ['way', 1, 6, [6]], ['client', 2], ['rejected', 1]] }],
+    ['страница за краем — последняя', ['client', 'rejected'], 99, 3, { page: 2, pages: 2, shown: 3 }],
+    ['свёрнутая посреди страницы: номера её строки не считают', ['stock'], 1, 3, { pages: 2, shown: 3, groups: [['take', 2, 1, [1, 2]], ['stock', 3], ['way', 1, 3, [6]]] }],
+    ['свёрнутая на стыке страниц — на первой её нет', ['stock'], 1, 2, { pages: 3, shown: 2, groups: [['take', 2, 1, [1, 2]]] }],
+    ['свёрнутая на стыке страниц — в начале второй', ['stock'], 2, 2, { pages: 3, shown: 2, groups: [['stock', 3], ['way', 1, 3, [6]], ['client', 2, 4, [7]]] }],
+    ['строки ровно заняли страницу — свёрнутые на ней же, лишней страницы нет', ['way', 'client', 'rejected'], 1, 5,
+      { page: 1, pages: 1, shown: 5, groups: [['take', 2, 1, [1, 2]], ['stock', 3, 3, [3, 4, 5]], ['way', 1], ['client', 2], ['rejected', 1]] }],
+    ['свёрнуто всё — одна страница с заголовками', ['take', 'stock', 'way', 'client', 'rejected'], 1, 3, { page: 1, pages: 1, shown: 0, groups: [['take', 2], ['stock', 3], ['way', 1], ['client', 2], ['rejected', 1]] }],
+  ])('%s', (_, closed, page, size, expected) => {
+    expect(view(closed, page, size)).toMatchObject({ total: 9, ...expected })
+  })
+
+  it('cargoGroupPage — страница с заголовком группы: у раскрытой — с её первой строкой, у свёрнутой — где были бы её строки', () => {
+    // По 2 строки: ждут 1–2 | склад 3–4 | склад 5 и в пути 6 | у клиента 7–8 | отклонён 9.
+    expect((['take', 'stock', 'way', 'client', 'rejected'] as const).map((place) => cargoGroupPage(orders, new Set(), place, 2))).toEqual([1, 2, 3, 4, 5])
+    expect(cargoGroupPage(orders, new Set<CargoPlace>(['stock']), 'stock', 2)).toBe(2)
+    // Строки ровно заняли страницу, «У клиента» раскрыли внизу неё — группа начинается на следующей.
+    expect(cargoGroupPage(orders, new Set<CargoPlace>(['way', 'rejected']), 'client', 5)).toBe(2)
+    // Группы нет — последняя страница.
+    expect(cargoGroupPage(orders, new Set(), 'importer', 2)).toBe(5)
+  })
+
+  it('заказов нет — одна пустая страница', () => {
+    expect(cargoGroups([], new Set(), 1, 25)).toEqual({ page: 1, pages: 1, total: 0, shown: 0, groups: [] })
   })
 })

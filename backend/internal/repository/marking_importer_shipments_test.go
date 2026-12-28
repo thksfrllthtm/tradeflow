@@ -798,6 +798,91 @@ func TestMarkingCargoStockImporters(t *testing.T) {
 	}
 }
 
+// Путь кодов строки после карго: Circulated — введены в оборот, Handed — у клиента (накладная ему ждёт — ещё нет), даты —
+// самые поздние: SentAt — ждущей или принятой передачи (отклонённая не в счёт), AcceptedAt — приёмки импортёром,
+// CirculatedAt — ввода в оборот, HandedAt — приёмки накладной клиентом, без накладной — самой передачи. Чего не было — nil.
+func TestMarkingCargoStockDates(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	client, cargo, importer := f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo), f.user("importer", "", RoleImporter)
+	a, b := f.order(client.ID, true, map[int]int{5: 9}), f.order(client.ID, true, map[int]int{5: 3}) // у b клиент не указан
+	f.setClient(a.ID, client.ID)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond) // часы Windows идут шагами: следующее — позже
+	}
+	operated := func(id int64) *time.Time {
+		t.Helper()
+		operation, err := repo.MarkingImporterOperation(ctx, id)
+		must(err)
+		return &operation.CreatedAt
+	}
+	// counts — у карго, отправлено, у импортёра, в обороте, у клиента; dates — SentAt, AcceptedAt, CirculatedAt, HandedAt,
+	// SentSince.
+	check := func(name string, file int64, counts [5]int, dates [5]*time.Time) {
+		t.Helper()
+		rows, err := repo.MarkingCargoStock(ctx, cargo.ID)
+		must(err)
+		i := slices.IndexFunc(rows, func(r MarkingCargoStockRow) bool { return r.FileID == file })
+		if i < 0 {
+			t.Fatalf("%s: строки нет: %+v", name, rows)
+		}
+		r := rows[i]
+		if got := [5]int{r.AtCargo, r.Sent, r.Accepted, r.Circulated, r.Handed}; got != counts {
+			t.Errorf("%s: числа %v, ждали %v", name, got, counts)
+		}
+		for j, got := range [5]*time.Time{r.SentAt, r.AcceptedAt, r.CirculatedAt, r.HandedAt, r.SentSince} {
+			if want := dates[j]; (got == nil) != (want == nil) || got != nil && !got.Equal(*want) {
+				t.Errorf("%s: %s %v, ждали %v", name, [5]string{"sentAt", "acceptedAt", "circulatedAt", "handedAt", "sentSince"}[j], got, want)
+			}
+		}
+	}
+
+	must(repo.AcceptMarkingShipment(ctx, f.ship(client.ID, cargo.ID, item(a.ID, 5, 9), item(b.ID, 5, 3)), cargo.ID))
+	check("у карго", a.ID, [5]int{9, 0, 0, 0, 0}, [5]*time.Time{})
+
+	first := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 3))
+	waits := new(f.importerShipment(first).CreatedAt)
+	check("ждёт импортёра", a.ID, [5]int{6, 3, 0, 0, 0}, [5]*time.Time{0: waits, 4: waits})
+	second := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 3))
+	sent := new(f.importerShipment(second).CreatedAt)
+	time.Sleep(20 * time.Millisecond)
+	must(repo.RejectMarkingImporterShipment(ctx, f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 1)), importer.ID, 0, "брак"))
+	check("последняя отклонена", a.ID, [5]int{3, 6, 0, 0, 0}, [5]*time.Time{0: sent, 4: waits})
+
+	must(repo.AcceptMarkingImporterShipment(ctx, second, importer.ID, 0, nil, ""))
+	check("одна принята, другая ждёт", a.ID, [5]int{3, 3, 3, 0, 0}, [5]*time.Time{0: sent, 1: f.importerShipment(second).DecidedAt, 4: waits}) // ждёт ранняя, а не последняя
+	must(repo.AcceptMarkingImporterShipment(ctx, first, importer.ID, 0, nil, ""))
+	accepted := f.importerShipment(first).DecidedAt // отправлена раньше, принята позже
+	check("приняты обе", a.ID, [5]int{3, 0, 6, 0, 0}, [5]*time.Time{sent, accepted})
+
+	operated(f.operate(importer.ID, MarkingOperationCirculate, item(a.ID, 5, 2)))
+	circulated := operated(f.operate(importer.ID, MarkingOperationCirculate, item(a.ID, 5, 3)))
+	check("в обороте", a.ID, [5]int{3, 0, 6, 5, 0}, [5]*time.Time{sent, accepted, circulated})
+
+	waybill := f.handOver(importer.ID, item(a.ID, 5, 4))
+	check("накладная ждёт клиента", a.ID, [5]int{3, 0, 6, 5, 0}, [5]*time.Time{sent, accepted, circulated})
+	must(repo.AcceptMarkingClientShipment(ctx, waybill, client.ID, 4, nil, ""))
+	handed := f.clientShipment(waybill).DecidedAt
+	check("клиент принял", a.ID, [5]int{3, 0, 6, 5, 4}, [5]*time.Time{sent, accepted, circulated, handed})
+	f.handOver(importer.ID, item(a.ID, 5, 1))
+	check("вторая накладная ждёт", a.ID, [5]int{3, 0, 6, 5, 4}, [5]*time.Time{sent, accepted, circulated, handed})
+
+	check("другой заказ не тронут", b.ID, [5]int{3, 0, 0, 0, 0}, [5]*time.Time{})
+	s := f.shipImporter(cargo.ID, importer.ID, item(b.ID, 5, 3))
+	must(repo.AcceptMarkingImporterShipment(ctx, s, importer.ID, 0, nil, ""))
+	circulated = operated(f.operate(importer.ID, MarkingOperationCirculate, item(b.ID, 5, 3)))
+	handover := f.operate(importer.ID, MarkingOperationHandover, item(b.ID, 5, 2))
+	if got := f.clientShipments(handover); len(got) != 0 {
+		t.Fatalf("накладная без клиента: %+v", got)
+	}
+	in := f.importerShipment(s)
+	check("передано без накладной", b.ID, [5]int{0, 0, 3, 3, 2}, [5]*time.Time{&in.CreatedAt, in.DecidedAt, circulated, operated(handover)})
+}
+
 // Отмена приёмки импортёром: передача снова ждёт (sent, decided_at NULL), коды — в ней, её можно принять или отклонить.
 // Отказ, ничего не изменено (undoable — то же условие): чужая — ErrNotFound, не принята — ErrMarkingShipmentNotAccepted,
 // с недостачей — ErrMarkingShipmentPartial, код в обороте — ErrMarkingShipmentCirculated, карго сменил роль или удалён —

@@ -103,7 +103,11 @@ type MarkingImporterProgress struct {
 // у импортёра). ClientName — владелец заказа (имя или email). Name, Article, Sizes — ячейки строки, колонок нет:
 // заполняет сервис по таблице заказа (MarkingStockCells). Returned — что вернул импортёр (nil — не возвращал, строка
 // снова отправлена или у карго её кодов нет). SentTo, AcceptedBy — импортёры (markingImporterName), у которых коды строки
-// ждут приёмки и приняты, через «, » без повторов (нет — "").
+// ждут приёмки и приняты, через «, » без повторов (нет — ""). Circulated — из Accepted: введены в оборот (и переданные
+// клиенту), Handed — из Circulated: у клиента (markingHanded). Даты — самые поздние по кодам строки, нет — nil: SentAt —
+// отправлена передача импортёру, которая ждёт приёмки или принята, AcceptedAt — импортёр принял передачу, CirculatedAt —
+// ввод в оборот, HandedAt — коды у клиента: он принял накладную, а без неё — передача клиенту. SentSince — с какого времени
+// коды Sent ждут импортёра: самая ранняя из ещё не принятых передач (SentAt может быть датой уже принятой).
 type MarkingCargoStockRow struct {
 	FileID        int64     `json:"fileId"`
 	FileName      string    `json:"fileName"`
@@ -118,6 +122,14 @@ type MarkingCargoStockRow struct {
 	Accepted      int       `json:"accepted"`
 	SentTo        string    `json:"sentTo"`
 	AcceptedBy    string    `json:"acceptedBy"`
+
+	Circulated   int        `json:"circulated"`
+	Handed       int        `json:"handed"`
+	SentAt       *time.Time `json:"sentAt,omitempty"`
+	SentSince    *time.Time `json:"sentSince,omitempty"`
+	AcceptedAt   *time.Time `json:"acceptedAt,omitempty"`
+	CirculatedAt *time.Time `json:"circulatedAt,omitempty"`
+	HandedAt     *time.Time `json:"handedAt,omitempty"`
 
 	Returned *MarkingReturned `json:"returned,omitempty" gorm:"-"`
 }
@@ -139,7 +151,8 @@ type MarkingReturned struct {
 // новые заказы сверху, внутри заказа — по номеру строки. Коды ждущих его приёмки строк — ещё не у него, отклонённых — уже не у него (shipment_id обнулён). Заказ закрыт клиенту позже (возврат,
 // отзыв) — строки остаются: принятые коды у карго не пропадают. ClientName — создатель заказа, а у заказа сотрудника — его
 // клиент (клиент удалён — создатель). Returned — у строк с кодами у карго (markingReturned). Коды сначала считаются по
-// строке и передаче импортёру, имена присоединяются к группам: иначе string_agg(DISTINCT) сортирует все коды карго.
+// строке, передаче импортёру и шагам (оборот, передача и накладная клиенту), имена и даты присоединяются к группам:
+// иначе string_agg(DISTINCT) сортирует все коды карго.
 func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]MarkingCargoStockRow, error) {
 	rows := []MarkingCargoStockRow{}
 	err := r.db.WithContext(ctx).Raw(`SELECT c.file_id, f.name AS file_name, f.created_at AS file_created_at, c.source_row,
@@ -149,19 +162,30 @@ func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]Ma
 			COALESCE(sum(c.n) FILTER (WHERE i.status = ?), 0)::bigint AS sent,
 			COALESCE(sum(c.n) FILTER (WHERE i.status = ?), 0)::bigint AS accepted,
 			COALESCE(string_agg(DISTINCT COALESCE(i.importer_deleted_name, `+markingImporterName("m")+`), ', ') FILTER (WHERE i.status = ?), '') AS sent_to,
-			COALESCE(string_agg(DISTINCT COALESCE(i.importer_deleted_name, `+markingImporterName("m")+`), ', ') FILTER (WHERE i.status = ?), '') AS accepted_by
-		FROM (SELECT mc.file_id, mc.source_row, mc.importer_shipment_id, count(*) AS n
+			COALESCE(string_agg(DISTINCT COALESCE(i.importer_deleted_name, `+markingImporterName("m")+`), ', ') FILTER (WHERE i.status = ?), '') AS accepted_by,
+			COALESCE(sum(c.n) FILTER (WHERE c.circulation_id IS NOT NULL), 0)::bigint AS circulated,
+			COALESCE(sum(c.n) FILTER (WHERE `+markingHanded+`), 0)::bigint AS handed,
+			max(i.created_at) FILTER (WHERE i.status IN (?, ?)) AS sent_at,
+			min(i.created_at) FILTER (WHERE i.status = ?) AS sent_since,
+			max(i.decided_at) FILTER (WHERE i.status = ?) AS accepted_at,
+			max(o.created_at) AS circulated_at,
+			max(COALESCE(k.decided_at, h.created_at)) FILTER (WHERE `+markingHanded+`) AS handed_at
+		FROM (SELECT mc.file_id, mc.source_row, mc.importer_shipment_id, mc.circulation_id, mc.handover_id, mc.client_shipment_id, count(*) AS n
 			FROM marking_codes mc
 			JOIN marking_shipments s ON s.id = mc.shipment_id
 			WHERE s.cargo_id = ? AND (mc.cargo_accepted OR s.status = ?)
-			GROUP BY mc.file_id, mc.source_row, mc.importer_shipment_id) c
+			GROUP BY mc.file_id, mc.source_row, mc.importer_shipment_id, mc.circulation_id, mc.handover_id, mc.client_shipment_id) c
 		JOIN marking_files f ON f.id = c.file_id
 		LEFT JOIN users u ON u.id = f.created_by
 		LEFT JOIN users cl ON cl.id = f.client_id
 		LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
 		LEFT JOIN users m ON m.id = i.importer_id
+		LEFT JOIN marking_importer_operations o ON o.id = c.circulation_id
+		LEFT JOIN marking_importer_operations h ON h.id = c.handover_id
+		LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
 		GROUP BY c.file_id, f.name, f.created_at, c.source_row, u.role, u.name, u.email, cl.name, cl.email
 		ORDER BY f.created_at DESC, c.file_id DESC, c.source_row`, MarkingShipmentSent, MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted,
+		MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted, MarkingShipmentAccepted,
 		cargoID, MarkingShipmentAccepted).
 		Scan(&rows).Error
 	if err != nil {

@@ -405,7 +405,7 @@ var (
 	importerProgressKeys = []string{"accepted", "circulated", "clientAccepts", "clientBin", "clientId", "clientName", "clientWaiting", "fileId", "handed", "recipient", "returned", "sourceRow"}
 	importerShipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "codeCount", "createdAt", "decidedAt", "direct", "id", "importerDeleted", "importerId",
 		"importerName", "items", "note", "rejectedBySystem", "status", "undoable"}
-	cargoStockKeys = []string{"accepted", "acceptedBy", "article", "atCargo", "clientName", "fileCreatedAt", "fileId", "fileName", "name", "sent", "sentTo", "sizes", "sourceRow"}
+	cargoStockKeys = []string{"accepted", "acceptedBy", "article", "atCargo", "circulated", "clientName", "fileCreatedAt", "fileId", "fileName", "handed", "name", "sent", "sentTo", "sizes", "sourceRow"}
 )
 
 const (

@@ -5,6 +5,7 @@ import type { CargoStockRow } from './importerShipmentsApi'
 import { MarkingFile, MarkingFileSummary, MarkingRow } from './markingApi'
 import { rowMatches } from './markingGroups'
 import { Shipment, itemState } from './shipmentsApi'
+import { codesText, rowsText } from './stock/stockModel'
 
 // Список заказов маркировок: десять этапов, статус, внимание, шаги зрителя («Ваш ход») и поиск — без React.
 
@@ -279,13 +280,31 @@ export function scopeCounts(items: Scoped[], userId: number): Record<OrderScope,
 // Заказ в списке логиста. file — нет, если все его строки отклонены: такой заказ сервер в списке не отдаёт. bills — его
 // накладные (новые сверху), в составе — только строки этого заказа; senders — отправители, кроме самого клиента.
 // Числа — строк: rows — всего (и отклонённые), waiting — ждут приёмки, returned — вернул импортёр (они же в toSend),
-// sent — ждут импортёра, accepted — принял импортёр. toSend — строки с кодами у логиста, count — кодов.
+// sent — ждут импортёра, accepted — принял импортёр. toSend — строки с кодами у логиста, count — кодов. stock — строки склада
+// заказа; importers — кому отправлено и кто принял; at — кодов заказа в каждом месте, codes — всего (заказ отклонён целиком —
+// кодов в отклонённых строках).
 export type CargoOrder = {
   fileId: number; name: string; client: string; createdAt: string; file?: MarkingFileSummary
-  bills: Shipment[]; senders: string[]
+  bills: Shipment[]; senders: string[]; stock: CargoStockRow[]; importers: string[]
   rows: number; waiting: number; returned: number; sent: number; accepted: number; rejected: number
   toSend: { sourceRow: number; count: number }[]
+  at: Record<HeldPlace, number>; codes: number
 }
+
+// Места «Где товар» по порядку цепочки: title — подпись сегмента полосы, group — заголовок группы списка. «Отклонено» —
+// только группа: товара там нет.
+export type CargoPlace = 'take' | 'stock' | 'way' | 'importer' | 'client' | 'rejected'
+type HeldPlace = Exclude<CargoPlace, 'rejected'>
+export const CARGO_PLACES: { place: CargoPlace; title: string; group: string }[] = [
+  { place: 'take', title: 'Едет к вам', group: 'Ждут приёмки' },
+  { place: 'stock', title: 'У вас на складе', group: 'На складе — можно отправить импортёру' },
+  { place: 'way', title: 'В пути к импортёру', group: 'В пути к импортёру' },
+  { place: 'importer', title: 'У импортёра', group: 'У импортёра' },
+  { place: 'client', title: 'У клиента', group: 'У клиента' },
+  { place: 'rejected', title: '', group: 'Отклонено' },
+]
+
+const sum = <T>(items: T[], count: (item: T) => number) => items.reduce((total, item) => total + count(item), 0)
 
 // Заказы логиста из его списка заказов, накладных и склада: ждущие приёмки — первыми, дальше — как отдал сервер.
 export function cargoOrders(files: MarkingFileSummary[], shipments: Shipment[], stock: CargoStockRow[]): CargoOrder[] {
@@ -304,65 +323,230 @@ export function cargoOrders(files: MarkingFileSummary[], shipments: Shipment[], 
     const file = known.get(fileId)
     const bills = billsOf.get(fileId) ?? []
     const items = bills.flatMap((bill) => bill.items)
-    // Решения по строке в самой поздней накладной с ней; ждёт хоть в одной — ждёт.
-    const last = new Map<number, { at: number; states: string[] }>()
+    // Решения по строке в самой поздней накладной с ней (count — кодов там); ждёт хоть в одной — ждёт.
+    const last = new Map<number, { at: number; states: string[]; count: number }>()
     const waiting = new Set<number>()
+    let take = 0
     for (const bill of bills) for (const item of bill.items) {
       const { status } = itemState(item, bill), at = Date.parse(bill.createdAt), found = last.get(item.sourceRow)
-      if (status === 'sent') waiting.add(item.sourceRow)
-      if (!found || at > found.at) last.set(item.sourceRow, { at, states: [status] })
-      else if (at === found.at) found.states.push(status)
+      if (status === 'sent') { waiting.add(item.sourceRow); take += item.count }
+      if (!found || at > found.at) last.set(item.sourceRow, { at, states: [status], count: item.count })
+      else if (at === found.at) { found.states.push(status); found.count += item.count }
     }
+    const rejected = [...last].filter(([row, { states }]) => !waiting.has(row) && states.every((state) => state === 'rejected'))
     const own = stockOf.get(fileId) ?? []
+    const at = { take, stock: sum(own, (row) => row.atCargo), way: sum(own, (row) => row.sent), importer: sum(own, (row) => row.accepted - (row.handed ?? 0)), client: sum(own, (row) => row.handed ?? 0) }
     const client = file ? file.clientName : items.find((item) => item.orderClient)?.orderClient || bills[0].clientName
     return {
       fileId, name: file?.name ?? items[0].fileName, client, createdAt: file?.createdAt ?? bills[0].createdAt, file, bills,
       senders: [...new Set(bills.map((bill) => bill.clientName))].filter((name) => name && name !== client),
+      stock: own,
+      importers: [...new Set(own.flatMap((row) => [row.sentTo, row.acceptedBy].flatMap((names) => names?.split(', ') ?? [])))].filter(Boolean),
       rows: Math.max(file?.rows ?? 0, last.size),
       waiting: waiting.size,
       returned: own.filter((row) => row.atCargo > 0 && row.returned).length,
       sent: own.filter((row) => row.sent > 0).length,
       accepted: own.filter((row) => row.accepted > 0).length,
-      rejected: [...last].filter(([row, { states }]) => !waiting.has(row) && states.every((state) => state === 'rejected')).length,
+      rejected: rejected.length,
       toSend: own.filter((row) => row.atCargo > 0).map((row) => ({ sourceRow: row.sourceRow, count: row.atCargo })),
+      at, codes: sum(Object.values(at), (count) => count) || sum(rejected, ([, { count }]) => count),
     }
   })
   return [...orders.filter((order) => order.waiting > 0), ...orders.filter((order) => order.waiting === 0)]
 }
 
-// Вкладки списка логиста: «Принять», «Отправить импортёру» (заказ принят или отклонён целиком: ждущих строк нет),
-// «Отправлено», «Отклонено», «Все».
-export type CargoTab = 'take' | 'send' | 'gone' | 'rejected' | 'all'
-
-export function inCargoTab(order: CargoOrder, tab: CargoTab): boolean {
-  if (tab === 'take') return order.waiting > 0
-  if (tab === 'send') return order.waiting === 0 && order.toSend.length > 0
-  if (tab === 'gone') return order.sent > 0 || order.accepted > 0
-  return tab === 'all' || order.rejected > 0
+// Место заказа — одно, первое по порядку, где от логиста что-то нужно или лежат коды.
+export function cargoPlace(order: CargoOrder): CargoPlace {
+  if (order.waiting > 0) return 'take'
+  if (order.toSend.length > 0) return 'stock'
+  if (order.sent > 0) return 'way'
+  if (order.at.importer > 0) return 'importer'
+  if (order.at.client > 0) return 'client'
+  return order.rejected > 0 ? 'rejected' : 'stock'
 }
 
-// Следующее действие логиста с заказом; на вкладках «Отправлено» и «Отклонено» его нет.
-export function cargoAction(order: CargoOrder, tab: CargoTab): 'take' | 'send' | null {
-  if (tab === 'gone' || tab === 'rejected') return null
+// Следующее действие логиста с заказом: отправляют, когда ждущих приёмки строк не осталось.
+export function cargoAction(order: CargoOrder): 'take' | 'send' | null {
   return order.waiting > 0 ? 'take' : order.toSend.length > 0 ? 'send' : null
 }
 
-// Плашка статуса — первое, что есть у заказа, по порядку; не у всех его строк — «: N». На вкладке «Отправлено» —
-// только с «Отправлено импортёру», на «Отклонено» — всегда «Отклонено».
-export function cargoState(order: CargoOrder, tab: CargoTab): { tone: string; label: string } {
-  const circulated = order.file?.circulated ?? 0, handed = order.file?.handed ?? 0
-  const rejected = { count: order.rejected, tone: 'error', label: 'Отклонено' }
-  const { count, tone, label } = (tab === 'rejected' ? [rejected] : [
-    { count: order.waiting, tone: 'warn', label: 'Ждёт приёмки' },
-    { count: order.returned, tone: 'error', label: 'Вернул импортёр' },
-    { count: order.toSend.length, tone: 'ok', label: 'Принято' },
-    { count: order.sent, tone: 'ok', label: 'Отправлено импортёру' },
-    { count: order.accepted - circulated, tone: 'ok', label: 'У импортёра' },
-    { count: circulated - handed, tone: 'ok', label: 'Введено в оборот' },
-    { count: handed, tone: 'ok', label: 'У клиента' },
-    rejected,
-  ].slice(tab === 'gone' ? 3 : 0)).find((state) => state.count > 0) ?? { count: order.rows, tone: 'ok', label: 'Принято' }
-  return { tone, label: count < order.rows ? `${label}: ${count}` : label }
+// Самая ранняя и самая поздняя из дат; пустые не в счёт, дат нет — null.
+type Dates = (string | null | undefined)[]
+const sorted = (dates: Dates) => dates.filter((date): date is string => !!date && !Number.isNaN(Date.parse(date))).sort((a, b) => Date.parse(a) - Date.parse(b))
+const earliest = (dates: Dates) => sorted(dates)[0] ?? null
+const latest = (dates: Dates) => sorted(dates).at(-1) ?? null
+
+// Календарных дней от даты до now по местному времени; часы на компьютере отстают — 0. Округление — на случай перевода часов.
+function daysSince(date: string | null, now: Date): number | null {
+  if (!date) return null
+  const midnight = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime()
+  return Math.max(0, Math.round((midnight(now) - midnight(new Date(date))) / 86_400_000))
+}
+export const daysText = (days: number) => days === 0 ? 'сегодня' : `${days} ${plural(days, 'день', 'дня', 'дней')}`
+
+// Позиции накладных заказа с решением по строке; sentAt — когда накладную отправили логисту, billNote — её причина.
+const cargoItems = (order: CargoOrder) => order.bills.flatMap((bill) => bill.items.map((item) => ({ ...item, ...itemState(item, bill), sentAt: bill.createdAt, billNote: bill.note })))
+type CargoItem = ReturnType<typeof cargoItems>[number]
+// Позиция из самой поздней накладной.
+const newest = (items: CargoItem[]) => items.reduce<CargoItem | undefined>((last, item) => last && Date.parse(last.sentAt) >= Date.parse(item.sentAt) ? last : item, undefined)
+const withStatus = (items: CargoItem[], status: CargoItem['status']) => items.filter((item) => item.status === status)
+const rejectNote = (item?: CargoItem) => item?.note.trim() || item?.billNote.trim() || ''
+
+// Строки заказа — и из накладных, и со склада, по порядку файла: item — последняя позиция строки, taken — последняя принятая.
+function cargoLines(order: CargoOrder) {
+  const stock = new Map(order.stock.map((row) => [row.sourceRow, row]))
+  const lines = new Map<number, CargoItem[]>(order.stock.map((row) => [row.sourceRow, []]))
+  for (const item of cargoItems(order)) lines.set(item.sourceRow, [...lines.get(item.sourceRow) ?? [], item])
+  return [...lines].sort(([a], [b]) => a - b).map(([sourceRow, items]) =>
+    ({ sourceRow, items, item: newest(items), taken: newest(withStatus(items, 'accepted')), stock: stock.get(sourceRow) }))
+}
+
+// Недостача принятых позиций: коробок, а коды коробок не известны — кодов; приехало всё — пусто.
+function shortText(items: (CargoItem | undefined)[]): string {
+  const boxes = sum(items, (item) => item?.missingBoxes?.length ?? 0), codes = sum(items, (item) => item?.missing ?? 0)
+  if (boxes > 0) return `${plural(boxes, 'не приехала', 'не приехало', 'не приехало')} ${boxes} ${plural(boxes, 'коробка', 'коробки', 'коробок')}`
+  return codes > 0 ? `${plural(codes, 'не приехал', 'не приехало', 'не приехало')} ${codesText(codes)}` : ''
+}
+
+// «22.12»; прошлый год — с годом.
+function dayText(date: string, now: Date) {
+  const day = new Date(date)
+  return day.toLocaleDateString('ru-RU', day.getFullYear() === now.getFullYear() ? { day: '2-digit', month: '2-digit' } : undefined)
+}
+
+// Сколько дней заказ стоит на своём месте (cargoPlace) и что с ним там: days — null, если даты нет или место конечное; slow —
+// стоит от 3 дней там, где товар должен двигаться.
+type CargoStep = { days: number | null; slow: boolean; note: string; tone?: 'error' }
+export function cargoStep(order: CargoOrder, now: Date): CargoStep {
+  const place = cargoPlace(order), { rows, file, stock } = order
+  const step = (since: string | null, note: string, tone?: 'error'): CargoStep => {
+    const days = daysSince(since, now)
+    return { days, slow: days !== null && days >= 3 && (place === 'take' || place === 'stock' || place === 'way'), note, tone }
+  }
+  // «4 строки из 6».
+  const part = (count: number) => `${rowsText(count)} из ${rows}`
+  if (place === 'take') {
+    const count = order.waiting
+    return step(earliest(withStatus(cargoItems(order), 'sent').map((item) => item.sentAt)), `${plural(count, 'ждёт', 'ждут', 'ждут')} ${count < rows ? part(count) : rowsText(count)}`)
+  }
+  if (place === 'stock') {
+    const held = cargoLines(order).filter((line) => line.stock && line.stock.atCargo > 0)
+    if (held.length === 0) return step(null, 'кодов на складе нет')
+    const since = earliest(held.map((line) => line.stock?.returned ? line.stock.returned.at : line.taken?.decidedAt))
+    if (order.returned > 0) return step(since, `вернул импортёр: ${rowsText(order.returned)}`, 'error')
+    const short = shortText(held.map((line) => line.taken))
+    if (short) return step(since, short, 'error')
+    return step(since, held.length >= rows ? 'принято полностью' : `на складе ${part(held.length)}`)
+  }
+  if (place === 'way') return step(earliest(stock.filter((row) => row.sent > 0).map((row) => row.sentSince)), 'импортёр ещё не принял')
+  if (place === 'importer') return step(earliest(stock.filter((row) => row.accepted > (row.handed ?? 0)).map((row) => row.acceptedAt)),
+    file && file.handed > 0 ? `у клиента ${part(file.handed)}` : file && file.circulated > 0 ? `в обороте ${part(file.circulated)}` : 'принято импортёром')
+  if (place === 'client') {
+    const handed = latest(stock.map((row) => row.handedAt))
+    return step(null, handed ? `передано ${dayText(handed, now)}` : 'передано')
+  }
+  return step(null, rejectNote(newest(withStatus(cargoItems(order), 'rejected'))) || 'отклонено', 'error')
+}
+
+// Полоса «Где товар»: codes — кодов в месте по всем заказам (товар считается там, где лежит), orders — заказов в группе этого
+// места (cargoPlace) с кодами в нём; mine — ход логиста. Коды места есть только у заказов других групп — «в 2 заказах».
+export type CargoSegment = { place: HeldPlace; title: string; codes: number; unit: string; orders: number; sub: string; mine: boolean; tone?: 'warn' }
+export function cargoStrip(orders: CargoOrder[], now: Date): CargoSegment[] {
+  return CARGO_PLACES.flatMap(({ place, title }) => {
+    if (place === 'rejected') return []
+    const held = orders.filter((order) => order.at[place] > 0)
+    const own = held.filter((order) => cargoPlace(order) === place), count = own.length
+    const codes = sum(orders, (order) => order.at[place])
+    const ordersText = `${count} ${plural(count, 'заказ', 'заказа', 'заказов')}`
+    // Дней ждёт самый долгий заказ в пути; меньше трёх — не пишем.
+    const days = place === 'way' ? Math.max(0, ...own.map((order) => cargoStep(order, now).days ?? 0)) : 0
+    const sub = count === 0 ? held.length === 0 ? 'нет заказов' : `в ${held.length} ${plural(held.length, 'заказе', 'заказах', 'заказах')}` : {
+      take: `${ordersText} ${plural(count, 'ждёт', 'ждут', 'ждут')} приёмки`,
+      stock: `${ordersText} можно отправить`,
+      way: days >= 3 ? `${ordersText} · ${plural(count, 'не принят', 'не приняты', 'не приняты')} ${daysText(days)}` : ordersText,
+      importer: ordersText,
+      client: `${ordersText} ${plural(count, 'передан', 'переданы', 'переданы')} полностью`,
+    }[place]
+    return [{ place, title, codes, unit: plural(codes, 'код', 'кода', 'кодов'), orders: count, sub, mine: count > 0 && (place === 'take' || place === 'stock'), tone: days >= 3 ? 'warn' as const : undefined }]
+  })
+}
+
+// Строка раскрытого заказа: parts — где её коды сейчас, по порядку цепочки; since — с какого числа они в первом из этих мест.
+export type CargoRowPart = { label: string; tone: 'ok' | 'warn' | 'error'; count: number; note: string }
+export type CargoRow = { sourceRow: number; article: string; name: string; sizes: string; boxCode: string; codes: number; parts: CargoRowPart[]; since: string | null }
+export function cargoRows(order: CargoOrder): CargoRow[] {
+  return cargoLines(order).map(({ sourceRow, items, item, taken, stock }) => {
+    const places: { part: CargoRowPart; at?: string | null }[] = []
+    const add = (label: string, count: number, at?: string | null, note = '', tone: CargoRowPart['tone'] = 'ok') => { if (count > 0) places.push({ part: { label, tone, count, note }, at }) }
+    const waiting = withStatus(items, 'sent')
+    add('Ждёт приёмки', sum(waiting, (one) => one.count), earliest(waiting.map((one) => one.sentAt)), '', 'warn')
+    if (stock) {
+      const { atCargo, sent, accepted, circulated = 0, handed = 0, returned } = stock
+      if (returned) add('Вернул импортёр', atCargo, returned.at, ['у вас на складе', returned.note.trim()].filter(Boolean).join(' · '), 'error')
+      else add('У вас на складе', atCargo, taken?.decidedAt, shortText([taken]))
+      add('В пути к импортёру', sent, stock.sentSince, stock.sentTo)
+      add('У импортёра', accepted - circulated, stock.acceptedAt)
+      add('Введено в оборот', circulated - handed, stock.circulatedAt)
+      add('У клиента', handed, stock.handedAt)
+    }
+    if (places.length === 0 && item?.status === 'rejected') add('Отклонено', item.count, item.decidedAt, rejectNote(item), 'error')
+    return {
+      sourceRow, article: item?.article || stock?.article || '', name: item?.name || stock?.name || '', sizes: item?.sizes || stock?.sizes || '', boxCode: item?.boxCode ?? '',
+      codes: sum(places, ({ part }) => part.count), parts: places.map(({ part }) => part), since: places[0]?.at || null,
+    }
+  })
+}
+
+// «Путь заказа» — случившиеся шаги по порядку; «: N» — строк.
+export type CargoPathStep = { label: string; at: string | null; tone?: 'warn' | 'error' }
+export function cargoPath(order: CargoOrder): CargoPathStep[] {
+  const { stock, rows, waiting, returned, rejected } = order
+  const items = cargoItems(order), taken = withStatus(items, 'accepted')
+  // Отклонённые строки — те, чья последняя позиция отклонена; отклонила система (логиста отключали) — без «вами».
+  const refused = withStatus(cargoLines(order).flatMap((line) => line.item ?? []), 'rejected')
+  const takenRows = new Set(taken.map((item) => item.sourceRow)).size
+  const sent = stock.filter((row) => row.sent + row.accepted > 0), accepted = stock.filter((row) => row.accepted > 0)
+  const circulated = stock.filter((row) => (row.circulated ?? 0) > 0), handed = stock.filter((row) => (row.handed ?? 0) > 0)
+  const steps: (CargoPathStep & { count: number })[] = [
+    { count: waiting, label: `Ждёт приёмки: ${waiting}`, at: earliest(withStatus(items, 'sent').map((item) => item.sentAt)), tone: 'warn' },
+    { count: takenRows, label: takenRows < rows ? `Принято вами: ${takenRows}` : 'Принято вами', at: latest(taken.map((item) => item.decidedAt)) },
+    { count: rejected, label: `${refused.some((item) => item.bySystem) ? 'Отклонено' : 'Отклонено вами'}: ${rejected}`, at: latest(refused.map((item) => item.decidedAt)), tone: 'error' },
+    { count: sent.length, label: 'Отправлено импортёру', at: latest(sent.map((row) => row.sentAt)) },
+    { count: accepted.length, label: `Импортёр принял: ${accepted.length}`, at: latest(accepted.map((row) => row.acceptedAt)) },
+    { count: returned, label: `Импортёр вернул: ${returned}`, at: latest(stock.filter((row) => row.atCargo > 0).map((row) => row.returned?.at)), tone: 'error' },
+    { count: circulated.length, label: `Введено в оборот: ${circulated.length}`, at: latest(circulated.map((row) => row.circulatedAt)) },
+    { count: handed.length, label: `У клиента: ${handed.length}`, at: latest(handed.map((row) => row.handedAt)) },
+  ]
+  return steps.filter((step) => step.count > 0).map(({ label, at, tone }) => ({ label, at, tone }))
+}
+
+// Страница списка по группам (cargoPlace). На страницы делятся строки открытых групп подряд; свёрнутая (closed) стоит там, где
+// были бы её строки, а после последней строки — на последней странице. count — заказов в группе, orders — её строки на этой
+// странице, from — сквозной номер первой из них.
+export type CargoGroup = { place: CargoPlace; title: string; count: number; open: boolean; from: number; orders: CargoOrder[] }
+export function cargoGroups(orders: CargoOrder[], closed: ReadonlySet<CargoPlace>, page: number, size: number): { page: number; pages: number; total: number; shown: number; groups: CargoGroup[] } {
+  const all = CARGO_PLACES.map(({ place, group }) => ({ place, title: group, open: !closed.has(place), own: orders.filter((order) => cargoPlace(order) === place) }))
+  const pages = Math.max(1, Math.ceil(sum(all, ({ open, own }) => open ? own.length : 0) / size))
+  const current = Math.min(page, pages)
+  const start = (current - 1) * size, end = start + size
+  const groups: CargoGroup[] = []
+  // Открытых строк перед группой.
+  let before = 0
+  for (const { place, title, open, own } of all) {
+    const rows = open ? own.slice(Math.max(0, start - before), Math.max(0, end - before)) : []
+    const here = open ? rows.length > 0 : own.length > 0 && before >= start && (before < end || current === pages)
+    if (here) groups.push({ place, title, count: own.length, open, from: Math.max(before, start) + 1, orders: rows })
+    if (open) before += own.length
+  }
+  return { page: current, pages, total: orders.length, shown: sum(groups, (group) => group.orders.length), groups }
+}
+
+// Страница, на которой стоит заголовок группы place: после сворачивания и разворачивания он переезжает.
+export function cargoGroupPage(orders: CargoOrder[], closed: ReadonlySet<CargoPlace>, place: CargoPlace, size: number): number {
+  for (let page = 1; ; page++) {
+    const list = cargoGroups(orders, closed, page, size)
+    if (page >= list.pages || list.groups.some((group) => group.place === place)) return page
+  }
 }
 
 // Поиск логиста: клиент, отправитель, файл, № накладной, артикул и код коробки — строки (15271-003) или одной коробки
