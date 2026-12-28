@@ -311,6 +311,25 @@ describe('Приёмка импортёра: группы', () => {
   })
 })
 
+// Уведомление о новой накладной ведёт на уже открытую «Приёмку» (navigate с refresh): в прежнем списке этой накладной нет.
+describe('Приёмка импортёра: открыть заново', () => {
+  it('переход с refresh на накладную, которой нет в прежнем списке, — накладные перечитываются, она открывается; без refresh — «не найдена»', async () => {
+    importerShipments.mockResolvedValue([local(101, 'accepted', 12)])
+    await openAt(LIST)
+    importerShipments.mockResolvedValue([local(102, 'sent', 13), local(101, 'accepted', 12)])
+
+    act(() => navigate(`${LIST}?id=102`, { search: true }))
+    expect(screen.getByRole('heading', { name: 'Накладная не найдена' })).toBeTruthy()
+    expect(importerShipments).toHaveBeenCalledTimes(1)
+
+    act(() => navigate(`${LIST}?id=102`, { search: true, refresh: true }))
+    expect(screen.queryByRole('heading', { name: 'Накладная не найдена' })).toBeNull()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Накладная № 102' })).toBeTruthy()
+    expect(importerShipments).toHaveBeenCalledTimes(2)
+    expect(address()).toBe(`${LIST}?id=102`)
+  })
+})
+
 describe('Приёмка импортёра: из списка в накладную и обратно', () => {
   it('«Приёмка» возвращает к тому же месту, поиску и странице; строка и ссылка с номером ведут на один адрес', async () => {
     importerShipments.mockResolvedValue(Array.from({ length: 27 }, (_, index) => local(127 - index, 'accepted', 12, { progress: [part(1, { circulated: 180 })] })))

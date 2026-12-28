@@ -62,6 +62,9 @@ type Service struct {
 	// Background запускает разбор ИИ созданного заказа (CreateFile): по умолчанию — в горутине; тесты подменяют (сразу).
 	Background func(run func())
 	parseSlots chan struct{} // места фоновых разборов (maxBackgroundParses)
+
+	// Notifications — уведомления участникам (notifications.go); nil — выключены.
+	Notifications NotificationRepository
 }
 
 // maxBackgroundParses — сколько фоновых разборов ИИ идёт одновременно, остальные ждут.

@@ -185,6 +185,8 @@ var notRecorded = map[string]bool{
 	// Маркировки: сохранение таблицы после каждого ответа человека и проверка — слишком часто.
 	"PUT /api/marking/files/:id":        true,
 	"POST /api/marking/files/:id/check": true,
+	// Уведомления прочитаны — не действие с данными, а открытый колокольчик.
+	"POST /api/marking/notifications/read": true,
 }
 
 // recordAction — после обработчика: изменение от вошедшего сотрудника (его кладёт requireUser) пишется

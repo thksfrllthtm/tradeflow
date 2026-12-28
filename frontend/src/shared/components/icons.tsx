@@ -70,6 +70,7 @@ export const iconPaths = {
   Ban: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM3.75 3.75l8.5 8.5', // Отклонить: перечёркнутый круг (крестик — «Отмена»)
   Cycle: 'M13 2.5V6H9.5M3.3 6.3a5 5 0 0 1 8.2-1.9L13 6M3 13.5V10H6.5M12.7 9.7a5 5 0 0 1-8.2 1.9L3 10', // Ввести в оборот: две стрелки по кругу
   Play: 'M5.5 3.5v9l7-4.5z', // Взять в работу: треугольник «пуск»
+  Bell: 'M4.5 7a3.5 3.5 0 0 1 7 0c0 2.8 1.25 3.75 1.25 4.5h-9.5C3.25 10.75 4.5 9.8 4.5 7zM6.75 13.5h2.5M8 3.5v-1', // Уведомления: колокольчик
   Snowflake: 'M8 2.5V13.5M12.76 5.25L3.24 10.75M12.76 10.75L3.24 5.25M6.6 2.9L8 4.2L9.4 2.9M11.72 4.24L11.29 6.1L13.12 6.66M13.12 9.34L11.29 9.9L11.72 11.76M9.4 13.1L8 11.8L6.6 13.1M4.28 11.76L4.71 9.9L2.88 9.34M2.88 6.66L4.71 6.1L4.28 4.24', // Снег: включить/выключить
 } as const
 
@@ -139,6 +140,7 @@ export const UndoIcon = make('Undo')
 export const RedoIcon = make('Redo')
 export const FilterIcon = make('Filter')
 export const ClockIcon = make('Clock')
+export const BellIcon = make('Bell')
 export const SnowflakeIcon = make('Snowflake')
 export const AlertCircleIcon = make('AlertCircle')
 export const ExcelIcon = make('Excel')

@@ -92,7 +92,7 @@ type FileRepository interface {
 	AcceptMarkingImporterShipment(ctx context.Context, id, importerID int64, count int, missing []repository.MarkingShipmentMissing, note string) error
 	RejectMarkingImporterShipment(ctx context.Context, id, importerID int64, count int, note string) error
 	UndoMarkingImporterShipment(ctx context.Context, id, importerID int64) (deleted bool, err error)
-	RecallMarkingImporterShipmentRows(ctx context.Context, cargoID int64, rows []repository.MarkingShipmentRow) error
+	RecallMarkingImporterShipmentRows(ctx context.Context, cargoID int64, rows []repository.MarkingShipmentRow) ([]repository.MarkingRecalledShipment, error)
 	MarkingImporterShipmentCodes(ctx context.Context, id int64) ([]repository.MarkingCode, error)
 	// Склад импортёра: ввод в оборот и передача клиенту (importer_operations.go).
 	MarkingImporterStock(ctx context.Context, importerID int64) ([]repository.MarkingImporterStockRow, error)
@@ -1592,7 +1592,11 @@ func (s *Service) Submit(ctx context.Context, id, userID int64, admin bool) erro
 		return err
 	}
 	if file.SentCount > 0 {
-		return s.submitOpen(ctx, file, admin || file.CreatedBy != nil && *file.CreatedBy == userID)
+		if err := s.submitOpen(ctx, file, admin || file.CreatedBy != nil && *file.CreatedBy == userID); err != nil {
+			return err
+		}
+		s.notify(ctx, userID, orderNotice(NoticeRowsResent, "Исправленные строки снова на модерации", file), idOrZero(file.AssigneeID))
+		return nil
 	}
 	rows, err := fileRows(file)
 	if err != nil {
@@ -1655,7 +1659,11 @@ func (s *Service) Submit(ctx context.Context, id, userID int64, admin bool) erro
 	if errors.Is(err, repository.ErrMarkingChanged) {
 		return &ConflictError{Message: "Заказ изменился во время отправки: отправьте ещё раз"}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	s.notifySubmitted(ctx, userID, id, file.ReturnedAt != nil)
+	return nil
 }
 
 // submitOpen — отправить на модерацию строки отправленного заказа file, открытые для правки (Submit): вопросов и
@@ -1775,7 +1783,14 @@ func (s *Service) Withdraw(ctx context.Context, id, userID int64) error {
 // Release — снять закрепление заказа: импортеру userID — только своё (иначе repository.ErrMarkingNotAssignee) и не раньше
 // отправки заказа (иначе repository.ErrNotFound: он его ещё не видит), repository.AllUsers (администратор) — любое; нет заказа — repository.ErrNotFound.
 func (s *Service) Release(ctx context.Context, id, userID int64) error {
-	return s.files.ReleaseMarkingFile(ctx, id, userID)
+	before, known := s.noticeOrder(ctx, id) // до записи: после неё прежнего импортёра уже не узнать
+	if err := s.files.ReleaseMarkingFile(ctx, id, userID); err != nil {
+		return err
+	}
+	if known {
+		s.notifyReleased(ctx, before, userID == repository.AllUsers)
+	}
+	return nil
 }
 
 // Assign — администратор закрепляет заказ за импортером userID в любом состоянии заказа. Сотрудника нет, он не импортер
@@ -1795,11 +1810,18 @@ func (s *Service) Assign(ctx context.Context, id, userID int64) error {
 	if user.DisabledAt != nil {
 		return &service.ValidationError{Field: "userId", Message: "Сотрудник отключён"}
 	}
+	before, known := s.noticeOrder(ctx, id) // до записи: после неё прежнего импортёра уже не узнать
 	err = s.files.AssignMarkingFile(ctx, id, userID)
 	if errors.Is(err, repository.ErrMarkingOwnerImporter) {
 		return &service.ValidationError{Field: "userId", Message: "Свой заказ импортер ведёт сам"}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if known {
+		s.notifyAssigned(ctx, before, userID)
+	}
+	return nil
 }
 
 // DeleteFile — удалить файл и его исходник; сбой удаления исходника — только в журнал.

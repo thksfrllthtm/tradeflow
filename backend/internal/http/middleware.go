@@ -39,7 +39,7 @@ func (s *Server) requireUser(c *gin.Context) {
 // заказа — открыт и ему). Логист (карго): вход, экран заказов
 // «Маркировок» (только чтение своих строк: cargoMarkingRoutes в requireMarking), передачи от клиентов (приёмка по
 // строкам, накладная) и отправка импортёру с экрана заказа (склад логиста cargo-stock, список импортёров, отправка и
-// передача по ключу; список передач импортёру — только импортёру; склада клиента нет). Поставщик: вход и «Маркировки»
+// передача по ключу; список передач импортёру — только импортёру; склада клиента нет) и свои уведомления. Поставщик: вход и «Маркировки»
 // (свои заказы как у клиента до модерации; склад, передачи и коды закрывают requireRoles; список импортёров — выбрать
 // импортёра заказа — открыт). Клиенту, карго и поставщику
 // записи администратора белые списки не расширяют.
@@ -51,7 +51,7 @@ var sectionPrefixes = map[string][]string{
 	},
 	repository.RoleClient: {"/api/auth", "/api/marking"},
 	repository.RoleCargo: {"/api/auth", "/api/marking/shipments", "/api/marking/cargo-stock", "/api/marking/importers",
-		"/api/marking/importer-shipments", "/api/marking/files"},
+		"/api/marking/importer-shipments", "/api/marking/files", "/api/marking/notifications"},
 	repository.RoleSupplier: {"/api/auth", "/api/marking"},
 }
 

@@ -7353,6 +7353,60 @@ describe('MarkingPage', () => {
       } finally { window.history.replaceState(null, '', '/') }
     })
 
+    // Уведомление из колокольчика (navigate с refresh) открывает страницу заново, в том числе этот же заказ: её прочитают с
+    // сервера сразу. Правка должна дойти туда раньше — иначе новая страница покажет заказ без неё, а следующая её затрёт.
+    it.each(['правка ждёт паузы', 'запрос в пути'])('%s — переход с refresh на этот же заказ ждёт сохранения, обычный — нет', async (when) => {
+      window.history.replaceState(null, '', '/marking/12')
+      const opened = vi.fn()
+      window.addEventListener('tradeflow-navigate', opened)
+      try {
+        await openFake()
+        const saving = deferred()
+        saveFile.mockReturnValueOnce(saving.promise.then(() => undefined))
+        typeSizes(2, '37')
+        if (when === 'запрос в пути') await tick(800)
+
+        act(() => navigate('/marking/12', { refresh: true }))
+        await settle()
+        expect(saveFile).toHaveBeenCalledTimes(1)
+        expect(opened).not.toHaveBeenCalled()
+        noDialog()
+
+        saving.resolve()
+        await settle()
+        expect(opened).toHaveBeenCalledTimes(1)
+        expect(saveFile).toHaveBeenCalledTimes(1)
+        noDialog()
+      } finally { window.removeEventListener('tradeflow-navigate', opened); window.history.replaceState(null, '', '/') }
+    })
+
+    it('сохранение перед переходом с refresh не удалось — вопрос; «Уйти» — правка не досылается за спиной новой страницы', async () => {
+      window.history.replaceState(null, '', '/marking/12')
+      const opened = vi.fn()
+      window.addEventListener('tradeflow-navigate', opened)
+      try {
+        file.mockResolvedValue(sample())
+        const view = render(<ConfirmProvider><MarkingPage user={admin} fileId={12} onLogout={() => undefined} /></ConfirmProvider>)
+        await screen.findByRole('grid')
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        saveFile.mockRejectedValue(new Error('сеть недоступна'))
+        typeSizes(2, '37')
+
+        act(() => navigate('/marking/12', { refresh: true }))
+        await settle()
+        expect(opened).not.toHaveBeenCalled()
+        fireEvent.click(within(dialog('Уйти без сохранения?')).getByRole('button', { name: 'Уйти' }))
+        await settle()
+        expect(opened).toHaveBeenCalledTimes(1)
+
+        // Страницу закрыли (App монтирует её заново) — потерянная правка больше не отправляется.
+        const sent = saveFile.mock.calls.length
+        view.unmount()
+        await settle()
+        expect(saveFile).toHaveBeenCalledTimes(sent)
+      } finally { window.removeEventListener('tradeflow-navigate', opened); window.history.replaceState(null, '', '/') }
+    })
+
     it('ошибка, затем новая правка — уходит одним запросом и прежняя, и новая', async () => {
       await openFake()
       saveFile.mockRejectedValueOnce(new Error('сеть недоступна'))

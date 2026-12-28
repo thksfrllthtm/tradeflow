@@ -113,6 +113,7 @@ func NewServer(database *repository.Repository, cfg config.Config) *Server {
 	})
 	// Свои значения списков маркировок действуют сразу после запуска, до первого запроса.
 	if database != nil {
+		server.marking.Notifications = database // без БД (тесты) — nil: уведомления выключены
 		loadCtx, cancelLoad := context.WithTimeout(context.Background(), 10*time.Second)
 		server.marking.LoadOptions(loadCtx)
 		cancelLoad()
@@ -629,6 +630,11 @@ func (s *Server) Router() *gin.Engine {
 	shipmentRoutes.POST("/client-shipments/:id/reject", recipientOnly, s.rejectMarkingClientShipment)
 	shipmentRoutes.POST("/client-shipments/:id/recall", requireRoles("Отозвать передачу клиенту может только импортёр", repository.RoleImporter),
 		s.recallMarkingClientShipment)
+	// Уведомления (миграция 000108) — всем участникам маркировок, каждому только свои.
+	notified := requireRoles("Уведомления доступны участникам маркировок", repository.RoleAdmin, repository.RoleImporter, repository.RoleModerator,
+		repository.RoleClient, repository.RoleSupplier, repository.RoleCargo)
+	shipmentRoutes.GET("/notifications", notified, s.listMarkingNotifications)
+	shipmentRoutes.POST("/notifications/read", notified, s.readMarkingNotifications)
 
 	// Неизвестный адрес. С STATIC_DIR (Railway) сервер отдаёт и сайт: GET/HEAD не к /api — файл из папки сайта
 	// или index.html (маршруты SPA). Без STATIC_DIR (локально сайт отдаёт Vite), для /api и других методов — JSON 404.

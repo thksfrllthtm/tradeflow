@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/features/auth/authApi'
 import { Role, User } from '@/shared/types/user'
-import { BeforeNavigate, beforeNavigateEvent } from '@/shared/router/router'
+import { BeforeNavigate, beforeNavigateEvent, navigate } from '@/shared/router/router'
 import { App, internalPath } from './App'
 
 const client: User = { id: 1, name: 'Тест', email: 'test@example.com', role: 'client' }
@@ -13,8 +13,16 @@ vi.mock('@/features/auth/authApi', () => ({ authApi: { me: vi.fn(), logout: vi.f
 vi.mock('@/features/auth/LoginPage', () => ({ LoginPage: ({ onLogin }: { onLogin: (user: User) => void }) => <button onClick={() => onLogin(client)}>Войти</button> }))
 vi.mock('@/features/home/HomePage', () => ({ HomePage: () => <p>Главная</p> }))
 vi.mock('@/features/marking/MarkingListPage', () => ({ MarkingListPage: ({ onLogout }: { onLogout: () => void }) => <><p>Список маркировок</p><button onClick={onLogout}>Выйти</button></> }))
-vi.mock('@/features/marking/MarkingPage', () => ({ MarkingPage: ({ fileId }: { fileId: number }) => <p>Заказ {fileId}</p> }))
-vi.mock('@/features/marking/AcceptancePage', () => ({ AcceptancePage: () => <p>Приёмка</p> }))
+// mounted — сколько раз страница заказа или «Приёмка» смонтирована: открытие заново (navigate с refresh) монтирует её с нуля.
+const mounted = vi.hoisted(() => vi.fn())
+vi.mock('@/features/marking/MarkingPage', async () => {
+  const { useEffect } = await import('react')
+  return { MarkingPage: ({ fileId }: { fileId: number }) => { useEffect(() => { mounted() }, []); return <p>Заказ {fileId}</p> } }
+})
+vi.mock('@/features/marking/AcceptancePage', async () => {
+  const { useEffect } = await import('react')
+  return { AcceptancePage: () => { useEffect(() => { mounted() }, []); return <p>Приёмка</p> } }
+})
 
 vi.mock('@/features/markingRules/MarkingRulesPage', () => ({ MarkingRulesPage: () => <p>Правила</p> }))
 
@@ -248,5 +256,41 @@ describe('App: поставщик', () => {
     await open('/marking', 'supplier')
     expect(await screen.findByText('Список маркировок')).toBeTruthy()
     expect(window.location.pathname).toBe('/marking')
+  })
+})
+
+// Уведомление из колокольчика ведёт туда, где человек уже стоит: без открытия заново он видел бы прежние данные.
+describe('App: открыть страницу заново', () => {
+  it('импортёр на заказе: navigate с refresh монтирует страницу заказа заново, без refresh — нет', async () => {
+    await open('/marking/12', 'importer')
+    expect(await screen.findByText('Заказ 12')).toBeTruthy()
+    expect(mounted).toHaveBeenCalledTimes(1)
+
+    act(() => navigate('/marking/12', { search: true }))
+    expect(mounted).toHaveBeenCalledTimes(1)
+
+    act(() => navigate('/marking/12', { search: true, refresh: true }))
+    expect(mounted).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('Заказ 12')).toBeTruthy()
+    expect(window.location.pathname).toBe('/marking/12')
+  })
+
+  // «Приёмка» перечитывает накладные сама (useRefresh), не теряя идущее действие, — заново не монтируется.
+  it('импортёр на «Приёмке»: navigate с refresh страницу не перемонтирует', async () => {
+    await open('/marking/importer-shipments', 'importer')
+    expect(await screen.findByText('Приёмка')).toBeTruthy()
+
+    act(() => navigate('/marking/importer-shipments?id=5', { search: true, refresh: true }))
+    expect(mounted).toHaveBeenCalledTimes(1)
+    expect(window.location.search).toBe('?id=5')
+  })
+
+  it('с «Приёмки» на заказ по уведомлению — страница заказа монтируется один раз', async () => {
+    await open('/marking/importer-shipments', 'importer')
+    expect(await screen.findByText('Приёмка')).toBeTruthy()
+
+    act(() => navigate('/marking/12', { search: true, refresh: true }))
+    expect(screen.getByText('Заказ 12')).toBeTruthy()
+    expect(mounted).toHaveBeenCalledTimes(2)
   })
 })

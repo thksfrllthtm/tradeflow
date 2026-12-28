@@ -773,9 +773,9 @@ func (r *boxFiles) RejectMarkingImporterShipment(_ context.Context, _, _ int64, 
 	return r.err
 }
 
-func (r *boxFiles) RecallMarkingImporterShipmentRows(_ context.Context, _ int64, rows []repository.MarkingShipmentRow) error {
+func (r *boxFiles) RecallMarkingImporterShipmentRows(_ context.Context, _ int64, rows []repository.MarkingShipmentRow) ([]repository.MarkingRecalledShipment, error) {
 	r.writes, r.rows = r.writes+1, rows
-	return r.err
+	return nil, r.err
 }
 
 // codesOf — коды codes строки row заказа file.

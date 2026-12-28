@@ -25,7 +25,7 @@ import { TranslatorPage } from '@/features/translator/TranslatorPage'
 import { TranslatorDocumentPage } from '@/features/translator/TranslatorDocumentPage'
 import { NctPage } from '@/features/nct/NctPage'
 import { NctBatchPage } from '@/features/nct/NctBatchPage'
-import { isOldImporterPath, mayLeave, navigate, parseRoute, paths, usePathname } from '@/shared/router/router'
+import { isOldImporterPath, mayLeave, navigate, parseRoute, paths, usePathname, useRefreshKey } from '@/shared/router/router'
 
 const estimatePages: string[] = ['goods']
 const codeBasePages: string[] = ['products', 'decisions']
@@ -45,6 +45,9 @@ export function App() {
   const [checkingSession, setCheckingSession] = useState(true)
   const [sessionNotice, setSessionNotice] = useState('')
   const pathname = usePathname()
+  // Уведомление ведёт на заказ, который уже открыт, — страница монтируется заново и перечитывает всё (список заказов и
+  // «Приёмка» перечитывают данные сами — useRefresh).
+  const fresh = useRefreshKey()
   const route = parseRoute(pathname)
   const devIcons = DevIconsPage !== null && pathname === '/dev/icons'
   const devUi = DevUiPage !== null && pathname === '/dev/ui'
@@ -128,7 +131,7 @@ export function App() {
     case 'dataUpdates': return isAdmin(user) ? <DataUpdatesPage user={user} onLogout={() => void logout()} /> : null
     case 'markingRules': return canMarkingRules(user) ? <MarkingRulesPage user={user} onLogout={() => void logout()} /> : null
     case 'marking': return !markingOpen(user) ? null : route.fileId
-      ? <MarkingPage key={route.fileId} user={user} fileId={route.fileId} onLogout={() => void logout()} />
+      ? <MarkingPage key={`${route.fileId}:${fresh}`} user={user} fileId={route.fileId} onLogout={() => void logout()} />
       : <MarkingListPage user={user} onLogout={() => void logout()} />
     case 'acceptance': return !canAccept(user) ? null : <AcceptancePage user={user} onLogout={() => void logout()} />
     case 'importerShipments': return user.role !== 'importer' ? null : <AcceptancePage user={user} onLogout={() => void logout()} />

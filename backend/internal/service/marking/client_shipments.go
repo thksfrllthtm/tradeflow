@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 )
@@ -66,7 +67,16 @@ func (s *Service) AcceptClientShipment(ctx context.Context, id, clientID int64, 
 		return repository.MarkingClientShipment{}, clientDecisionError(err)
 	}
 	shipment, err := s.files.MarkingClientShipment(ctx, id)
-	return clientShipmentView(shipment), err
+	shipment = clientShipmentView(shipment) // у удалённого импортёра id — 0: наследнику-администратору уведомление не идёт
+	if err == nil {
+		title := fmt.Sprintf("Клиент принял накладную № %d", id)
+		if len(missing) > 0 {
+			title += " с недостачей"
+		}
+		s.notify(ctx, clientID, repository.MarkingNotification{Kind: NoticeClientBillAccepted, Title: title,
+			Detail: shipment.ClientName, FileID: s.billOrder(ctx, shipment), BillID: &id}, shipment.ImporterID)
+	}
+	return shipment, err
 }
 
 // RejectClientShipment — клиент clientID отклоняет адресованную ему накладную id с причиной note, как
@@ -80,7 +90,37 @@ func (s *Service) RejectClientShipment(ctx context.Context, id, clientID int64, 
 		return repository.MarkingClientShipment{}, clientDecisionError(err)
 	}
 	shipment, err := s.files.MarkingClientShipment(ctx, id)
-	return clientShipmentView(shipment), err
+	shipment = clientShipmentView(shipment)
+	if err == nil {
+		s.notify(ctx, clientID, repository.MarkingNotification{Kind: NoticeClientBillRejected, FileID: s.billOrder(ctx, shipment), BillID: &id,
+			Title: fmt.Sprintf("Клиент отклонил накладную № %d", id), Detail: shipment.ClientName + " · " + note}, shipment.ImporterID)
+	}
+	return shipment, err
+}
+
+// billOrder — заказ накладной shipment для ссылки уведомления, если её импортёр создал этот заказ сам: такую накладную он видит
+// на странице заказа («Передачи»). Заказ клиента, который он лишь ведёт, — nil: накладной там нет, сайт поведёт в «Приёмку»,
+// где её коды — в накладной от логистики. Заказов несколько — решает заказ первой позиции; состав или доступ не прочитан —
+// тоже nil: действие уже выполнено и от этого не падает.
+func (s *Service) billOrder(ctx context.Context, shipment repository.MarkingClientShipment) *int64 {
+	if s.Notifications == nil {
+		return nil
+	}
+	var items []repository.MarkingShipmentItem
+	if json.Unmarshal(shipment.Items, &items) != nil || len(items) == 0 {
+		return nil
+	}
+	id := items[0].FileID
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+	defer cancel()
+	access, err := s.files.MarkingFileAccess(ctx, id)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		log.Printf("marking file %d: access not read for notification: %v", id, err)
+	}
+	if err != nil || access.Owner != shipment.ImporterID {
+		return nil
+	}
+	return &id
 }
 
 // clientDecisionError — как importerDecisionError; состав накладной клиенту не меняется, поэтому другое количество —

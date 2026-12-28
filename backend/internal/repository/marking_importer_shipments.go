@@ -775,15 +775,23 @@ func deleteMarkingDirectShipment(tx *gorm.DB, id int64) error {
 	return nil
 }
 
+// MarkingRecalledShipment — передача импортёру ImporterID (0 — он удалён), из которой карго вернуло строки; Deleted — строк
+// в ней не осталось, и она удалена.
+type MarkingRecalledShipment struct {
+	ID         int64
+	ImporterID int64
+	Deleted    bool
+}
+
 // RecallMarkingImporterShipmentRows — карго cargoID возвращает себе строки rows (повтор — один раз) из всех своих
 // передач импортёрам, ещё ждущих приёмки, одной транзакцией: коды — снова у карго (importer_shipment_id NULL), позиции
 // удаляются из items, code_count — минус их count, changed_at — сейчас; передача без позиций удаляется. Хоть у одной
 // строки нет ждущих кодов у импортёра (принял, отклонил или не отправляли) — ErrMarkingShipmentDecided, ничего не
-// изменено.
+// изменено. Возвращает затронутые передачи — для уведомлений их импортёрам.
 //
 // Блокировки — по порядку: замок передач карго (как CreateMarkingImporterShipment), передачи с этими строками (FOR
 // UPDATE по id: с решением импортёра — по очереди), коды.
-func (r *Repository) RecallMarkingImporterShipmentRows(ctx context.Context, cargoID int64, rows []MarkingShipmentRow) error {
+func (r *Repository) RecallMarkingImporterShipmentRows(ctx context.Context, cargoID int64, rows []MarkingShipmentRow) ([]MarkingRecalledShipment, error) {
 	found := make(map[MarkingShipmentRow]bool, len(rows))
 	pairs := make([][]any, 0, len(rows))
 	for _, row := range rows {
@@ -793,7 +801,8 @@ func (r *Repository) RecallMarkingImporterShipmentRows(ctx context.Context, carg
 			pairs = append(pairs, []any{row.FileID, row.SourceRow})
 		}
 	}
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var recalled []MarkingRecalledShipment
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockMarkingImporterShipmentCargo(tx, cargoID); err != nil {
 			return err
 		}
@@ -823,6 +832,11 @@ func (r *Repository) RecallMarkingImporterShipmentRows(ctx context.Context, carg
 			if err := tx.Exec(`UPDATE marking_codes SET importer_shipment_id = NULL WHERE importer_shipment_id = ? AND (file_id, source_row) IN ?`, shipment.ID, pairs).Error; err != nil {
 				return fmt.Errorf("recall marking importer shipment codes: %w", err)
 			}
+			importer := shipment.ImporterID
+			if shipment.ImporterDeletedName != nil {
+				importer = 0 // импортёр удалён, importer_id — наследник: уведомлять некого
+			}
+			recalled = append(recalled, MarkingRecalledShipment{ID: shipment.ID, ImporterID: importer, Deleted: len(kept) == 0})
 			if len(kept) == 0 {
 				if err := tx.Delete(&MarkingImporterShipment{}, shipment.ID).Error; err != nil {
 					return fmt.Errorf("delete marking importer shipment: %w", err)
@@ -845,6 +859,10 @@ func (r *Repository) RecallMarkingImporterShipmentRows(ctx context.Context, carg
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return recalled, nil
 }
 
 // MarkingImporterShipmentCodes — коды передачи импортёру id, как MarkingShipmentCodes.

@@ -60,7 +60,11 @@ func (s *Service) AskRowEdit(ctx context.Context, id, userID int64, sourceRow in
 		return nil, &ConflictError{Message: "Просьба уже отправлена"}
 	}
 	row.Edit, row.EditNote = EditAsked, ""
-	return s.saveRowEdit(ctx, file, table, nil)
+	view, err := s.saveRowEdit(ctx, file, table, nil)
+	if err == nil {
+		s.notify(ctx, userID, orderNotice(NoticeEditAsked, "Просят изменить строку", file), idOrZero(file.AssigneeID))
+	}
+	return view, err
 }
 
 // CancelRowEdit — владелец userID отзывает просьбу об изменении строки sourceRow, пока на неё не ответили, или убирает ответ
@@ -180,7 +184,11 @@ func (s *Service) AskRows(ctx context.Context, id, userID int64, count int) (*Fi
 		return nil, &ConflictError{Message: "Просьба уже отправлена"}
 	}
 	file.RowsAsked, file.RowsNote = count, ""
-	return s.savedRows(ctx, id, s.files.SaveMarkingRowsRequest(ctx, &file, false))
+	view, err := s.savedRows(ctx, id, s.files.SaveMarkingRowsRequest(ctx, &file, false))
+	if err == nil {
+		s.notify(ctx, userID, orderNotice(NoticeRowsAsked, fmt.Sprintf("Просят добавить строки: %d", count), file), idOrZero(file.AssigneeID))
+	}
+	return view, err
 }
 
 // CancelRows — автор заказа userID отзывает просьбу о новых строках или убирает ответ на неё с отказом; убирать нечего — файл

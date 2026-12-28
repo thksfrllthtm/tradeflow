@@ -121,8 +121,13 @@ func (s *Service) CreateImporterShipment(ctx context.Context, cargoID, importerI
 	case err != nil:
 		return repository.MarkingImporterShipment{}, false, err
 	}
-	shipment, err = s.files.MarkingImporterShipment(ctx, id)
-	return shipment, err == nil, err
+	if shipment, err = s.files.MarkingImporterShipment(ctx, id); err != nil {
+		return shipment, false, err
+	}
+	s.notify(ctx, cargoID, repository.MarkingNotification{Kind: NoticeImporterBill, BillID: &id,
+		Title:  fmt.Sprintf("Логистика отправила накладную № %d", id),
+		Detail: fmt.Sprintf("%s · кодов: %d", shipment.CargoName, shipment.CodeCount)}, importerID)
+	return shipment, true, nil
 }
 
 // repeatedImporterShipment — передача карго cargoID с ключом запроса key: нет — found false; есть, но импортёр или
@@ -454,11 +459,15 @@ func (s *Service) RecallImporterRows(ctx context.Context, cargoID int64, rows []
 	if err := checkShipmentRows(rows); err != nil {
 		return err
 	}
-	err := s.files.RecallMarkingImporterShipmentRows(ctx, cargoID, rows)
+	recalled, err := s.files.RecallMarkingImporterShipmentRows(ctx, cargoID, rows)
 	if errors.Is(err, repository.ErrMarkingShipmentDecided) {
 		return &ConflictError{Message: "Импортёр уже принял или отклонил эту передачу: обновите страницу"}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	s.notifyRecalled(ctx, cargoID, recalled)
+	return nil
 }
 
 // RejectImporterShipment — импортёр importerID отклоняет адресованную ему передачу id с причиной note (обязательна, до

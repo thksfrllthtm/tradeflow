@@ -97,6 +97,24 @@
 .drawer .hints-remove { flex: none; color: var(--tf-error); }
 .drawer .hints-add { justify-self: start; }
 
+/* Уведомления: колокольчик со счётчиком в углу (вне потока — ширина кнопки не меняется) и окно со списком. */
+.app-header .app-header-bell { position: relative; flex: 0 0 auto; }
+.app-header .app-header-bell.open { background: var(--tf-chip); color: var(--tf-text); }
+/* Колокольчик удлинил шапку: на ноутбуке у администратора меню налезало бы на курс — промежутки меньше. */
+@media (max-width: 1400px) { .app-header:has(> .app-header-bell) { column-gap: 12px; } }
+.app-header-bell-count { position: absolute; top: 0; left: 18px; min-width: 18px; padding: 0 4px; border-radius: 999px; background: var(--tf-error); box-shadow: 0 0 0 2px var(--tf-card); color: var(--tf-on-green); font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-xs); text-align: center; font-family: var(--tf-num); }
+/* Прокручивается список, заголовок остаётся на месте. */
+.popover.app-notes { max-height: min(480px, var(--popover-max, 60vh)); overflow: hidden; }
+.app-notes-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--tf-border-inner); font-size: var(--fs-md); }
+.app-notes-head b { font-weight: 600; }
+.app-notes-head .button-link { font-size: var(--fs-sm); }
+.app-notes-list { flex: 0 1 auto; min-height: 0; padding-top: 4px; overflow-y: auto; scrollbar-width: thin; }
+.app-notes .app-note { position: relative; display: grid; gap: 2px; padding: 8px 12px 8px 26px; font-weight: 400; overflow-wrap: anywhere; }
+.app-note.unread .app-note-title { font-weight: 600; }
+.app-note.unread::before { content: ""; position: absolute; top: 13px; left: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--tf-green); }
+.app-notes .app-notes-more { justify-content: center; color: var(--tf-green); }
+.app-notes-empty { margin: 0; padding: 20px 12px; color: var(--tf-muted); font-size: var(--fs-md); text-align: center; }
+
 /* Профиль: аватар-кнопка, в меню — email, роль, Сотрудники, Выйти. */
 .app-header .app-header-avatar {
   display: grid;

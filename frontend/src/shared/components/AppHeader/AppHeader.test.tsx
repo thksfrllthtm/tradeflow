@@ -6,10 +6,30 @@ import { AppHeader } from './AppHeader'
 
 // Курс НБРК в шапке не нужен — без сети.
 vi.mock('@/shared/api/todayRates', () => ({ useTodayRates: () => null }))
+// Уведомления — тоже без сети: пустой список.
+const { list } = vi.hoisted(() => ({ list: vi.fn(async () => ({ items: [], unread: 0 })) }))
+vi.mock('@/shared/api/notificationsApi', () => ({ NOTIFICATIONS_PAGE: 30, notificationsApi: { list, read: async () => undefined } }))
 
 const user = (role: User['role']): User => ({ id: 1, name: 'Тест', email: 'test@example.com', role })
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); list.mockClear() })
+
+describe('AppHeader: уведомления', () => {
+  it.each(['admin', 'importer', 'moderator', 'client', 'supplier', 'cargo'] as const)('%s — участник «Маркировок»: колокольчик есть, список запрошен', async (role) => {
+    render(<AppHeader user={user(role)} section="home" onLogout={() => {}} />)
+
+    expect(await screen.findByRole('button', { name: 'Уведомления' })).toBeTruthy()
+    expect(list).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['invoicer', 'translator', 'broker', 'accountant'] as const)('%s — ни колокольчика, ни запросов', async (role) => {
+    render(<AppHeader user={user(role)} section="home" onLogout={() => {}} />)
+
+    expect(await screen.findByRole('button', { name: /Профиль/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Уведомления/ })).toBeNull()
+    expect(list).not.toHaveBeenCalled()
+  })
+})
 
 describe('AppHeader: администрирование', () => {
   it('«Решения маркировок» нет в «Администрировании» — вход кнопкой на странице «Маркировки»', () => {

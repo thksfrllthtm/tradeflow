@@ -647,12 +647,13 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   // Уход внутри сайта (переход, «Назад/Вперёд», «Выйти»), когда правки не сохранились (ошибка), — сначала вопрос; «Уйти» —
   // то же самое уже без слушателя. Пока сохраняется, переход не держим: досылка при уходе (эффект выше). А выход — держим:
-  // после него сессии нет и досылка не прошла бы; сохранилось — выходим, нет — тот же вопрос.
+  // после него сессии нет и досылка не прошла бы; сохранилось — выходим, нет — тот же вопрос. Держим и переход по уведомлению
+  // (refresh): страницу, в том числе этот же заказ, откроют заново и прочитают с сервера — правка должна дойти туда раньше.
   const leaveAsked = useRef(false)
   const beforeNavigate = useEvent(async (event: Event) => {
-    const { proceed, logout } = (event as BeforeNavigate).detail
+    const { proceed, logout, refresh } = (event as BeforeNavigate).detail
     const saving = save.state === 'saving'
-    if (saving && !logout) return
+    if (saving && !logout && !refresh) return
     event.preventDefault()
     // Окно уже открыто или выход ждёт сохранения — второго не нужно.
     if (leaveAsked.current) return
@@ -660,8 +661,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     const leave = saving && await flush() || await confirm({ title: 'Уйти без сохранения?', text: 'Последние правки не сохранились на сервере и пропадут.', action: 'Уйти', danger: true })
     leaveAsked.current = false
     if (!leave) return
-    // Выход: несохранённое не досылаем — ответ 401 показал бы «Сессия завершена».
-    if (logout) pending.current = null
+    // Выход: несохранённое не досылаем — ответ 401 показал бы «Сессия завершена». Открыть заново (refresh, по уведомлению) —
+    // тоже: досылка при уходе пришла бы позже, чем новая страница прочитает заказ, и её следующая правка затёрла бы эту.
+    if (logout || refresh) pending.current = null
     window.removeEventListener(beforeNavigateEvent, beforeNavigate)
     proceed()
   })

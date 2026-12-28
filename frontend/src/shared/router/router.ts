@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 // Адреса страниц приложения. Обычные пути (без #): Vite отдаёт index.html на любой путь,
 // поэтому прямые ссылки и обновление страницы работают.
@@ -130,20 +130,26 @@ const navigateEvent = 'tradeflow-navigate'
 // Перед уходом со страницы — navigate(), «Назад/Вперёд» браузера и выход (logout): preventDefault() отменяет уход
 // (страница с несохранёнными правками сначала спрашивает), proceed — повторить то, что отменили.
 export const beforeNavigateEvent = 'tradeflow-before-navigate'
-type LeaveRequest = { proceed: () => void; logout?: boolean }
+// refresh — страницу, куда идут (она же может быть текущей), сразу прочитают заново: несохранённое должно дойти до сервера
+// раньше, чем оттуда прочитают, — страница держит переход, пока не сохранит (как при выходе).
+type LeaveRequest = { proceed: () => void; logout?: boolean; refresh?: true }
 export type BeforeNavigate = CustomEvent<LeaveRequest>
-type NavigateOptions = { replace?: boolean; search?: true }
+type NavigateOptions = { replace?: boolean; search?: true; refresh?: true }
 
 // Спросить страницу, можно ли уходить; false — уход отменён, страница сама вызовет proceed, когда будет можно.
 export const mayLeave = (detail: LeaveRequest) => window.dispatchEvent(new CustomEvent(beforeNavigateEvent, { cancelable: true, detail }))
 
 // Тот же путь — ничего (страницы, которые читают строку запроса только при открытии, её не теряют). search — путь
 // сравнивается вместе со строкой запроса: смена одного ?id= или ?status= — тоже переход (страницы на useSearch).
+// refresh — страница перечитывает данные, даже если адрес тот же (useRefresh, useRefreshKey): уведомление ведёт туда, где
+// человек уже стоит, а данные на странице прежние.
 export function navigate(path: string, options: NavigateOptions = {}) {
-  if (path === window.location.pathname + (options.search ? window.location.search : '')) return
-  if (!mayLeave({ proceed: () => navigate(path, options) })) return
+  const same = path === window.location.pathname + (options.search ? window.location.search : '')
+  if (same && !options.refresh) return
+  if (!mayLeave({ refresh: options.refresh, proceed: () => navigate(path, options) })) return
   if (options.replace) window.history.replaceState(null, '', path)
-  else window.history.pushState(null, '', path)
+  else if (!same) window.history.pushState(null, '', path)
+  if (options.refresh) refreshes++
   window.dispatchEvent(new Event(navigateEvent))
 }
 
@@ -185,6 +191,26 @@ function useLocationPart(read: () => string) {
 
 const currentPath = () => window.location.pathname
 const currentSearch = () => window.location.search
+let refreshes = 0
+const currentRefresh = () => String(refreshes)
+
+// Растёт при navigate() с refresh. App ставит его ключом страницы заказа: она монтируется с нуля и перечитывает всё.
+export function useRefreshKey() {
+  return useLocationPart(currentRefresh)
+}
+
+// Страница, которая при navigate() с refresh остаётся открытой, перечитывает данные сама: reload — не при первом показе.
+export function useRefresh(reload: () => void) {
+  const key = useRefreshKey()
+  const seen = useRef(key)
+  const run = useRef(reload)
+  run.current = reload
+  useEffect(() => {
+    if (seen.current === key) return
+    seen.current = key
+    run.current()
+  }, [key])
+}
 
 // Текущий путь; меняется при navigate() и кнопках «назад/вперёд» браузера.
 export function usePathname() {

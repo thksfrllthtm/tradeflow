@@ -11,7 +11,7 @@ import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { Link } from '@/shared/router/Link'
-import { navigate, pageOf, pageParam, parseRoute, paths, useQueryParams } from '@/shared/router/router'
+import { navigate, pageOf, pageParam, parseRoute, paths, useQueryParams, useRefresh } from '@/shared/router/router'
 import { Role, User } from '@/shared/types/user'
 import { Act, Acting, Action, BillPage, DONE, DecisionBill, DecisionSide } from './BillPage'
 import { clientShipmentsApi } from './clientShipmentsApi'
@@ -118,6 +118,9 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
     void load()
     return () => { alive.current = false; request.current++ }
   }, [])
+  // Уведомление ведёт на уже открытую «Приёмку» (navigate с refresh): накладные перечитываются, как при открытии, — новой
+  // накладной в прежнем списке нет («Накладная не найдена»). Идущее действие и его ошибка остаются.
+  useRefresh(() => { setItems(null); void load() })
   // Открыли другую накладную или вернулись в список — прежние ошибка и итог уже не к месту.
   useEffect(() => { setError(''); setDone('') }, [id])
 

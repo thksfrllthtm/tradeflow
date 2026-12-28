@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BeforeNavigate, beforeNavigateEvent, isOldImporterPath, navigate, parseRoute, paths, usePathname, useSearch } from './router'
+import { BeforeNavigate, beforeNavigateEvent, isOldImporterPath, navigate, parseRoute, paths, usePathname, useRefresh, useRefreshKey, useSearch } from './router'
 
 describe('router: склада клиента нет', () => {
   it('старые адреса склада и передач клиента — неизвестные (приложение перенаправит в список заказов)', () => {
@@ -153,6 +153,51 @@ describe('router: строка запроса', () => {
     expect(window.location.search).toBe('')
     expect(window.history.length).toBe(length + 1)
     window.removeEventListener('tradeflow-navigate', changed)
+  })
+
+  it('refresh — тот же адрес открывается заново: ключ страницы растёт, записи истории нет; страница может отменить', () => {
+    window.history.replaceState(null, '', '/marking/importer-shipments?id=4')
+    const length = window.history.length
+    const { result } = renderHook(() => useRefreshKey())
+    const before = result.current
+
+    act(() => navigate('/marking/importer-shipments?id=4', { search: true }))
+    expect(result.current).toBe(before)
+
+    act(() => navigate('/marking/importer-shipments?id=4', { search: true, refresh: true }))
+    expect(result.current).not.toBe(before)
+    expect(window.history.length).toBe(length)
+
+    // Другой адрес с refresh — обычный переход, и страница тоже открывается с нуля.
+    const second = result.current
+    act(() => navigate('/marking/importer-shipments?id=9', { search: true, refresh: true }))
+    expect(window.location.search).toBe('?id=9')
+    expect(window.history.length).toBe(length + 1)
+    expect(result.current).not.toBe(second)
+
+    // Страницу спрашивают и при том же адресе, с пометкой refresh: с несохранённым она держит переход, пока не сохранит, —
+    // иначе её тут же прочитали бы с сервера без последней правки.
+    const third = result.current
+    const asked: unknown[] = []
+    const stay = (event: Event) => { asked.push((event as BeforeNavigate).detail.refresh); event.preventDefault() }
+    window.addEventListener(beforeNavigateEvent, stay)
+    act(() => navigate('/marking/importer-shipments?id=9', { search: true, refresh: true }))
+    window.removeEventListener(beforeNavigateEvent, stay)
+    expect(asked).toEqual([true])
+    expect(result.current).toBe(third)
+  })
+
+  it('useRefresh: страница перечитывает данные при refresh, но не при первом показе и не при обычном переходе', () => {
+    window.history.replaceState(null, '', '/marking')
+    const reload = vi.fn()
+    renderHook(() => useRefresh(reload))
+    expect(reload).not.toHaveBeenCalled()
+
+    act(() => navigate('/marking?scope=all', { search: true }))
+    expect(reload).not.toHaveBeenCalled()
+
+    act(() => navigate('/marking?scope=all', { search: true, refresh: true }))
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 
   it('useSearch и usePathname следуют за navigate и кнопками «назад/вперёд»', () => {

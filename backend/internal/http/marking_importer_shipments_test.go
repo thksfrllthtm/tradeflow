@@ -332,7 +332,7 @@ func (r *markingRepository) RejectMarkingImporterShipment(_ context.Context, id,
 // RecallMarkingImporterShipmentRows — как транзакция репозитория: строки rows из всех ждущих передач карго — снова у
 // него, передача без позиций удалена (пустая запись с ID 0); хоть у одной строки ждущих нет — ErrMarkingShipmentDecided,
 // ничего не изменено.
-func (r *markingRepository) RecallMarkingImporterShipmentRows(_ context.Context, cargoID int64, rows []repository.MarkingShipmentRow) error {
+func (r *markingRepository) RecallMarkingImporterShipmentRows(_ context.Context, cargoID int64, rows []repository.MarkingShipmentRow) ([]repository.MarkingRecalledShipment, error) {
 	recalled := func(item repository.MarkingShipmentItem) bool {
 		return slices.Contains(shipmentRowKeys(rows), repository.MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow})
 	}
@@ -344,7 +344,7 @@ func (r *markingRepository) RecallMarkingImporterShipmentRows(_ context.Context,
 		}
 		var items []repository.MarkingShipmentItem
 		if err := json.Unmarshal(shipment.Items, &items); err != nil {
-			return err
+			return nil, err
 		}
 		for _, item := range items {
 			if recalled(item) {
@@ -355,11 +355,13 @@ func (r *markingRepository) RecallMarkingImporterShipmentRows(_ context.Context,
 	}
 	for _, key := range shipmentRowKeys(rows) {
 		if !found[key] {
-			return repository.ErrMarkingShipmentDecided
+			return nil, repository.ErrMarkingShipmentDecided
 		}
 	}
 	now := time.Now()
-	for id, items := range changed {
+	var out []repository.MarkingRecalledShipment
+	for _, id := range slices.Sorted(maps.Keys(changed)) {
+		items := changed[id]
 		stored := &r.importerShipments[id-1]
 		items = slices.DeleteFunc(items, func(item repository.MarkingShipmentItem) bool {
 			if recalled(item) {
@@ -373,17 +375,18 @@ func (r *markingRepository) RecallMarkingImporterShipmentRows(_ context.Context,
 				delete(r.importerShipped, code.Code)
 			}
 		}
+		out = append(out, repository.MarkingRecalledShipment{ID: id, ImporterID: stored.ImporterID, Deleted: len(items) == 0})
 		if len(items) == 0 {
 			*stored = repository.MarkingImporterShipment{Items: repository.JSON("[]")}
 			continue
 		}
 		encoded, err := json.Marshal(items)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		stored.Items, stored.ChangedAt = encoded, &now
 	}
-	return nil
+	return out, nil
 }
 
 // MarkingImporterShipmentCodes — коды передачи импортёру по заказу, строке и порядку выдачи.

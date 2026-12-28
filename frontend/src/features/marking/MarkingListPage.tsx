@@ -15,7 +15,7 @@ import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import { Link } from '@/shared/router/Link'
-import { navigate, pageOf, pageParam, parseRoute, paths, useQueryParams, useSearch } from '@/shared/router/router'
+import { navigate, pageOf, pageParam, parseRoute, paths, useQueryParams, useRefresh, useSearch } from '@/shared/router/router'
 import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/shared/types/user'
 import { CargoOrders } from './CargoOrders'
 import { ClientDialog } from './ClientDialog'
@@ -90,6 +90,8 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
     void load().finally(() => setLoading(false))
   }
   useEffect(reload, [])
+  // Уведомление ведёт на уже открытый список (navigate с refresh) — он перечитывается, без «Загружаем…».
+  useRefresh(() => void load())
   useEffect(() => {
     if (admin) employeesApi.list().then((list) => setImporters(list.filter((item) => item.role === 'importer' && !item.disabled)), () => {})
   }, [admin])

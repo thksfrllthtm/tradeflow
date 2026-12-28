@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfirmProvider } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { Employee, employeesApi } from '@/features/employees/employeesApi'
+import { navigate } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { importerShipmentsApi } from './importerShipmentsApi'
 import { MarkingFile, MarkingFileSummary, markingApi } from './markingApi'
@@ -1463,5 +1464,24 @@ describe('MarkingListPage: логистика (cargo)', () => {
     expect(screen.queryByRole('button')).toBeNull()
     expect(document.querySelector('input[type=file]')).toBeNull()
     for (const api of [files, clients, employees]) expect(api).not.toHaveBeenCalled()
+  })
+})
+
+// Уведомление из колокольчика ведёт на уже открытый список (navigate с refresh): заказ, который сняли с импортёра, в прежнем
+// списке ещё стоит.
+describe('MarkingListPage: открыть заново', () => {
+  it('переход с refresh на тот же адрес — список перечитывается без «Загружаем…»; без refresh — нет', async () => {
+    await openList()
+    expect(files).toHaveBeenCalledTimes(1)
+    files.mockResolvedValue([summary({ id: 11, name: 'Ёлки.xlsx' })])
+
+    act(() => navigate('/marking', { search: true }))
+    expect(files).toHaveBeenCalledTimes(1)
+
+    act(() => navigate('/marking', { search: true, refresh: true }))
+    expect(screen.queryByText('Загружаем…')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'заказ.xlsx' })).toBeNull())
+    expect(screen.getByRole('link', { name: 'Ёлки.xlsx' })).toBeTruthy()
+    expect(files).toHaveBeenCalledTimes(2)
   })
 })

@@ -5,6 +5,7 @@ import { paths } from '@/shared/router/router'
 import { useTodayRates } from '@/shared/api/todayRates'
 import { RatesConverter } from './RatesConverter'
 import { HintsPanel } from './HintsPanel'
+import { NotificationsBell } from './NotificationsBell'
 import { BookIcon, ChevronDownIcon } from '../icons'
 import { Menu, usePopover } from '../Popover/Popover'
 import { SnowToggle } from '@/shared/xmas/SnowToggle'
@@ -56,7 +57,7 @@ function initials(user: User) {
 
 
 // Общая шапка всех страниц: логотип, «Главная», «Сметы», группы разделов (Коды ТН ВЭД, Инструменты, Администрирование),
-// курс НБРК с конвертером валют и меню профиля (кто вошёл, Выйти). На узком экране меню переносится на вторую строку.
+// курс НБРК с конвертером валют, уведомления «Маркировок» и меню профиля (кто вошёл, Выйти). На узком экране меню переносится на вторую строку.
 export function AppHeader({ user, section, onLogout }: { user: User; section: AppSection; onLogout: () => void }) {
   // Переводчику «Переводчик» — основная работа: ссылка в верхней строке, а не внутри «Инструментов».
   const translatorOnTop = user.role === 'translator' && canTranslate(user)
@@ -134,6 +135,8 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
     <SnowToggle />
     {!client && <button type="button" className="secondary app-header-hints" onClick={() => setHintsOpen(true)} aria-haspopup="dialog" title="Подсказки для сотрудников"><BookIcon />Справочник</button>}
     {hintsOpen && <HintsPanel canEdit={isAdmin(user)} onClose={() => setHintsOpen(false)} />}
+    {/* Уведомления — только участникам «Маркировок»: остальным ни кнопки, ни запросов. */}
+    {(canMark(user) || onlyShipments(user)) && <NotificationsBell userId={user.id} />}
     <HeaderMenu className="app-header-avatar" align="end" title={user.name || user.email} label={`Профиль: ${user.name || user.email}`} button={initials(user)}>
       {(close) => <>
         <div className="app-header-who">
