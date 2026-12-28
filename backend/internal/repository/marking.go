@@ -780,13 +780,17 @@ func (r *Repository) MarkingSourceKeys(ctx context.Context) (map[string]bool, er
 // и проверки ставит updated_at). rows не nil — та же запись ставит таблицу rows, rejected_count = 0 и edit_open_count = 0
 // (повторная отправка снимает отклонение строк и открытие для правки: они снова без решения) и закрывает маркировки клиенту (marks_opened_at). У всех строк есть
 // маркировка (повторная отправка после возврата) — той же транзакцией открываются (withReadyMarks). Не записано — ErrMarkingChanged (в том числе если файла уже нет).
+// Закрепление за импортёром, который уже не действующий (отключён или сменил роль), та же запись снимает: заказ уходит
+// в «Свободные», а не остаётся за тем, кто его не откроет.
 func (r *Repository) MarkMarkingSent(ctx context.Context, id int64, updatedAt time.Time, rows JSON) error {
 	return r.withReadyMarks(ctx, id, func(r *Repository) error { return r.markMarkingSent(ctx, id, updatedAt, rows) })
 }
 
 // markMarkingSent — запись MarkMarkingSent в r.db (внутри транзакции).
 func (r *Repository) markMarkingSent(ctx context.Context, id int64, updatedAt time.Time, rows JSON) error {
-	values := map[string]any{"sent_count": gorm.Expr("row_count"), "returned_at": nil, "rows_asked": 0, "rows_note": "", "updated_at": time.Now()}
+	values := map[string]any{"sent_count": gorm.Expr("row_count"), "returned_at": nil, "rows_asked": 0, "rows_note": "", "updated_at": time.Now(),
+		// Подзапрос без строки даёт NULL: закрепление остаётся только за действующим импортёром.
+		"assignee_id": gorm.Expr("(SELECT u.id FROM users u WHERE u.id = marking_files.assignee_id AND u.role = ? AND u.disabled_at IS NULL)", RoleImporter)}
 	if rows != nil {
 		values["table_rows"], values["rejected_count"], values["edit_open_count"], values["marks_opened_at"] = rows, 0, 0, nil
 	}

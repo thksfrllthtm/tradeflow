@@ -113,6 +113,45 @@ func TestStopStaleMarkingParsing(t *testing.T) {
 	}
 }
 
+// Отправка на модерацию оставляет заказ за действующим импортёром, а закрепление за отключённым или сменившим роль снимает:
+// заказ свободен, его берёт другой импортёр.
+func TestMarkMarkingSentDropsInactiveImporter(t *testing.T) {
+	f := newShipmentsFixture(t)
+	client, other := f.user("client", "Клиент", RoleClient), f.user("other", "Другой", RoleImporter)
+	active, disabled, moved := f.user("active", "Действующий", RoleImporter), f.user("disabled", "Отключён", RoleImporter), f.user("moved", "Сменил роль", RoleImporter)
+	for id, change := range map[int64]map[string]any{disabled.ID: {"disabled_at": time.Now()}, moved.ID: {"role": RoleModerator}} {
+		if err := f.repo.db.Model(&User{}).Where("id = ?", id).Updates(change).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		assignee *int64
+		kept     bool
+	}{{"действующий", &active.ID, true}, {"отключён", &disabled.ID, false}, {"сменил роль", &moved.ID, false}, {"не закреплён", nil, false}} {
+		file := MarkingFile{Name: "заказ.xlsx", Sheets: JSON(`["Sheet1"]`), Sheet: "Sheet1", TableRows: JSON(`[]`), Remarks: JSON("[]"), CheckAI: JSON("{}"),
+			RowCount: 1, CreatedBy: &client.ID, ClientID: &client.ID, AssigneeID: tc.assignee}
+		if err := f.repo.CreateMarkingFile(f.ctx, &file); err != nil {
+			t.Fatal(err)
+		}
+		current, err := f.repo.MarkingFile(f.ctx, file.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.repo.MarkMarkingSent(f.ctx, file.ID, current.UpdatedAt, nil); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		got, err := f.repo.MarkingFile(f.ctx, file.ID)
+		if err != nil || got.SentCount != 1 || (got.AssigneeID != nil) != tc.kept || tc.kept && *got.AssigneeID != *tc.assignee {
+			t.Errorf("%s: sent %d, импортёр %v, %v", tc.name, got.SentCount, got.AssigneeID, err)
+		}
+		// Свободный заказ берёт другой импортёр; оставшийся за своим — нет.
+		if err := f.repo.TakeMarkingFile(f.ctx, file.ID, other.ID); errors.Is(err, ErrMarkingNotFree) != tc.kept || err != nil && !tc.kept {
+			t.Errorf("%s: другой импортёр берёт %v", tc.name, err)
+		}
+	}
+}
+
 // Смена листа отправленного закреплённого заказа — как возврат на доработку: импортёр его видит и дальше. Неотправленному
 // и незакреплённому returned_at не меняется. Отказаться от заказа импортёр может, только когда его видит.
 func TestReplaceMarkingSheetReturned(t *testing.T) {
