@@ -518,6 +518,42 @@ export function fillRows<T extends MarkingResult>(result: T, field: string, inde
   }
 }
 
+// Копирование и вставка ячеек (Ctrl+C, Ctrl+V в таблице). Значения из буфера обмена: по строке на ячейку, из Excel —
+// первый столбец; пробелы по краям и пустые строки в конце (Excel дописывает перевод строки) не в счёт.
+// ponytail: перевод строки внутри ячейки Excel («в кавычках») читается как две ячейки — в значениях маркировок его не бывает.
+export function clipboardValues(text: string): string[] {
+  const lines = text.split(/\r\n|\r|\n/).map((line) => line.split('\t')[0].trim())
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+  return lines
+}
+
+// Куда встанут значения (индекс строки → значение): одно — во все выделенные ячейки столбца (indexes); несколько — вниз
+// от первой видимой выделенной по видимым строкам столбца (visible), по одному в строку; пустое значение строку
+// пропускает (вставка не стирает). extra — сколько значений не поместилось до конца таблицы.
+export function pasteTargets(values: string[], indexes: number[], visible: number[]): { cells: Map<number, string>; extra: number } {
+  if (values.length === 1) return { cells: new Map(indexes.map((index) => [index, values[0]])), extra: 0 }
+  const start = visible.findIndex((index) => indexes.includes(index))
+  const rows = start < 0 ? [] : visible.slice(start, start + values.length)
+  return { cells: new Map(rows.flatMap((index, i): [number, string][] => values[i] ? [[index, values[i]]] : [])), extra: values.length - rows.length }
+}
+
+// Значение списка поля — как оно записано в списке сайта (без учёта регистра, ё и лишних пробелов); такого нет — undefined.
+export const optionOf = (field: Pick<MarkingField, 'options'>, value: string) => field.options?.find((option) => sourceKey(option) === sourceKey(value))
+
+// Значения cells (индекс строки → значение) в ячейки поля сайта как правка человека (applyEdit: пересчёт количеств тот же).
+// Ячейка с тем же значением не трогается, если она не вопрос: вставка того же текста не делает её правкой человека.
+// filled — сколько ячеек изменилось; ни одной — тот же объект. edit — правка одной ячейки (страница даёт ruleEdit).
+export function pasteCells<T extends MarkingResult>(result: T, field: string, cells: ReadonlyMap<number, string>, edit: (row: MarkingRow, field: string, text: string) => MarkingRow = applyEdit): { result: T; filled: number } {
+  let filled = 0
+  const rows = result.rows.map((row, index) => {
+    const text = cells.get(index), cell = row.cells[field]
+    if (text === undefined || !cell || (cell.value === text && cell.status !== 'ask')) return row
+    filled++
+    return edit(row, field, text)
+  })
+  return filled > 0 ? { result: { ...result, rows }, filled } : { result, filled }
+}
+
 // Следующая группа вопросов (groups — из askGroups, только нерешённые; fields — ключи полей по result.fields):
 // после current по кругу (единственная — она сама); current решена — первая группа того же поля, нет — следующего
 // поля с вопросами, нет — первая. current null — первая. Групп нет — null.

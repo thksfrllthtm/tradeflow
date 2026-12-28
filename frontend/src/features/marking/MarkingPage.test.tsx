@@ -2847,6 +2847,106 @@ describe('MarkingPage', () => {
       expect(tableCell(2, 'Торговая марка')).toBe('Nike')
     })
 
+    // Ctrl+C и Ctrl+V — события буфера обмена на ячейке с фокусом (jsdom своего буфера не даёт: он подменён).
+    const copied = () => {
+      const setData = vi.fn()
+      const untouched = fireEvent.copy(document.activeElement!, { clipboardData: { setData } })
+      return untouched ? undefined : setData.mock.calls[0]
+    }
+    const paste = (text: string, target: Element = document.activeElement!) => fireEvent.paste(target, { clipboardData: { getData: () => text } })
+    const column = (title: string) => [2, 3, 4, 5].map((row) => tableCell(row, title))
+    const undone = () => (screen.getByRole('button', { name: 'Отменить правку' }) as HTMLButtonElement).disabled
+    // Тост вставки («Заполнена» без числа — статус строки).
+    const filledToast = () => screen.queryByText(/^Заполнен\S* \d/)?.textContent
+
+    it('Ctrl+C: значение активной ячейки; несколько выделенных в столбце — столбиком; фокус не на ячейке — копирование браузера', async () => {
+      const { user } = await openFile()
+      await user.click(cellButton('Торговая марка', 5))
+      expect(copied()).toEqual(['text/plain', 'Adidas'])
+
+      await user.click(cellButton('Торговая марка', 3))
+      await user.keyboard('{Shift>}{ArrowDown}{ArrowDown}{/Shift}')
+      expect(copied()).toEqual(['text/plain', 'Nike\nNike\nAdidas'])
+
+      sideTab('Вопросы').focus()
+      expect(copied()).toBeUndefined()
+    })
+
+    it('Ctrl+V: значение в активную ячейку списка — как записано в списке сайта; Ctrl+Z возвращает; тоста нет', async () => {
+      const { user } = await openFile()
+      await user.click(cellButton('Торговая марка', 2))
+      paste(' adidas \r\n')
+
+      expect(column('Торговая марка')).toEqual(['Adidas', 'Nike', 'Nike', 'Adidas'])
+      expect(statusClass(tableTd(2, 'Торговая марка'))).toContain('mk-fixed')
+      expect(filledToast()).toBeUndefined()
+      expect(document.activeElement).toBe(cellButton('Торговая марка', 2))
+
+      await user.keyboard('{Control>}z{/Control}')
+      expect(column('Торговая марка')).toEqual(['Nike', 'Nike', 'Nike', 'Adidas'])
+    })
+
+    it('Ctrl+V: одно значение — во все выделенные ячейки столбца, одной записью истории; «Отменить» в тосте возвращает', async () => {
+      const { user } = await openFile()
+      await user.click(cellButton('Торговая марка', 2))
+      await user.keyboard('{Shift>}{ArrowDown}{ArrowDown}{/Shift}')
+      paste('Adidas')
+
+      expect(column('Торговая марка')).toEqual(['Adidas', 'Adidas', 'Adidas', 'Adidas'])
+      expect(filledToast()).toBe('Заполнены 3 ячейки')
+
+      await user.click(screen.getByRole('button', { name: 'Отменить' }))
+      expect(column('Торговая марка')).toEqual(['Nike', 'Nike', 'Nike', 'Adidas'])
+    })
+
+    it('Ctrl+V: значения нет в списке поля — ничего не вставлено, сообщение; следующая удачная вставка его убирает', async () => {
+      const { user } = await openFile()
+      await user.click(cellButton('Торговая марка', 2))
+      await user.keyboard('{Shift>}{ArrowDown}{/Shift}')
+      paste('Adidas\nPuma')
+
+      expect(column('Торговая марка')).toEqual(['Nike', 'Nike', 'Nike', 'Adidas'])
+      expect(screen.getByText('Не вставлено: значения «Puma» нет в списке поля «Торговая марка»')).toBeTruthy()
+      expect(undone()).toBe(true)
+
+      paste('Adidas')
+      expect(column('Торговая марка')).toEqual(['Adidas', 'Adidas', 'Nike', 'Adidas'])
+      expect(screen.queryByText(/^Не вставлено/)).toBeNull()
+    })
+
+    it('Ctrl+V: столбик значений (из Excel — первый столбец) — вниз от выделенной ячейки; не поместившиеся — в тосте', async () => {
+      const { user } = await openFile()
+      await user.click(cellButton('Размеры', 3))
+      paste('37-1\tлишний столбец\r\n38-2\r\n39-3\r\n')
+      expect(column('Размеры')).toEqual(['36-40', '37-1', '38-2', '39-3'])
+      expect(filledToast()).toBe('Заполнены 3 ячейки')
+
+      await user.click(cellButton('Размеры', 4))
+      paste('40-1\n41-1\n42-1')
+      expect(column('Размеры')).toEqual(['36-40', '37-1', '40-1', '41-1'])
+      expect(filledToast()).toBe('Заполнены 2 ячейки, не поместилось значений: 1')
+
+      // Один Ctrl+Z — одна вставка.
+      await user.keyboard('{Control>}z{/Control}')
+      expect(column('Размеры')).toEqual(['36-40', '37-1', '38-2', '39-3'])
+    })
+
+    it('Ctrl+V: то же значение и пустой буфер ничего не меняют — истории и сохранения нет; вставка в поле окошка таблицу не трогает', async () => {
+      const { user } = await openFile()
+      await user.click(cellButton('Торговая марка', 5))
+      paste('Adidas')
+      paste('')
+      paste(' \n')
+      expect(undone()).toBe(true)
+      expect(statusClass(tableTd(5, 'Торговая марка'))).not.toContain('mk-fixed')
+
+      await user.keyboard('{Enter}')
+      paste('Nike', screen.getByRole('combobox', { name: 'Поиск по списку' }))
+      expect(column('Торговая марка')).toEqual(['Nike', 'Nike', 'Nike', 'Adidas'])
+      expect(undone()).toBe(true)
+      expect(saveFile).not.toHaveBeenCalled()
+    })
+
     it('roving tabindex: без активной — 0 у первой ячейки; потом — у активной, у остальных -1; после стрелки фокус на новой активной', async () => {
       const { user } = await openFile()
       const zero = () => cellButtons().filter((button) => button.tabIndex === 0)
@@ -8184,6 +8284,28 @@ describe('MarkingPage: поля правила маркировок', () => {
     expect(tabCount('С вопросами')).toBe(0)
   })
 
+  it('Ctrl+V в поле правила: одно значение — как заполнение из окошка (активная и вопросы, посчитанное правилом остаётся); столбик — каждое значение в свою ячейку', async () => {
+    const { user } = await openFile(withDocument([rule('Д-1'), cell('', '', 'ask'), cell('', '', 'ask'), rule('Д-1')], answered()))
+    const paste = (text: string) => fireEvent.paste(document.activeElement!, { clipboardData: { getData: () => text } })
+    const documents = () => [2, 3, 4, 5].map((row) => tableCell(row, 'Документ'))
+
+    await user.click(cellButton('Документ соответствия', 2))
+    paste('ЕАЭС RU Д-9')
+    expect(documents()).toEqual(['ЕАЭС RU Д-9', 'укажите', 'укажите', 'Д-1'])
+    expect(statusClass(tableTd(2, 'Документ'))).toBe('mk-fixed mk-rule')
+
+    // Выделены строки 2–5, активная — строка 2 (Ctrl+Пробел): её значение и вопросы строк 3–4; посчитанная строка 5 — нет.
+    fireEvent.keyDown(cellButton('Документ соответствия', 2), { key: ' ', code: 'Space', ctrlKey: true })
+    paste('ЕАЭС RU Д-7')
+    expect(documents()).toEqual(['ЕАЭС RU Д-7', 'ЕАЭС RU Д-7', 'ЕАЭС RU Д-7', 'Д-1'])
+
+    // Столбик — как правка каждой ячейки руками: посчитанная правилом строка 5 тоже меняется.
+    await user.click(cellButton('Документ соответствия', 4))
+    paste('ЕАЭС RU Д-2\nЕАЭС RU Д-3')
+    expect(documents()).toEqual(['ЕАЭС RU Д-7', 'ЕАЭС RU Д-7', 'ЕАЭС RU Д-2', 'ЕАЭС RU Д-3'])
+    expect(statusClass(tableTd(5, 'Документ'))).toBe('mk-fixed mk-rule')
+  })
+
   it('окошко вопроса правила с частичным значением — курсор в конце, текст не выделен (дописать вместо «?»)', async () => {
     const value = '36–37: 6403919100; 40–45: ?'
     const { user } = await openFile(withDocument([cell('', value, 'ask', { note: 'нет кода для 40–45' }), rule('Д-1'), rule('Д-1'), rule('Д-1')]))
@@ -8942,6 +9064,8 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     }
     await user.keyboard('{Escape}')
     await user.keyboard('{Delete}')
+    // Вставка (Ctrl+V) в заказ только для чтения тоже ничего не меняет.
+    fireEvent.paste(cellButton('Размеры', 2), { clipboardData: { getData: () => '37-1' } })
     expect(tableCell(2, 'Размеры')).toBe('36-40')
     fireEvent.click(sideTab('Замечания'))
     expect(within(remarksRegion()).queryByRole('button', { name: /Принять|Оставить|Изменить|Другое/ })).toBeNull()
@@ -10734,6 +10858,23 @@ describe('MarkingPage: у строки уже есть коды (locked)', () =>
     await chooseOne(user, 'Продукция для детей/подростков', 3, 'Да')
     expect(cellButton('Продукция для детей/подростков', 3).textContent).toBe('Да')
     expect(dialogTextbox(await openCell(user, 'Артикул', 3))).toBeTruthy()
+  })
+
+  it('Ctrl+V: вставка, задевающая строку с кодами, не выполняется целиком — ошибка; в строку без кодов вставляется, ошибка уходит', async () => {
+    const { user } = await openFile(coded())
+    const paste = (text: string) => fireEvent.paste(document.activeElement!, { clipboardData: { getData: () => text } })
+    const articles = () => [2, 3].map((row) => cellButton('Артикул', row).textContent)
+
+    await user.click(cellButton('Артикул', 2))
+    paste('B-1\nB-2')
+    expect(screen.getByText(`Строка 1: к${NOTE}`)).toBeTruthy()
+    expect(articles()).toEqual(['A-1', 'A-2'])
+    expect(undoButton().disabled).toBe(true)
+
+    await user.click(cellButton('Артикул', 3))
+    paste('B-2')
+    expect(articles()).toEqual(['A-1', 'B-2'])
+    expect(screen.queryByText(`Строка 1: к${NOTE}`)).toBeNull()
   })
 
   it('вопрос у такой строки: другое значение — ошибка, подтверждение того же снимает вопрос и сохраняется', async () => {

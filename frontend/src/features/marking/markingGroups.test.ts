@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MarkingCell, MarkingResult, MarkingRow } from './markingApi'
-import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, cellHelp, cellHint, parseCount, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, countDecisions, fillRows, filterOptions, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, RowReject, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, lockedChange, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, sameEdit, selectOptions, stepAsk, toClipboardText, NO_CODES, waybillGroups } from './markingGroups'
+import { applyEdit, applyToRows, askByField, AskGroup, askGroups, askNote, cellHelp, cellHint, parseCount, fieldTask, rowTodos, BY_CALC, clearToAsk, clientStageNote, clipboardValues, countDecisions, fillRows, filterOptions, optionOf, pasteCells, pasteTargets, initialFields, matchesColumnFilter, nextGroup, nextPanelGroup, PanelCard, PanelItem, panelItems, RowFilter, RowReject, BY_HUMAN, countStatuses, groupRemarks, isGreenFix, lockedChange, mergeStages, recountRow, remarkCells, remarkRowSet, rowMatches, rowStage, sameEdit, selectOptions, stepAsk, toClipboardText, NO_CODES, waybillGroups } from './markingGroups'
 import { Shipment, ShipmentItem } from './shipmentsApi'
 
 const fields = [
@@ -1409,6 +1409,87 @@ describe('fillRows', () => {
     const before = data()
     const copy = structuredClone(before)
     fillRows(before, 'upper', [0, 1, 2], 'Текстиль')
+    expect(before).toEqual(copy)
+  })
+})
+
+describe('копирование и вставка ячеек', () => {
+  it('clipboardValues: по строке на ячейку, из Excel — первый столбец; края обрезаны, пустые строки в конце не в счёт', () => {
+    expect(clipboardValues('Коричневый')).toEqual(['Коричневый'])
+    expect(clipboardValues('  Черный \r\nБелый\r\n')).toEqual(['Черный', 'Белый'])
+    expect(clipboardValues('A-1\tЧерный\nA-2\tБелый\n\n')).toEqual(['A-1', 'A-2'])
+    expect(clipboardValues('A-1\n\nA-3')).toEqual(['A-1', '', 'A-3'])
+    expect(clipboardValues('')).toEqual([])
+    expect(clipboardValues(' \n\t\n')).toEqual([])
+  })
+
+  it('pasteTargets: одно значение — во все выделенные ячейки', () => {
+    expect(pasteTargets(['Текстиль'], [1, 3], [0, 1, 2, 3, 4])).toEqual({ cells: new Map([[1, 'Текстиль'], [3, 'Текстиль']]), extra: 0 })
+    expect(pasteTargets(['Текстиль'], [2], [0, 1, 2])).toEqual({ cells: new Map([[2, 'Текстиль']]), extra: 0 })
+  })
+
+  it('pasteTargets: несколько значений — вниз от первой выделенной по видимым строкам; пустые пропускаются, лишние — в extra', () => {
+    // Видимы строки 0, 2, 3, 4 (строка 1 спрятана фильтром): вставка её перепрыгивает.
+    expect(pasteTargets(['а', 'б', 'в'], [0], [0, 2, 3, 4])).toEqual({ cells: new Map([[0, 'а'], [2, 'б'], [3, 'в']]), extra: 0 })
+    // Выделение больше или меньше столбика — всё равно от первой выделенной.
+    expect(pasteTargets(['а', 'б'], [2, 3, 4], [0, 2, 3, 4])).toEqual({ cells: new Map([[2, 'а'], [3, 'б']]), extra: 0 })
+    expect(pasteTargets(['а', '', 'в'], [2], [0, 2, 3, 4])).toEqual({ cells: new Map([[2, 'а'], [4, 'в']]), extra: 0 })
+    expect(pasteTargets(['а', 'б', 'в'], [3], [0, 2, 3, 4])).toEqual({ cells: new Map([[3, 'а'], [4, 'б']]), extra: 1 })
+  })
+
+  it('pasteTargets: вставлять некуда или нечего — пусто', () => {
+    expect(pasteTargets([], [1], [0, 1])).toEqual({ cells: new Map(), extra: 0 })
+    expect(pasteTargets(['а'], [], [0, 1])).toEqual({ cells: new Map(), extra: 0 })
+    // Первая выделенная спрятана фильтром — от первой видимой выделенной; видимых выделенных нет — некуда.
+    expect(pasteTargets(['а', 'б'], [1, 2], [0, 2, 3])).toEqual({ cells: new Map([[2, 'а'], [3, 'б']]), extra: 0 })
+    expect(pasteTargets(['а', 'б'], [1], [0, 2, 3])).toEqual({ cells: new Map(), extra: 2 })
+  })
+
+  it('optionOf: значение списка — как записано в списке, без учёта регистра, ё и лишних пробелов; нет в списке или поле без списка — undefined', () => {
+    const colors = { options: ['Жёлтый', 'Тёмно-синий', 'Черный'] }
+    expect(optionOf(colors, ' желтый ')).toBe('Жёлтый')
+    expect(optionOf(colors, 'ТЕМНО-СИНИЙ')).toBe('Тёмно-синий')
+    expect(optionOf(colors, 'Чёрный')).toBe('Черный')
+    expect(optionOf(colors, 'Бордовый')).toBeUndefined()
+    expect(optionOf({}, 'Черный')).toBeUndefined()
+  })
+
+  it('pasteCells: каждой строке своё значение как правка человека; остальные строки — те же объекты', () => {
+    const before = data()
+    const { result: next, filled } = pasteCells(before, 'upper', new Map([[1, 'Текстиль'], [2, 'Натуральная кожа']]))
+    expect(filled).toBe(2)
+    expect(next.rows[1].cells.upper).toEqual({ source: 'иск. кожа', value: 'Текстиль', status: 'fixed', by: 'человек' })
+    expect(next.rows[2].cells.upper).toEqual({ source: 'иск.кожа', value: 'Натуральная кожа', status: 'fixed', by: 'человек' })
+    expect(next.rows[0]).toBe(before.rows[0])
+    expect(next.rows[3]).toBe(before.rows[3])
+  })
+
+  it('pasteCells: то же значение не трогает ячейку (она не становится правкой человека), но снимает вопрос; строка без ячейки пропускается', () => {
+    const table = result([
+      { upper: cell('текстиль', 'Текстиль', 'ai', { by: 'DeepSeek' }) },
+      { upper: cell('текстиль', 'Текстиль', 'ask') },
+      { lining: cell('текстиль', 'Текстиль', 'ok') },
+    ])
+    const { result: next, filled } = pasteCells(table, 'upper', new Map([[0, 'Текстиль'], [1, 'Текстиль'], [2, 'Текстиль']]))
+    expect(filled).toBe(1)
+    expect(next.rows[0]).toBe(table.rows[0])
+    expect(next.rows[1].cells.upper).toEqual({ source: 'текстиль', value: 'Текстиль', status: 'fixed', by: 'человек' })
+    expect(next.rows[2]).toBe(table.rows[2])
+  })
+
+  it('pasteCells: количества пересчитываются, как при правке', () => {
+    const table = result([{ boxes: cell('', '', 'ask', { reason: 'boxes' }), pairsPerBox: cell('12', '12', 'ok'), totalPairs: cell('', '', 'ok') }])
+    const counted = pasteCells(table, 'boxes', new Map([[0, '10']])).result.rows[0].cells
+    expect(counted.boxes).toEqual({ source: '', value: '10', status: 'fixed', by: 'человек' })
+    expect(counted.totalPairs).toEqual({ source: '', value: '120', status: 'fixed', by: 'расчёт', note: 'посчитано: коробок × пар в коробке' })
+  })
+
+  it('pasteCells: ничего не изменилось — тот же объект; исходный не мутируется', () => {
+    const before = data()
+    const copy = structuredClone(before)
+    expect(pasteCells(before, 'upper', new Map())).toEqual({ result: before, filled: 0 })
+    expect(pasteCells(before, 'upper', new Map([[3, 'Искусственная кожа']])).result).toBe(before)
+    pasteCells(before, 'upper', new Map([[0, 'Текстиль'], [1, 'Текстиль']]))
     expect(before).toEqual(copy)
   })
 })

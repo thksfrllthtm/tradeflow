@@ -1,4 +1,4 @@
-import { Fragment, KeyboardEvent, MouseEvent, ReactNode, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ClipboardEvent, Fragment, KeyboardEvent, MouseEvent, ReactNode, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { Button, FileButton, IconButton } from '@/shared/components/Button/Button'
@@ -23,7 +23,7 @@ import { canMarkingRules, User, isAdmin, onlyMarking, onlyShipments } from '@/sh
 import { AcceptBillDialog } from './AcceptBillDialog'
 import { ClientDialog } from './ClientDialog'
 import { CodePath, MarkingAI, MarkingCell, MarkingCheck, MarkingClient, MarkingField, MarkingFile, MarkingOptions, MarkingRemark, MarkingResult, MarkingRow, MarkingRuleValues, MarkingStage, markingApi } from './markingApi'
-import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, HintLine, RemarkGroup, RowFilter, RowReject, RowStage, applyToRows, askByField, askGroups, cellHelp, cellHint, clearToAsk, countDecisions, countStatuses, fillRows, filterOptions, fullSizes, groupRemarks, initialFields, isByRule, isGreenFix, lockedChange, matchesColumnFilter, mergeStages, nextGroup, nextPanelGroup, PanelItem, panelItems, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, sameEdit, selectOptions, sourceKey, stepAsk, toClipboardText, upperFirst, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
+import { AskGroup, BY_CALC, count as cellCount, BY_HUMAN, clientStageNote, ColumnFilter, HintLine, RemarkGroup, RowFilter, RowReject, RowStage, applyToRows, askByField, askGroups, cellHelp, cellHint, clearToAsk, clipboardValues, countDecisions, countStatuses, fillRows, filterOptions, fullSizes, groupRemarks, initialFields, isByRule, isGreenFix, lockedChange, matchesColumnFilter, mergeStages, nextGroup, nextPanelGroup, optionOf, PanelItem, panelItems, pasteCells, pasteTargets, remarkCells, remarkRowSet, rowMatches, rowStage, rowTodos, sameEdit, selectOptions, sourceKey, stepAsk, toClipboardText, upperFirst, WaybillGroup, NO_CODES, waybillGroups } from './markingGroups'
 import { MarkingPath, type PathItem } from './MarkingPath'
 import { RuleChoices, SizeLinesEditor } from './RuleEditor'
 import { SizeLine, ruleEdit, fillRule, linesText, openLines, ruleChoices, ruleFillable, sameByRule, textFor } from './ruleFill'
@@ -477,7 +477,8 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
   const [filterField, setFilterField] = useState<string | null>(null)
   const filterAnchor = useRef<HTMLButtonElement | null>(null)
   // Тост «Заполнено N ячеек» с «Отменить»; id — новый тост заново запускает таймер.
-  const [toast, setToast] = useState<{ id: number; filled: number } | null>(null)
+  // extra — сколько значений вставки не поместилось до конца таблицы.
+  const [toast, setToast] = useState<{ id: number; filled: number; extra?: number } | null>(null)
   // Столбцы таблицы: «С вопросами» — набор askFields (initialFields при открытии файла, смене листа и оценке по фото;
   // ответы его не меняют), «Все столбцы». hadAsks — в тот момент были
   // вопросы (без них переключатель не показываем: «С вопросами» оставил бы только «Марку» и «Артикул»).
@@ -1637,16 +1638,65 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setEditing({ ...at, query })
   }
 
+  // Ячейка, от которой идут клавиши таблицы, копирование и вставка: активная; она скрыта фильтром — ячейка с фокусом (её
+  // дал tabStop). Фокус не на ячейке (поле окошка, кнопка шапки) — null.
+  function cellAt(target: EventTarget): { index: number; key: string } | null {
+    const own = target instanceof Element ? target.closest<HTMLElement>('.mk-cell') : null
+    if (!own) return null
+    const [ownIndex, ownKey] = (own.dataset.cell ?? '').split('|')
+    return active && shownPos.has(active.index) && fieldKeys.has(active.key) ? { index: active.index, key: active.key } : { index: Number(ownIndex), key: ownKey }
+  }
+
+  // Ctrl+C на ячейке: значения выделенных видимых ячеек её столбца (не выделено — её одной) столбиком сверху вниз, как на
+  // экране, — так они вставятся и в Excel. Выделен текст страницы — обычное копирование браузера.
+  function tableCopy(event: ClipboardEvent<HTMLDivElement>) {
+    const at = cellAt(event.target)
+    if (!result || !at || window.getSelection()?.toString()) return
+    const indexes = sel?.key === at.key ? sel.indexes.filter((index) => shownPos.has(index)).sort((a, b) => shownPos.get(a)! - shownPos.get(b)!) : [at.index]
+    event.clipboardData.setData('text/plain', indexes.map((index) => (result.rows[index].cells[at.key]?.value ?? '').replace(/\s*[\r\n\t]+\s*/g, ' ')).join('\n'))
+    event.preventDefault()
+  }
+
+  // Ctrl+V на ячейке — как ответ, набранный в окошке: одно значение — во все выделенные ячейки столбца, несколько (столбик
+  // из программы или Excel) — вниз от первой выделенной по видимым строкам (pasteTargets). В столбец со списком — только
+  // значения списка сайта: хоть одного нет — не вставляется ничего. Заказ только для чтения не меняется; вставка, задевшая
+  // закрытую строку (коды, модерация), не выполняется целиком — ошибка с номером строки (change). Вся вставка — одна
+  // запись истории. Тост — когда заполнено больше одной ячейки или не всё поместилось.
+  function tablePaste(event: ClipboardEvent<HTMLDivElement>) {
+    const at = cellAt(event.target)
+    const current = latest.current
+    if (!current || parsing || !at) return
+    event.preventDefault()
+    const field = current.fields.find((item) => item.key === at.key)
+    const values = clipboardValues(event.clipboardData.getData('text/plain'))
+    if (readOnly || !field || values.length === 0) return
+    setError('')
+    const { cells, extra } = pasteTargets(values, sel?.key === at.key ? sel.indexes : [at.index], visibleIn(at.key))
+    if (field.options) {
+      for (const [index, value] of cells) {
+        const option = optionOf(field, value)
+        if (option === undefined) { setError(`Не вставлено: значения «${value}» нет в списке поля «${field.title}»`); return }
+        cells.set(index, option)
+      }
+    }
+    // Одно значение в несколько ячеек поля правила — как заполнение из окошка (fillRule: активная и вопросы, посчитанное
+    // правилом не затирается). Остальное — каждое значение в свою ячейку, как правка в окошке (editCell).
+    const [first = ''] = cells.values()
+    const { result: next, filled } = field.rule && values.length === 1
+      ? fillRule(current, [...cells.keys()], at, () => first)
+      : pasteCells(current, at.key, cells, (row, key, text) => ruleEdit(current.rule, row, key, text))
+    if (filled === 0 || !change(next)) return
+    if (filled > 1 || extra > 0) setToast({ id: Date.now(), filled, extra })
+  }
+
   // Клавиши таблицы (фокус на ячейке; клавиши из окошка сюда не доходят — оно рисуется вне обёртки): ↑/↓ — соседняя
   // видимая строка (Shift — выделение от якоря), ←/→ — соседний столбец. Ctrl+Пробел — весь столбец по видимым строкам;
   // Enter, F2 — окошко; печатный символ — окошко с ним в поиске;
   // Esc (окошко закрыто) — выделение до активной; Delete —
   // очистить одну выделенную. Всё — от активной ячейки; она скрыта фильтром — от ячейки с фокусом (её дал tabStop).
   function tableKey(event: KeyboardEvent<HTMLDivElement>) {
-    const own = event.target instanceof Element ? event.target.closest<HTMLElement>('.mk-cell') : null
-    if (!result || parsing || !own) return
-    const [ownIndex, ownKey] = (own.dataset.cell ?? '').split('|')
-    const at = active && shownPos.has(active.index) && fieldKeys.has(active.key) ? { index: active.index, key: active.key } : { index: Number(ownIndex), key: ownKey }
+    const at = cellAt(event.target)
+    if (!result || parsing || !at) return
     const { key } = event
     const mod = event.ctrlKey || event.metaKey || event.altKey
     if (key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') {
@@ -2279,7 +2329,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
         {save.state === 'error' && <Alert action={<button type="button" className="button-link" onClick={() => void flush()}>Повторить</button>}>Не сохранено: {save.message}</Alert>}
         {/* Таблица (своя прокрутка) и боковая панель 300px (своя; скрывается в полосу с вкладками). */}
         <div className={sideOff ? 'mk-work mk-side-off' : 'mk-work'}>
-        <div ref={wrapRef} className="dir-table-wrap mk-table-wrap" onKeyDown={tableKey} onScroll={(event) => {
+        <div ref={wrapRef} className="dir-table-wrap mk-table-wrap" onKeyDown={tableKey} onCopy={tableCopy} onPaste={tablePaste} onScroll={(event) => {
           // Окно строк — по прокрутке, не чаще раза в кадр.
           if (!viewFrame.current) viewFrame.current = requestAnimationFrame(() => { viewFrame.current = 0; measureView() })
           // Ячейка окошка целиком ушла под закреплённые шапку или столбцы («№», «Фото» и «Артикул» слева, «Код коробки»,
@@ -2583,7 +2633,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
           </span>
         </div>
         {toast && <Toast key={toast.id} tone="ok" action={{ label: 'Отменить', onClick: undoFill }} onClose={() => setToast(null)}>
-          {`${plural(toast.filled, 'Заполнена', 'Заполнены', 'Заполнено')} ${toast.filled} ${plural(toast.filled, 'ячейка', 'ячейки', 'ячеек')}`}
+          {`${plural(toast.filled, 'Заполнена', 'Заполнены', 'Заполнено')} ${toast.filled} ${plural(toast.filled, 'ячейка', 'ячейки', 'ячеек')}${toast.extra ? `, не поместилось значений: ${toast.extra}` : ''}`}
         </Toast>}
       </>}
 
