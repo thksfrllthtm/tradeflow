@@ -21,7 +21,7 @@ import (
 func stagesRowsJSON(t *testing.T) string {
 	t.Helper()
 	return namedRows(t, fullRows(t, strings.TrimSuffix(checkRowsJSON, "]")+`,{"sourceRow":7,"cells":{"brand":{"value":"BONAVI","status":"ok"},`+
-		`"kind":{"value":"Босоножки","status":"ok"},"usage":{"value":"Повседневная обувь","status":"ok"},"sizes":{"value":"36-1","status":"ok"},`+checkSiteJSON+`}}]`))
+		`"kind":{"value":"Босоножки","status":"ok"},"usage":{"value":"Повседневная обувь","status":"ok"},"sizes":{"value":"36-1","status":"ok"},"article":{"value":"A1","status":"ok"},`+checkSiteJSON+`}}]`))
 }
 
 // readyForCodes — заказы подготовлены к выдаче кодов, как это сделал бы импортёр: «Наименование» вписано, «Заполнить по

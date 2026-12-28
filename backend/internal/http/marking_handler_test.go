@@ -2433,16 +2433,17 @@ func TestChangeMarkingSheet(t *testing.T) {
 }
 
 // Две строки с одинаковым сочетанием (босоножки, зимняя обувь) — одно сочетание, замечание к обеим строкам.
-// checkRowsJSON — две строки с одним сочетанием; поля сайта заполнены так, что проверка программой замечаний не даёт
-// (замечания в тестах — от сценарной модели).
+// checkRowsJSON — две строки с одним сочетанием (артикулы A5 и A6); поля сайта заполнены так, что проверка программой
+// замечаний не даёт (замечания в тестах — от сценарной модели).
 const checkRowsJSON = `[{"sourceRow":5,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},
 "kind":{"source":"Босоножки женские","value":"Босоножки","status":"fixed"},"usage":{"source":"Босоножки женские","value":"Повседневная обувь","status":"fixed"},
-"sizes":{"source":"","value":"36-2, 37-4","status":"ok"},"totalPairs":{"value":"6","status":"ok"},` + checkSiteJSON + `}},
+"sizes":{"source":"","value":"36-2, 37-4","status":"ok"},"totalPairs":{"value":"6","status":"ok"},"article":{"value":"A5","status":"ok"},` + checkSiteJSON + `}},
 {"sourceRow":6,"cells":{"brand":{"source":"BONAVI","value":"BONAVI","status":"ok"},
 "kind":{"source":"Босоножки женские","value":"Босоножки","status":"fixed"},"usage":{"source":"Босоножки женские","value":"Повседневная обувь","status":"fixed"},
-"sizes":{"source":"","value":"37-1, 36-3","status":"ok"},"totalPairs":{"value":"4","status":"ok"},` + checkSiteJSON + `}}]`
+"sizes":{"source":"","value":"37-1, 36-3","status":"ok"},"totalPairs":{"value":"4","status":"ok"},"article":{"value":"A6","status":"ok"},` + checkSiteJSON + `}}]`
 
-const checkSiteJSON = `"article":{"value":"A1","status":"ok"},"color":{"value":"Черный","status":"ok"},"child":{"value":"Нет","status":"ok"},` +
+// checkSiteJSON — поля сайта без артикула: он у каждой строки свой (один артикул в двух строках — замечание программы).
+const checkSiteJSON = `"color":{"value":"Черный","status":"ok"},"child":{"value":"Нет","status":"ok"},` +
 	`"gender":{"value":"Женский","status":"ok"},"upper":{"value":"Текстиль","status":"ok"},"lining":{"value":"Текстиль","status":"ok"},` +
 	`"sole":{"value":"Резина","status":"ok"}`
 

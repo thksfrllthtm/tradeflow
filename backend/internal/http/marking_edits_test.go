@@ -153,10 +153,17 @@ func addedRowOrder(t *testing.T) editOrder {
 	return o
 }
 
-// fillAdded — клиент заполнил добавленную строку 3 как строку 2 и проверил.
+// cellsAs — ячейки строки from со своим артикулом: один артикул в двух строках — замечание программы.
+func cellsAs(from *marking.Row, article string) map[string]marking.Cell {
+	cells := maps.Clone(from.Cells)
+	cells["article"] = marking.Cell{Value: article, Status: marking.StatusOK}
+	return cells
+}
+
+// fillAdded — клиент заполнил добавленную строку 3 как строку 2 (артикул свой) и проверил.
 func (o editOrder) fillAdded() {
 	o.t.Helper()
-	body := tableBody(o.t, o.client, o.id, func(rows map[int]*marking.Row) { rows[3].Cells = maps.Clone(rows[2].Cells) })
+	body := tableBody(o.t, o.client, o.id, func(rows map[int]*marking.Row) { rows[3].Cells = cellsAs(rows[2], "A3") })
 	o.send("заполнение", o.client, http.MethodPut, "", body, http.StatusOK, "")
 	o.send("проверка", o.client, http.MethodPost, "/check", "", http.StatusOK, "")
 }
@@ -1184,7 +1191,7 @@ func TestMarkingAddedRowNeedsCheck(t *testing.T) {
 		if prints := o.prints(); len(rows) != 2 || !rows[3].Added || prints["s3"] != "" || prints["3"] != "" || prints["s2"] != own || o.repo.files[o.id].CheckedCount != 1 {
 			t.Fatalf("отправлен %v: строк %d, отпечатки %v, проверено %d", sent, len(rows), prints, o.repo.files[o.id].CheckedCount)
 		}
-		o.send("заполнение", o.client, http.MethodPut, "", tableBody(t, o.client, o.id, func(rows map[int]*marking.Row) { rows[3].Cells = maps.Clone(rows[2].Cells) }), http.StatusOK, `"stale":true`)
+		o.send("заполнение", o.client, http.MethodPut, "", tableBody(t, o.client, o.id, func(rows map[int]*marking.Row) { rows[3].Cells = cellsAs(rows[2], "A3") }), http.StatusOK, `"stale":true`)
 		want := uncheckedOpen
 		if !sent {
 			want = "После проверки таблицу изменили: проверьте её ещё раз"

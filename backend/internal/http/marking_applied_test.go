@@ -291,7 +291,7 @@ func TestMarkingRowCodesXLSX(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("строка 6: %d %s", response.Code, response.Body.String())
 	}
-	if got := response.Header().Get("Content-Disposition"); got != `attachment; filename="A1.xlsx"; filename*=UTF-8''A1.xlsx` {
+	if got := response.Header().Get("Content-Disposition"); got != `attachment; filename="A6.xlsx"; filename*=UTF-8''A6.xlsx` {
 		t.Errorf("имя файла строки 6: %s", got)
 	}
 	book6, err := excelize.OpenReader(bytes.NewReader(response.Body.Bytes()))

@@ -109,11 +109,13 @@ func fakeService(repo *memoryRepository, first, second *fakeModel, chosen ...*fa
 
 func okCell(source, value string) Cell { return Cell{Source: source, Value: value, Status: StatusOK} }
 
-// shoeRow — строка готовой таблицы: летние женские кроссовки, все 15 полей; set заменяет ячейки.
+// shoeRow — строка готовой таблицы: летние женские кроссовки, все 15 полей; set заменяет ячейки. Артикул — по номеру
+// строки («S2»): один артикул в нескольких строках — замечание программы.
 func shoeRow(sourceRow int, set map[string]Cell) Row {
+	article := "S" + strconv.Itoa(sourceRow)
 	cells := map[string]Cell{
 		"brand":       okCell("BONAVI", "BONAVI"),
-		"article":     okCell("S1", "S1"),
+		"article":     okCell(article, article),
 		"color":       okCell("Черный", "Черный"),
 		"kind":        {Source: "Кроссовки летние женские", Value: "Кроссовки", Status: StatusFixed},
 		"child":       {Source: "Ж", Value: "Нет", Status: StatusFixed},

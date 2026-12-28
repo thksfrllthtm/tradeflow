@@ -524,7 +524,7 @@ func TestNameFieldOldRows(t *testing.T) {
 	if name, ok := rows[0].Cells["name"]; !ok || name.Value != "" || name.Source != "" || name.Status != StatusOK {
 		t.Errorf("наименование %+v (есть %v), ожидалась пустая ok-ячейка", name, ok)
 	}
-	if rows[0].Cells["article"].Value != "S1" {
+	if rows[0].Cells["article"].Value != "S2" {
 		t.Errorf("артикул %+v", rows[0].Cells["article"])
 	}
 

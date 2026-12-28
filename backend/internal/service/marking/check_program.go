@@ -24,7 +24,7 @@ var (
 )
 
 // programRemarks — замечания программы по строкам, ещё не слитые (mergeRemarks): по одному полю строки — не больше
-// одного, приоритет: пусто → не из списка → противоречие → количества.
+// одного, приоритет: пусто → не из списка → противоречие → количества. В конце — повторы артикула между строками.
 func programRemarks(rows []Row) []Remark {
 	var out []Remark
 	for _, row := range rows {
@@ -135,8 +135,50 @@ func programRemarks(rows []Row) []Remark {
 		if !summed {
 			add("sizes", "Не удалось прочитать размерный ряд: проверьте размеры и количество пар — нужно в виде «36-2, 37-4»", "")
 		}
+		// Один размер несколько раз («36-2, 36-4») — раньше расхождения с итого: без повтора сумма может и сойтись.
+		var repeated []string
+		for i, t := range tokens {
+			first := slices.IndexFunc(tokens[:i], func(o sizeToken) bool { return t.ok && o.ok && o.lo.Equal(t.lo) && o.hi.Equal(t.hi) })
+			if first < 0 {
+				continue
+			}
+			if label := strings.ReplaceAll(tokens[first].label, "/", "-"); !slices.Contains(repeated, label) {
+				repeated = append(repeated, label)
+			}
+		}
+		switch len(repeated) {
+		case 0:
+		case 1:
+			add("sizes", "Размер "+repeated[0]+" записан несколько раз — оставьте одну запись с общим количеством пар", "")
+		default:
+			add("sizes", "Размеры "+strings.Join(repeated, ", ")+" записаны несколько раз — оставьте по одной записи с общим количеством пар", "")
+		}
 		if summed && S > 0 && T > 0 && S != T && !(B > 0 && S*B == T) {
 			add("sizes", fmt.Sprintf("По размерам %d пар, а итого %d", S, T), "")
+		}
+	}
+
+	// Один артикул в нескольких строках (без регистра и лишних пробелов) — одно замечание на все эти строки: их номера
+	// клиенту показывает сайт. Пустой артикул и артикул-вопрос в счёт не идут: по ним замечание или вопрос уже есть.
+	// ponytail: владелец отправленного заказа проверяет только строки на правке (CheckFile) — повтор с остальными
+	// строками заказа не виден; передавать сюда всю таблицу, если такие повторы появятся.
+	var articles []*Remark
+	byArticle := map[string]*Remark{}
+	for _, row := range rows {
+		cell := row.Cells["article"]
+		key := NormKey(cell.Value)
+		if cell.Status == StatusAsk || key == "" {
+			continue
+		}
+		if byArticle[key] == nil {
+			byArticle[key] = &Remark{Field: "article", Text: "Артикул повторяется в нескольких строках — проверьте, нет ли ошибки или повтора строки", current: cell.Value}
+			articles = append(articles, byArticle[key])
+		}
+		byArticle[key].Rows = append(byArticle[key].Rows, row.SourceRow)
+	}
+	for _, remark := range articles {
+		if len(remark.Rows) > 1 {
+			out = append(out, *remark)
 		}
 	}
 	return out

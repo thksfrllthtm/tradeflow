@@ -21,6 +21,7 @@ func TestProgramRemarks(t *testing.T) {
 		unread    = "Не удалось прочитать размерный ряд: проверьте размеры и количество пар — нужно в виде «36-2, 37-4»"
 		whole     = "Нужно целое число, а записано "
 		from1     = "Нужно целое число от 1, а записано "
+		repeatOne = " записан несколько раз — оставьте одну запись с общим количеством пар"
 	)
 	// counts — размерный ряд и количества (коробок, пар в коробке, итого).
 	counts := func(sizes, boxes, perBox, total string) map[string]Cell {
@@ -144,6 +145,15 @@ func TestProgramRemarks(t *testing.T) {
 		{"количество 0", counts("36-0, 37-4", "", "", "4"), nil, "[2]|sizes|" + unread + "||false"},
 		{"размер вне 10–50", counts("60-2, 37-4", "", "", "6"), nil, "[2]|sizes|" + unread + "||false"},
 		{"«36-41» не сходится с итого", counts("36-41", "", "", "7"), nil, "[2]|sizes|" + unread + "||false"},
+		// Размер записан несколько раз: одно замечание по полю, раньше расхождения с итого.
+		{"размер дважды", counts("36-2, 36-4", "1", "6", "6"), nil, "[2]|sizes|Размер 36" + repeatOne + "||false"},
+		{"размер дважды, сумма не сходится", counts("36-2, 36-4", "", "", "9"), nil, "[2]|sizes|Размер 36" + repeatOne + "||false"},
+		{"размер «36» и «36.0»", counts("36-2, 37-1, 36.0-3", "1", "6", "6"), nil, "[2]|sizes|Размер 36" + repeatOne + "||false"},
+		{"два размера по несколько раз", counts("36-1, 37-1, 36-1, 37-2, 36-1", "1", "6", "6"), nil,
+			"[2]|sizes|Размеры 36, 37 записаны несколько раз — оставьте по одной записи с общим количеством пар||false"},
+		{"сдвоенный размер дважды", counts("40-41-2, 40-41-4", "1", "6", "6"), nil, "[2]|sizes|Размер 40-41" + repeatOne + "||false"},
+		{"сдвоенный и одиночный — разные размеры", counts("40-41-2, 40-4", "1", "6", "6"), nil, ""},
+		{"повтор в ряду не того вида — замечание про вид", counts("36-2, 36-4, 37", "1", "6", "6"), nil, "[2]|sizes|" + format + "||false"},
 		// Количество не числом молча не проходит; итого — ещё и от 1: по нему выдаются коды (codesBlock).
 		{"итого буквами", counts("36-2, 37-4", "1", "6", "шесть"), nil, "[2]|totalPairs|" + from1 + "«шесть»||false"},
 		{"итого с единицей", counts("36-2, 37-4", "1", "6", " 6 пар "), nil, "[2]|totalPairs|" + from1 + "«6 пар»||false"},
@@ -192,6 +202,36 @@ func TestProgramRemarksRows(t *testing.T) {
 	}
 	if programRemarks(nil) != nil {
 		t.Error("без строк — замечания")
+	}
+}
+
+// Один артикул в нескольких строках — одно замечание со всеми этими строками (сравнение без регистра и лишних
+// пробелов); пустой артикул и артикул-вопрос в счёт не идут.
+func TestProgramRemarksRepeatedArticle(t *testing.T) {
+	const repeat = "Артикул повторяется в нескольких строках — проверьте, нет ли ошибки или повтора строки"
+	article := func(sourceRow int, value string) Row {
+		return shoeRow(sourceRow, map[string]Cell{"article": okCell(value, value)})
+	}
+	for _, tc := range []struct {
+		name string
+		rows []Row
+		want string
+	}{
+		{"все артикулы разные", []Row{article(2, "A1"), article(3, "B2"), article(4, "A10")}, ""},
+		{"две строки", []Row{article(2, "A1"), article(3, "B2"), article(4, "A1")}, "[2 4]|article|" + repeat + "||false"},
+		{"другой регистр и пробелы", []Row{article(2, "F25-Q1"), article(3, " f25-q1 ")}, "[2 3]|article|" + repeat + "||false"},
+		{"три строки — одно замечание", []Row{article(5, "A1"), article(3, "A1"), article(4, "A1")}, "[3 4 5]|article|" + repeat + "||false"},
+		{"два артикула — два замечания", []Row{article(2, "A1"), article(3, "B2"), article(4, "B2"), article(5, "A1")},
+			"[2 5]|article|" + repeat + "||false\n[3 4]|article|" + repeat + "||false"},
+		{"пустые артикулы — не повтор", []Row{article(2, ""), article(3, " ")},
+			"[2]|article|Поле не заполнено — впишите значение||false\n[3]|article|Поле не заполнено — впишите значение||false"},
+		{"артикул-вопрос в счёт не идёт", []Row{article(2, "A1"), shoeRow(3, map[string]Cell{"article": {Value: "A1", Status: StatusAsk}})}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := remarkText(mergeRemarks(programRemarks(tc.rows))); got != tc.want {
+				t.Errorf("замечания\n%s\nожидалось\n%s", got, tc.want)
+			}
+		})
 	}
 }
 
