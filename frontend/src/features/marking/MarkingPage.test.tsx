@@ -2654,6 +2654,29 @@ describe('MarkingPage', () => {
       expect(tableTd(2, 'Пол').getAttribute('aria-selected')).toBe('false')
     })
 
+    it('щелчок мимо — по пустому месту страницы — снимает активную ячейку и выделение; боковая панель и кнопки их не снимают', async () => {
+      const { user } = await openFile()
+      await user.click(cellButton('Материал верха', 2))
+      await shiftClick(user, cellButton('Материал верха', 4))
+      const three = ['Материал верха, строка 1', 'Материал верха, строка 2', 'Материал верха, строка 3']
+
+      // Боковая панель показывает активную строку, кнопка работает с выделенным — они не «мимо».
+      await user.click(screen.getByRole('complementary', { name: 'Боковая панель' }))
+      await user.click(screen.getByRole('tab', { name: /^Строка/ }))
+      expect([activeCell(), selected()]).toEqual(['Материал верха, строка 3', three])
+
+      // Пустое место под строками таблицы.
+      await user.click(grid().closest('.mk-table-wrap')!)
+      expect([activeCell(), selected()]).toEqual([null, []])
+
+      // Ячейка без кнопки («№») — тоже мимо; окошко открытой ячейки при этом закрывается.
+      await user.dblClick(cellButton('Пол', 5))
+      expectOpen('Пол', 5)
+      await user.click(grid().querySelector('td.mk-row-no')!)
+      noDialog()
+      expect([activeCell(), selected()]).toEqual([null, []])
+    })
+
     it('щелчок по активной — окошко открыто, выделение не сброшено; двойной щелчок открывает и не закрывает', async () => {
       const { user } = await openFile()
       await user.click(cellButton('Материал верха', 2))

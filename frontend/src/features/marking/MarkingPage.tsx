@@ -1628,6 +1628,16 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     setActive(at); setSelection(single(at))
   }
 
+  // Щелчок мимо — по пустому месту страницы: активная ячейка и выделение снимаются. Не считаются ячейка, кнопки, поля и
+  // ссылки, боковая панель (она показывает активную строку) и окна. Окошки рисуются вне страницы, но их щелчки React
+  // поднимает сюда — их отсекает contains.
+  function clickAway(event: MouseEvent<HTMLElement>) {
+    const { target } = event
+    if ((!active && !selection) || !(target instanceof Element) || !event.currentTarget.contains(target)) return
+    if (target.closest('button, a, input, select, textarea, label, .mk-side, .modal-backdrop') || target.closest('td')?.querySelector('.mk-cell')) return
+    setActive(null); setEditing(null); setSelection(null)
+  }
+
   // Окошко ячейки с клавиатуры (Enter, F2, печатный символ — query: с него начинается поиск или текст поля).
   function openCell(at: { index: number; key: string }, query?: string) {
     const button = wrapRef.current?.querySelector<HTMLElement>(`[data-cell="${at.index}|${at.key}"]`)
@@ -2198,7 +2208,7 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
 
   return <main className="app-shell directory-shell">
     <AppHeader user={user} section="marking" onLogout={onLogout} />
-    <section className="directory-page mk-page mk-file-page">
+    <section className="directory-page mk-page mk-file-page" onClick={clickAway}>
       {/* Шапка файла одной строкой: «Все заказы», название и лист; в центре путь файла; справа отмена и возврат, меню «⋯»
           и главная кнопка этапа. Узко — путь переносится второй строкой. */}
       <header className={stepHead ? 'mk-head mk-head-step' : 'mk-head'}>
