@@ -841,11 +841,11 @@ describe('cargoStrip: полоса «Где товар»', () => {
     const split = cargoOrders([item({ id: 2, rows: 3 })], [bill(2, 19, 'Alina', [line(2, 1, 'accepted'), line(2, 2, 'accepted')])],
       [stock(2, 1, { atCargo: 1, sent: 2, sentAt: on(10), sentSince: on(10) }), stock(2, 2, { accepted: 14, circulated: 5, handed: 4 })])
     expect(cargoStrip([placed(1, 'take'), ...split, placed(3, 'importer'), placed(4, 'rejected')], NOW)).toEqual([
-      { place: 'take', title: 'Едет к вам', codes: 8, unit: 'кодов', orders: 1, sub: '1 заказ ждёт приёмки', mine: true },
-      { place: 'stock', title: 'У вас на складе', codes: 1, unit: 'код', orders: 1, sub: '1 заказ можно отправить', mine: true },
-      { place: 'way', title: 'В пути к импортёру', codes: 2, unit: 'кода', orders: 0, sub: 'в 1 заказе', mine: false },
-      { place: 'importer', title: 'У импортёра', codes: 18, unit: 'кодов', orders: 1, sub: '1 заказ', mine: false },
-      { place: 'client', title: 'У клиента', codes: 4, unit: 'кода', orders: 0, sub: 'в 1 заказе', mine: false },
+      { place: 'take', title: 'Едет к вам', codes: 8, unit: 'кодов', count: 1, sub: '1 заказ ждёт приёмки', mine: true },
+      { place: 'stock', title: 'У вас на складе', codes: 1, unit: 'код', count: 1, sub: '1 заказ можно отправить', mine: true },
+      { place: 'way', title: 'В пути к импортёру', codes: 2, unit: 'кода', count: 0, sub: 'в 1 заказе', mine: false },
+      { place: 'importer', title: 'У импортёра', codes: 18, unit: 'кодов', count: 1, sub: '1 заказ', mine: false },
+      { place: 'client', title: 'У клиента', codes: 4, unit: 'кода', count: 0, sub: 'в 1 заказе', mine: false },
     ])
   })
 
@@ -853,7 +853,7 @@ describe('cargoStrip: полоса «Где товар»', () => {
     // Оба заказа ждут приёмки, а часть их кодов уже на складе; у заказа 3 накладная принята, а кодов нет нигде.
     const waiting = [1, 2].map((id) => cargoOrders([item({ id, rows: 2 })], [bill(id, 19, 'Alina', [line(id, 1, 'sent'), line(id, 2, 'accepted')])], [stock(id, 2, { atCargo: 8 })])[0])
     const empty = cargoOrders([item({ id: 3, rows: 1 })], [bill(3, 19, 'Alina', [line(3, 1, 'accepted')])], [])[0]
-    expect(cargoStrip([...waiting, empty], NOW).slice(0, 2).map(({ codes, orders, sub, mine }) => [codes, orders, sub, mine])).toEqual([[16, 2, '2 заказа ждут приёмки', true], [16, 0, 'в 2 заказах', false]])
+    expect(cargoStrip([...waiting, empty], NOW).slice(0, 2).map(({ codes, count, sub, mine }) => [codes, count, sub, mine])).toEqual([[16, 2, '2 заказа ждут приёмки', true], [16, 0, 'в 2 заказах', false]])
   })
 
   it('заказов нет — нули, хода нет', () => {
@@ -873,7 +873,7 @@ describe('cargoStrip: полоса «Где товар»', () => {
     ['client', [22, 22], '2 заказа переданы полностью', false, undefined],
   ])('%s, с каких дней — %j: «%s»', (place, days, sub, mine, tone) => {
     const segment = cargoStrip(days.map((day, index) => placed(index + 1, place, day)), NOW).find((one) => one.place === place)
-    expect([segment?.orders, segment?.codes, segment?.sub, segment?.mine, segment?.tone]).toEqual([days.length, days.length * 8, sub, mine, tone])
+    expect([segment?.count, segment?.codes, segment?.sub, segment?.mine, segment?.tone]).toEqual([days.length, days.length * 8, sub, mine, tone])
   })
 })
 
@@ -969,7 +969,7 @@ describe('cargoGroups: группы и страницы', () => {
   // Группа: место, заказов в ней, номер первой строки и строки на странице; свёрнутая — без номера и строк.
   const view = (closed: CargoPlace[], page: number, size: number) => {
     const { groups, ...rest } = cargoGroups(orders, new Set(closed), page, size)
-    return { ...rest, groups: groups.map((group) => group.open ? [group.place, group.count, group.from, group.orders.map((order) => order.fileId)] : [group.place, group.count, ...group.orders]) }
+    return { ...rest, groups: groups.map((group) => group.open ? [group.place, group.count, group.from, group.items.map((order) => order.fileId)] : [group.place, group.count, ...group.items]) }
   }
 
   it('порядок и заголовки — как в CARGO_PLACES; пустых групп нет; номера сквозные', () => {

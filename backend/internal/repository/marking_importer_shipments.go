@@ -47,7 +47,8 @@ var ErrMarkingCargoWaiting = errors.New("marking order has codes waiting for car
 // Progress — что импортёр сделал с кодами принятой накладной; заполняет только его список (MarkingImporterShipments), в
 // остальных ответах поля нет (nil): логисту клиент импортёра не виден. ImporterBin — ИИН/БИН продавца из его
 // последнего акта передачи клиенту (MarkingHandoverBins), тоже только в его списке; актов нет — поля нет. Direct — без логистики: импортёр передал коды себе сам
-// (CreateMarkingDirectShipment), только чтение; CargoName тогда — MarkingNoCargo.
+// (CreateMarkingDirectShipment), только чтение; CargoName тогда — MarkingNoCargo. ClientName — клиенты заказов из состава
+// (markingImporterShipmentClients), только чтение: известны и до приёмки.
 type MarkingImporterShipment struct {
 	ID                  int64      `json:"id" gorm:"primaryKey"`
 	Status              string     `json:"status"`
@@ -61,6 +62,7 @@ type MarkingImporterShipment struct {
 	ImporterName        string     `json:"importerName" gorm:"->;-:migration"`
 	ImporterDeleted     bool       `json:"importerDeleted" gorm:"->;-:migration"`
 	ImporterDeletedName *string    `json:"-"`
+	ClientName          string     `json:"clientName" gorm:"->;-:migration"`
 	CodeCount           int        `json:"codeCount"`
 	CreatedAt           time.Time  `json:"createdAt" gorm:"default:now()"`
 	DecidedAt           *time.Time `json:"decidedAt"`
@@ -82,6 +84,10 @@ func (MarkingImporterShipment) TableName() string { return "marking_importer_shi
 // ClientAccepts — накладную ему есть кому принять (как в lockMarkingOrderClients), иначе коды сразу у клиента. Recipient —
 // кому по накладным ушли коды строки (ждут приёмки или приняты; может быть не клиент заказа), через «, » без повторов;
 // накладных нет — "". Returned — что вернул клиент (nil — не возвращал или кодов строки в обороте в этой накладной нет).
+// Даты — по кодам строки, нет — nil: CirculatedAt — последний ввод в оборот; CirculatedSince — с какого времени коды
+// Circulated ждут передачи клиенту (самый ранний ввод в оборот среди ещё не переданных); WaitingSince — с какого времени
+// коды ClientWaiting ждут клиента (самая ранняя из ещё не принятых им накладных); HandedAt — коды у клиента: он принял
+// накладную, а без неё — передача (самая поздняя).
 type MarkingImporterProgress struct {
 	ShipmentID    int64  `json:"-"`
 	FileID        int64  `json:"fileId"`
@@ -95,6 +101,11 @@ type MarkingImporterProgress struct {
 	ClientBin     string `json:"clientBin" gorm:"-"`
 	ClientAccepts bool   `json:"clientAccepts"`
 	Recipient     string `json:"recipient"`
+
+	CirculatedAt    *time.Time `json:"circulatedAt,omitempty"`
+	CirculatedSince *time.Time `json:"circulatedSince,omitempty"`
+	WaitingSince    *time.Time `json:"waitingSince,omitempty"`
+	HandedAt        *time.Time `json:"handedAt,omitempty"`
 
 	Returned *MarkingReturned `json:"returned" gorm:"-"`
 }
@@ -428,15 +439,21 @@ const markingImporterUndoable = `(s.status = '` + MarkingShipmentAccepted + `' A
 	AND NOT s.items @> '[{"status":"` + MarkingShipmentAccepted + `"}]' AND NOT s.items @> '[{"status":"` + MarkingShipmentRejected + `"}]'
 	AND NOT EXISTS (SELECT 1 FROM marking_codes uc WHERE uc.importer_shipment_id = s.id AND uc.circulation_id IS NOT NULL))`
 
+// markingImporterShipmentClients — клиенты заказов из состава накладной импортёру s (marking_files.client_id; имя или
+// email, как markingClientName) через «, » без повторов; клиент не указан или заказа уже нет — "".
+const markingImporterShipmentClients = `COALESCE((SELECT string_agg(DISTINCT COALESCE(NULLIF(cl.name, ''), cl.email), ', ')
+	FROM jsonb_array_elements(s.items) item JOIN marking_files f ON f.id = (item->>'fileId')::bigint JOIN users cl ON cl.id = f.client_id), '')`
+
 // markingImporterShipments — передачи импортёрам с именами карго (имя или email) и импортёра (markingImporterName); удалённого — имя,
-// сохранённое при удалении: id у него — администратор-наследник; undoable — markingImporterUndoable.
+// сохранённое при удалении: id у него — администратор-наследник; undoable — markingImporterUndoable; client_name —
+// markingImporterShipmentClients.
 func (r *Repository) markingImporterShipments(ctx context.Context) *gorm.DB {
 	return r.db.WithContext(ctx).Table("marking_importer_shipments AS s").
 		Joins("JOIN users g ON g.id = s.cargo_id").Joins("JOIN users m ON m.id = s.importer_id").
 		Select("s.*, " + markingDirect + " AS direct, CASE WHEN " + markingDirect + " THEN '" + MarkingNoCargo + "' ELSE COALESCE(s.cargo_deleted_name, NULLIF(g.name, ''), g.email) END AS cargo_name, " +
 			"s.cargo_deleted_name IS NOT NULL AND NOT " + markingDirect + " AS cargo_deleted, " +
 			"COALESCE(s.importer_deleted_name, " + markingImporterName("m") + ") AS importer_name, s.importer_deleted_name IS NOT NULL AS importer_deleted, " +
-			markingImporterUndoable + " AS undoable")
+			markingImporterShipmentClients + " AS client_name, " + markingImporterUndoable + " AS undoable")
 }
 
 // MarkingImporterShipments — передачи, адресованные импортёру importerID, новые сверху; у каждой — Progress (не принята —
@@ -475,6 +492,10 @@ func (r *Repository) fillMarkingImporterProgress(ctx context.Context, importerID
 			COALESCE(sum(c.n) FILTER (WHERE c.circulation_id IS NOT NULL AND c.handover_id IS NULL), 0)::bigint AS circulated,
 			COALESCE(sum(c.n) FILTER (WHERE k.status = ?), 0)::bigint AS client_waiting,
 			COALESCE(sum(c.n) FILTER (WHERE `+markingHanded+`), 0)::bigint AS handed,
+			max(o.created_at) AS circulated_at,
+			min(o.created_at) FILTER (WHERE c.handover_id IS NULL) AS circulated_since,
+			min(k.created_at) FILTER (WHERE k.status = ?) AS waiting_since,
+			max(COALESCE(k.decided_at, h.created_at)) FILTER (WHERE `+markingHanded+`) AS handed_at,
 			COALESCE(string_agg(DISTINCT `+markingRecipientName+`, ', '), '') AS recipient,
 			COALESCE(cl.id, 0) AS client_id, `+markingClientName+`, COALESCE(cl.role = ? AND NOT `+markingNoLogin("cl")+`, false) AS client_accepts
 		FROM (SELECT mc.importer_shipment_id, mc.file_id, mc.source_row, mc.circulation_id, mc.handover_id, mc.client_shipment_id, count(*) AS n
@@ -484,8 +505,11 @@ func (r *Repository) fillMarkingImporterProgress(ctx context.Context, importerID
 		LEFT JOIN users cl ON cl.id = f.client_id
 		LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
 		LEFT JOIN users kc ON kc.id = k.client_id
+		LEFT JOIN marking_importer_operations o ON o.id = c.circulation_id
+		LEFT JOIN marking_importer_operations h ON h.id = c.handover_id
 		GROUP BY c.importer_shipment_id, c.file_id, c.source_row, cl.id
-		ORDER BY c.importer_shipment_id, c.file_id, c.source_row`, MarkingShipmentSent, MarkingShipmentAccepted, RoleClient, ids).
+		ORDER BY c.importer_shipment_id, c.file_id, c.source_row`, MarkingShipmentSent, MarkingShipmentAccepted,
+		MarkingShipmentSent, MarkingShipmentAccepted, RoleClient, ids).
 		Scan(&rows).Error; err != nil {
 		return fmt.Errorf("read marking importer shipments progress: %w", err)
 	}

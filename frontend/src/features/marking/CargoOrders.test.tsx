@@ -224,11 +224,17 @@ describe('CargoOrders: полоса «Где товар»', () => {
     expect(names()).toHaveLength(25)
   })
 
-  it('в месте пусто — «Здесь заказов нет»; передач нет вовсе — «Передач от клиентов пока нет» на всю ширину', async () => {
+  it('в месте нет кодов — оно не выбирается, а из адреса убирается само (поиск остаётся); передач нет вовсе — «Передач от клиентов пока нет» на всю ширину', async () => {
     const actor = await open()
+    const all = names()
     await actor.click(segment('У импортёра'))
-    expect(screen.getByText('Здесь заказов нет').closest('td')?.colSpan).toBe(12)
-    expect([groups(), names()]).toEqual([[], []])
+    expect([address(), chosen(), names()]).toEqual(['/marking', [], all])
+    cleanup()
+
+    window.history.replaceState(null, '', '/marking?place=importer&q=8')
+    await open()
+    await waitFor(() => expect(address()).toBe('/marking?q=8'))
+    expect(chosen()).toEqual([])
     cleanup()
 
     window.history.replaceState(null, '', '/marking')
@@ -579,7 +585,7 @@ describe('CargoOrders: приёмка и отправка', () => {
   const importer = () => screen.findByRole('radio', { name: 'ТОО Импорт' })
   const ref = (sourceRow: number, count: number) => ({ fileId: 4, sourceRow, count })
 
-  it('«Принять» → окно накладной → тост → «Отправить импортёру» → отправка всего, что у логиста; выбранное место само не переключается', async () => {
+  it('«Принять» → окно накладной → тост → «Отправить импортёру» → отправка всего, что у логиста; опустевшее место снимается само', async () => {
     const actor = await open()
     await actor.click(segment('Едет к вам'))
     await openAccept(actor)
@@ -593,9 +599,10 @@ describe('CargoOrders: приёмка и отправка', () => {
     expect(reject).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(toast.getAttribute('role')).toBe('status')
-    // Принимать больше нечего, но человек остаётся в выбранном месте.
-    expect([chosen(), sub('Едет к вам'), names()]).toEqual([['Едет к вам'], 'нет заказов', []])
-    expect(screen.getByText('Здесь заказов нет')).toBeTruthy()
+    // Принимать больше нечего: место опустело — выбор снят и из адреса убран, видны все заказы.
+    await waitFor(() => expect(address()).toBe('/marking'))
+    expect([chosen(), sub('Едет к вам')]).toEqual([[], 'нет заказов'])
+    expect(names()).toContain('№ 86, № 83')
 
     await actor.click(within(toast).getByRole('button', { name: 'Отправить импортёру' }))
     expect(screen.getByRole('dialog', { name: 'Отправить импортёру' })).toBeTruthy()
@@ -608,7 +615,7 @@ describe('CargoOrders: приёмка и отправка', () => {
     expect(await screen.findByText('Отправлено импортёру', { selector: '.toast-body' })).toBeTruthy()
     expect(send.mock.calls).toEqual([[9, [ref(1, 60), ref(2, 30), ref(3, 10)], expect.stringMatching(/.{16,}/)]])
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(chosen()).toEqual(['Едет к вам'])
+    expect(chosen()).toEqual([])
     await actor.click(segment('В пути к импортёру'))
     expect(names()).toEqual(['№ 86, № 83', '№ 82'])
     expect(step('№ 86, № 83')).toEqual([['сегодня', 'mkl-days'], ['импортёр ещё не принял', 'mkl-step-note']])

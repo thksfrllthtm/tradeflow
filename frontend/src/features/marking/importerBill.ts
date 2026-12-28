@@ -2,21 +2,21 @@ import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { plural } from '@/shared/lib/plural'
 import type { BillProgress, ReturnedCodes } from './importerShipmentsApi'
 import { type CirculationDetails, type HandoverDetails, importerStockApi } from './importerStockApi'
-import type { OrderStage } from './markingList'
+import { type OrderStage, type PathStep, type PlacePart, type PlaceRow, type PlaceSegment, type PlaceStep, dayText, daysText, earliest, latest, orderMatches, placeStep, shortText, sum } from './markingList'
 import { type Bill, type SendError, type ShipmentInput, type ShipmentStatus, itemState } from './shipmentsApi'
-import { newKey, returnedText, stockKey } from './stock/stockModel'
+import { newKey, returnedText, rowsText, stockKey } from './stock/stockModel'
 
-// Накладная импортёру от логиста после приёмки: ввод в оборот и передача клиенту — без React. Общее у таблицы «Приёмки»
-// (AcceptancePage) и страницы накладной (BillPage).
+// Накладная импортёру от логиста после приёмки: ввод в оборот и передача клиенту — без React. Общее у списков «Приёмки»
+// (ImporterBills, AcceptancePage) и страницы накладной (BillPage).
 
-export type SteppedBill = Bill & { progress?: BillProgress[] | null }
+// clientName — клиенты заказов накладной (ImporterShipment): столбец «Клиент» списка.
+export type SteppedBill = Bill & { progress?: BillProgress[] | null; clientName?: string }
 // Следующий шаг импортёра (sent — принять) или чем накладная кончилась: done — передана клиенту.
 export type ImporterStep = 'sent' | 'circulate' | 'handover' | 'done' | 'rejected'
 export type NextStep = Exclude<ImporterStep, 'done' | 'rejected'>
 
 export const NEXT_LABELS: Record<NextStep, string> = { sent: 'Принять', circulate: 'Ввести в оборот', handover: 'Передать клиенту' }
-// Шаг получателя — теми же словами, что плашки «Ваш ход» и «Внимание» в «Маркировках»: в плашке-фильтре, в строке списка и в
-// строке накладной.
+// Шаг получателя — теми же словами, что плашки «Ваш ход» и «Внимание» в «Маркировках»: в «Приёмке» клиента и в строке накладной.
 export const TURNS: Record<NextStep, string> = { sent: 'Примите коды', circulate: 'Введите в оборот', handover: 'Передайте клиенту' }
 // Этапы накладной — как последние этапы заказа в «Маркировках» (у клиента и логиста — только первый); TURN_STAGE — этап, где шаг
 // получателя.
@@ -129,4 +129,152 @@ export function stepAction(bill: SteppedBill, step: Move, keys?: Set<string>): {
       }
     },
   }
+}
+
+// Список импортёра «Где товар» (ImporterBills) — как список логиста (cargo… в markingList): места по порядку цепочки, title —
+// подпись сегмента полосы, group — заголовок группы. «Отклонено» — только группа: товара там нет.
+export type BillPlace = 'take' | 'circulate' | 'handover' | 'waiting' | 'client' | 'rejected'
+type HeldPlace = Exclude<BillPlace, 'rejected'>
+export const BILL_PLACES: { place: BillPlace; title: string; group: string }[] = [
+  { place: 'take', title: 'Едет к вам', group: 'Примите коды' },
+  { place: 'circulate', title: 'У вас, не в обороте', group: 'Введите в оборот' },
+  { place: 'handover', title: 'У вас, в обороте', group: 'Передайте клиенту' },
+  { place: 'waiting', title: 'Ждёт клиента', group: 'Ждёт клиента' },
+  { place: 'client', title: 'У клиента', group: 'У клиента' },
+  { place: 'rejected', title: '', group: 'Отклонено' },
+]
+// Места, где ход импортёра.
+export const billTurn = (place: BillPlace) => place === 'take' || place === 'circulate' || place === 'handover'
+
+// Где коды накладной по строкам; не принята — нигде.
+const progressOf = ({ status, progress }: SteppedBill) => status === 'accepted' ? progress ?? [] : []
+
+// Кодов накладной в каждом месте.
+export function billAt(bill: SteppedBill): Record<HeldPlace, number> {
+  const rows = progressOf(bill)
+  return { take: bill.status === 'sent' ? bill.codeCount : 0, circulate: total(rows, 'accepted'), handover: total(rows, 'circulated'), waiting: total(rows, 'clientWaiting'), client: total(rows, 'handed') }
+}
+
+// Группа накладной — одна, по самому отставшему шагу; где коды принятой, не известно (importerStep — null) — «У клиента»: от
+// импортёра там ничего не ждут.
+export function billPlace(bill: SteppedBill): BillPlace {
+  const step = importerStep(bill)
+  if (step === 'sent') return 'take'
+  if (step === 'done') return total(progressOf(bill), 'clientWaiting') > 0 ? 'waiting' : 'client'
+  return step ?? 'client'
+}
+
+// Поиск в «Приёмке»: отправитель (who), номер накладной, файл и артикул; у импортёра — ещё клиенты накладной (client).
+export const billMatches = (bill: Bill & { who: string }, query: string, client = '') =>
+  orderMatches({ clientName: `${bill.who}\n${client}`, name: [`№ ${bill.id}`, ...bill.items.flatMap((item) => [item.fileName, item.article])].join('\n') }, query)
+
+// Имена клиентов строк без повторов; в recipient их может быть несколько через запятую.
+const clientsText = (names: (string | undefined)[]) => [...new Set(names.flatMap((name) => name?.split(', ') ?? []))].filter(Boolean).join(', ')
+// Кому коды строки ушли; не известно — клиент заказа.
+const sentTo = (row: BillProgress) => row.recipient || row.clientName
+// Имена для пояснения шага; те же, что в столбце «Клиент» накладной, — пусто: рядом они уже написаны.
+function stepNames(bill: SteppedBill, names: (string | undefined)[]) {
+  const text = clientsText(names), list = text.split(', '), shown = new Set(bill.clientName?.split(', '))
+  return list.length === shown.size && list.every((name) => shown.has(name)) ? '' : text
+}
+
+// Сколько дней накладная стоит на своём месте (billPlace) и что с ней там.
+export function billStep(bill: SteppedBill, now: Date): PlaceStep {
+  const place = billPlace(bill), rows = progressOf(bill)
+  const step = (since: string | null, note: string, tone?: 'error') => placeStep(since, now, billTurn(place) || place === 'waiting', note, tone)
+  if (place === 'take') return step(bill.createdAt, 'ждёт приёмки')
+  if (place === 'circulate') {
+    // Возврат клиента важнее остального: его коды снова ждут передачи, хотя накладная ещё на вводе в оборот.
+    const back = rows.filter((row) => row.returned).length
+    if (back > 0) return step(bill.decidedAt, `вернул клиент: ${rowsText(back)}`, 'error')
+    // Отклонённая строка принятой накладной — не приехавшая целиком.
+    const taken = bill.items.filter((item) => itemState(item, bill).status === 'accepted'), gone = bill.items.length - taken.length
+    const short = [gone > 0 && `${plural(gone, 'не приехала', 'не приехали', 'не приехало')} ${rowsText(gone)}`, shortText(taken)].filter(Boolean).join(' · ')
+    if (short) return step(bill.decidedAt, short, 'error')
+    const left = rows.filter((row) => row.accepted > 0).length
+    return step(bill.decidedAt, left < taken.length ? `не в обороте ${rowsText(left)} из ${taken.length}` : 'принято полностью')
+  }
+  if (place === 'handover') {
+    const own = rows.filter((row) => row.circulated > 0), returned = own.filter((row) => row.returned).length
+    const since = earliest(own.map((row) => row.returned ? row.returned.at : row.circulatedSince))
+    if (returned > 0) return step(since, `вернул клиент: ${rowsText(returned)}`, 'error')
+    const clients = own.map((row) => row.clientName)
+    return step(since, clients.some(Boolean) ? stepNames(bill, clients) || 'ждёт передачи' : 'клиент не указан')
+  }
+  if (place === 'waiting') {
+    const own = rows.filter((row) => row.clientWaiting > 0)
+    return step(earliest(own.map((row) => row.waitingSince)), stepNames(bill, own.map(sentTo)) || 'клиент ещё не принял')
+  }
+  if (place === 'client') {
+    const own = rows.filter((row) => row.handed > 0), handed = latest(own.map((row) => row.handedAt))
+    return step(null, own.length === 0 ? 'принято' : [stepNames(bill, own.map(sentTo)), handed ? `передано ${dayText(handed, now)}` : 'передано'].filter(Boolean).join(' · '))
+  }
+  return step(null, bill.note.trim() || 'отклонено', 'error')
+}
+
+// Полоса «Где товар» импортёра (PlaceSegment): count — накладных в группе места, mine — его ход.
+export function billStrip(bills: SteppedBill[], now: Date): PlaceSegment<HeldPlace>[] {
+  return BILL_PLACES.flatMap(({ place, title }) => {
+    if (place === 'rejected') return []
+    const held = bills.filter((bill) => billAt(bill)[place] > 0)
+    const own = held.filter((bill) => billPlace(bill) === place), count = own.length
+    const codes = sum(held, (bill) => billAt(bill)[place])
+    const billsText = `${count} ${plural(count, 'накладная', 'накладные', 'накладных')}`
+    // Дней ждёт клиента самая долгая накладная; меньше трёх — не пишем.
+    const days = place === 'waiting' ? Math.max(0, ...own.map((bill) => billStep(bill, now).days ?? 0)) : 0
+    const sub = count === 0 ? held.length === 0 ? 'нет накладных' : `в ${held.length} ${plural(held.length, 'накладной', 'накладных', 'накладных')}` : {
+      take: `${billsText} ${plural(count, 'ждёт', 'ждут', 'ждут')} приёмки`,
+      circulate: `${billsText} · введите в оборот`,
+      handover: `${billsText} · передайте клиенту`,
+      waiting: days >= 3 ? `${billsText} · ${plural(count, 'не принята', 'не приняты', 'не приняты')} ${daysText(days)}` : billsText,
+      client: `${billsText} ${plural(count, 'передана', 'переданы', 'переданы')} полностью`,
+    }[place]
+    return [{ place, title, codes, unit: plural(codes, 'код', 'кода', 'кодов'), count, sub, mine: count > 0 && billTurn(place), tone: days >= 3 ? 'warn' as const : undefined }]
+  })
+}
+
+// Строки раскрытой накладной — по порядку её позиций.
+export function billRows(bill: SteppedBill): PlaceRow[] {
+  const progress = new Map(progressOf(bill).map((row) => [stockKey(row), row]))
+  return bill.items.map((item) => {
+    const { status } = itemState(item, bill), row = progress.get(stockKey(item)), decidedAt = item.decidedAt ?? bill.decidedAt
+    const parts: (PlacePart & { at?: string | null })[] = []
+    const add = (label: string, count: number, at?: string | null, note = '', tone: PlacePart['tone'] = 'ok') => { if (count > 0) parts.push({ label, tone, count, note, at }) }
+    if (status === 'sent') add('Ждёт приёмки', item.count, bill.createdAt, '', 'warn')
+    if (row) {
+      const { returned } = row
+      add('У вас, не в обороте', row.accepted, decidedAt, shortText([item]))
+      if (returned) add('Вернул клиент', row.circulated, returned.at, ['у вас, в обороте', returned.note.trim()].filter(Boolean).join(' · '), 'error')
+      else add('У вас, в обороте', row.circulated, row.circulatedSince, row.clientName)
+      add('Ждёт клиента', row.clientWaiting, row.waitingSince, sentTo(row))
+      add('У клиента', row.handed, row.handedAt, sentTo(row))
+    }
+    // Отклонённая строка принятой накладной — не приехавшая целиком, как на странице накладной (BillPage).
+    if (parts.length === 0 && status === 'rejected') add(bill.status === 'accepted' ? 'Не приехало' : 'Отклонено', item.count, decidedAt, item.note?.trim() || bill.note.trim(), 'error')
+    return {
+      article: item.article, name: item.name, sizes: item.sizes, codes: sum(parts, (part) => part.count),
+      parts: parts.map(({ label, tone, count, note }) => ({ label, tone, count, note })), since: parts[0]?.at || null,
+    }
+  })
+}
+
+// «Путь накладной» — случившиеся шаги по порядку; «: N» — строк. Отклонила система (импортёра отключали) — без «вами»;
+// отклонённые строки принятой накладной — не приехавшие.
+export function billPath(bill: SteppedBill): PathStep[] {
+  const items = bill.items.map((item) => ({ ...itemState(item, bill), decidedAt: item.decidedAt ?? bill.decidedAt }))
+  const waiting = items.filter((item) => item.status === 'sent').length
+  const taken = items.filter((item) => item.status === 'accepted'), refused = items.filter((item) => item.status === 'rejected')
+  const rows = progressOf(bill)
+  const circulated = rows.filter((row) => row.circulated + row.clientWaiting + row.handed > 0), returned = rows.filter((row) => row.returned)
+  const sent = rows.filter((row) => row.clientWaiting > 0), handed = rows.filter((row) => row.handed > 0)
+  const steps: (PathStep & { count: number })[] = [
+    { count: waiting, label: `Ждёт приёмки: ${waiting}`, at: bill.createdAt, tone: 'warn' },
+    { count: taken.length, label: taken.length < items.length ? `Принято вами: ${taken.length}` : 'Принято вами', at: latest(taken.map((item) => item.decidedAt)) },
+    { count: refused.length, label: `${bill.status === 'accepted' ? 'Не приехало' : bill.rejectedBySystem || refused.some((item) => item.bySystem) ? 'Отклонено' : 'Отклонено вами'}: ${refused.length}`, at: latest(refused.map((item) => item.decidedAt)), tone: 'error' },
+    { count: circulated.length, label: `Введено в оборот: ${circulated.length}`, at: latest(circulated.map((row) => row.circulatedAt)) },
+    { count: sent.length, label: `Ждёт клиента: ${sent.length}`, at: earliest(sent.map((row) => row.waitingSince)) },
+    { count: returned.length, label: `Клиент вернул: ${returned.length}`, at: latest(returned.map((row) => row.returned?.at)), tone: 'error' },
+    { count: handed.length, label: `У клиента: ${handed.length}`, at: latest(handed.map((row) => row.handedAt)) },
+  ]
+  return steps.filter((step) => step.count > 0).map(({ label, at, tone }) => ({ label, at, tone }))
 }

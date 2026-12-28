@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
-import { Button, IconButton } from '@/shared/components/Button/Button'
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, RestoreIcon, TruckIcon } from '@/shared/components/icons'
+import { Button } from '@/shared/components/Button/Button'
+import { CheckIcon, RestoreIcon, TruckIcon } from '@/shared/components/icons'
 import { EmptyRow } from '@/shared/components/EmptyState/EmptyState'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
 import { SearchField } from '@/shared/components/SearchField/SearchField'
@@ -15,8 +15,9 @@ import { User } from '@/shared/types/user'
 import { AcceptBillDialog } from './AcceptBillDialog'
 import { importerShipmentsApi } from './importerShipmentsApi'
 import { markingApi } from './markingApi'
-import { CARGO_STAGE_TITLES, CargoOrder, CargoPlace, cargoAction, cargoGroupPage, cargoGroups, cargoMatches, cargoOrders, cargoPath, cargoRows, cargoStageDetails, cargoStages, cargoStep, cargoStrip, daysText } from './markingList'
+import { CARGO_STAGE_TITLES, CargoOrder, CargoPlace, cargoAction, cargoGroupPage, cargoGroups, cargoMatches, cargoOrders, cargoPath, cargoRows, cargoStageDetails, cargoStages, cargoStep, cargoStrip } from './markingList'
 import { PAGE_SIZE, Pager, Stages, createdText, stageTitle } from './MarkingListPage'
+import { GroupHead, OpenCell, PlaceDetails, PlaceStrip, StepCell, toggled, usePlace } from './PlaceList'
 import { SendDialog } from './SendDialog'
 import { Shipment, shipmentsApi } from './shipmentsApi'
 import { rowsText } from './stock/stockModel'
@@ -90,7 +91,7 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
   const all = orders ?? []
   const now = new Date()
   const strip = cargoStrip(all, now)
-  const place = strip.find((one) => one.place === params.get('place'))?.place
+  const place = usePlace(strip, orders !== null)
   // Место — заказы с кодами в нём (как считает полоса), а не одна группа: заказ со склада, ждущий приёмки остальных строк, тоже здесь.
   const visible = all.filter((order) => (!place || order.at[place] > 0) && cargoMatches(order, query))
   // Выбрано место или идёт поиск — группы раскрыты все: найденное не должно прятаться в свёрнутой.
@@ -111,19 +112,9 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
       {loadError && <Alert action={<Button variant="secondary" size="sm" icon={<RestoreIcon size={14} />} onClick={() => void load()}>Повторить</Button>}>{loadError}</Alert>}
       {!orders ? !loadError && <p className="loading-text">Загружаем…</p>
         : <section className="card mkl-card" aria-label="Заказы">
-          <div className="mkl-places" role="group" aria-label="Где товар">
-            {strip.map((one, index) => <button key={one.place} type="button" className={one.mine ? 'mkl-place mine' : 'mkl-place'} aria-pressed={one.place === place}
-              onClick={() => setParams({ place: one.place === place ? '' : one.place, page: '' })}>
-              <span className="mkl-place-text">
-                <span className="mkl-place-title">{one.title}</span>
-                <span className="mkl-place-codes"><b>{formatRuNumber(one.codes)}</b> {one.unit}</span>
-                <span className={one.tone ? `mkl-place-sub ${one.tone}` : 'mkl-place-sub'}>{one.sub}</span>
-              </span>
-              {index < strip.length - 1 && <ChevronRightIcon />}
-            </button>)}
-          </div>
+          <PlaceStrip strip={strip} place={place} onPick={(next) => setParams({ place: next, page: '' })} />
           <div className="dir-table-wrap">
-            <table className={`sheet dir-table tall mkl-table mkl-bills${list.groups.some((group) => group.orders.some(cargoAction)) ? ' mkl-bills-pin' : ''} mkl-cargo`}>
+            <table className={`sheet dir-table tall mkl-table mkl-bills${list.groups.some((group) => group.items.some(cargoAction)) ? ' mkl-bills-pin' : ''} mkl-grouped`}>
               <thead><tr>
                 <th className="mkl-open-col" aria-label="Строки заказа" />
                 <th className="mkl-num-col">№</th>
@@ -136,31 +127,20 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
                 <th className="mkl-accept-col" aria-label="Действие" />
               </tr></thead>
               <tbody>
-                {list.total === 0 ? <EmptyRow colSpan={COLUMNS}>{all.length === 0 ? 'Передач от клиентов пока нет' : query.trim() ? undefined : 'Здесь заказов нет'}</EmptyRow>
+                {list.total === 0 ? <EmptyRow colSpan={COLUMNS}>{all.length === 0 ? 'Передач от клиентов пока нет' : undefined}</EmptyRow>
                   : list.groups.map((group) => <Fragment key={group.place}>
-                    <tr className="mkl-group"><td colSpan={COLUMNS}>
-                      {/* Группы раскрыты поиском или выбранным местом — сворачивать нечего: кнопка — просто заголовок. */}
-                      <button type="button" aria-expanded={group.open} disabled={allOpen} onClick={() => toggleGroup(group.place)}>
-                        {!allOpen && (group.open ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />)}{group.title}
-                      </button>
-                      <span className={group.place === 'take' || group.place === 'stock' ? 'count warn' : 'count'}>{group.count}</span>
-                    </td></tr>
-                    {group.orders.map((order, index) => {
+                    <GroupHead colSpan={COLUMNS} title={group.title} count={group.count} open={group.open} fixed={allOpen} warn={group.place === 'take' || group.place === 'stock'} onToggle={() => toggleGroup(group.place)} />
+                    {group.items.map((order, index) => {
                       // Заказ, где отклонено всё, сервер логисту не открывает — вместо него подробности накладной.
                       const href = order.file ? paths.marking(order.fileId) : paths.acceptance({ id: order.bills[0].id })
                       const bills = billsText(order)
                       const stages = { ...NO_STAGES, ...order.file, rows: order.rows }
-                      const step = cargoStep(order, now)
                       const action = cargoAction(order)
                       const open = opened.has(order.fileId)
                       return <Fragment key={order.fileId}>
                         <tr onClick={() => navigate(href)}>
                           {/* Щелчок по уголку, кнопке действия и рядом с ними не открывает заказ. */}
-                          <td className="mkl-open-col" onClick={(event) => event.stopPropagation()}>
-                            <IconButton size="sm" tone="ghost" label={`Строки заказа: ${bills.label}`} aria-expanded={open} onClick={() => setOpened(toggled(opened, order.fileId))}>
-                              {open ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}
-                            </IconButton>
-                          </td>
+                          <OpenCell label={`Строки заказа: ${bills.label}`} open={open} onToggle={() => setOpened(toggled(opened, order.fileId))} />
                           <td className="mkl-num-col">{group.from + index}</td>
                           <td className="mkl-client-col">{order.client ? <span className="mkl-client">{order.client}</span> : <span className="dir-none">—</span>}</td>
                           <td className="mkl-file-col">
@@ -171,16 +151,15 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
                           <td className="mkl-codes-col">{formatRuNumber(order.codes)}</td>
                           <td className="mkl-importer-col">{order.importers.length > 0 ? <span className="mkl-client">{order.importers.join(', ')}</span> : <span className="dir-none">—</span>}</td>
                           <Stages stages={cargoStages(stages)} details={cargoStageDetails(stages)} mine={action === 'take' ? [0] : action === 'send' ? [1] : undefined} />
-                          <td className="mkl-step-col">
-                            {step.days !== null && <b className={step.slow ? 'mkl-days slow' : 'mkl-days'}>{daysText(step.days)}</b>}
-                            <span className={step.tone ? `mkl-step-note ${step.tone}` : 'mkl-step-note'}>{step.note}</span>
-                          </td>
+                          <StepCell step={cargoStep(order, now)} />
                           <td className="mkl-accept-col" onClick={(event) => event.stopPropagation()}>
                             {action === 'take' && <Button variant="secondary" size="sm" className="mkl-act" icon={<CheckIcon size={14} />} aria-label={`Принять заказ: ${bills.label}`} onClick={() => openAccept(order.fileId)}>Принять</Button>}
                             {action === 'send' && <Button variant="secondary" size="sm" className="mkl-act" icon={<TruckIcon size={14} />} aria-label={`Отправить заказ: ${bills.label}`} onClick={() => openSend(order)}>Отправить</Button>}
                           </td>
                         </tr>
-                        {open && <tr className="mkl-details"><td colSpan={COLUMNS}><OrderDetails order={order} href={href} label={bills.label} now={now} /></td></tr>}
+                        {open && <tr className="mkl-details"><td colSpan={COLUMNS}>
+                          <PlaceDetails title="Путь заказа" path={cargoPath(order)} rows={cargoRows(order)} link={<Link href={href}>Открыть заказ</Link>} label={`Строки заказа: ${bills.label}`} boxes now={now} />
+                        </td></tr>}
                       </Fragment>
                     })}
                   </Fragment>)}
@@ -199,56 +178,4 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
       onClose={() => setSending(null)} onSent={() => void sent()} onStale={() => void load()} />}
     {toast && <Toast tone={toast.tone} onClose={() => setToast(null)} action={next && { label: 'Отправить импортёру', onClick: () => openSend(next) }}>{toast.text}</Toast>}
   </main>
-}
-
-// Набор без значения, если оно в нём было, иначе — с ним.
-function toggled<T>(set: ReadonlySet<T>, value: T): Set<T> {
-  const next = new Set(set)
-  if (!next.delete(value)) next.add(value)
-  return next
-}
-
-// Раскрытый заказ: его путь и строки — где коды каждой сейчас и с какого числа.
-function OrderDetails({ order, href, label, now }: { order: CargoOrder; href: string; label: string; now: Date }) {
-  return <>
-    <div className="mkl-path">
-      <b>Путь заказа</b>
-      <ol aria-label="Путь заказа">
-        {cargoPath(order).map((step, index) => <li key={step.label}>
-          {index > 0 && <ChevronRightIcon size={12} />}
-          <span className={step.tone ? `chip ${step.tone}` : 'chip'}>{step.label}{step.at && <time dateTime={step.at}>{createdText(step.at, now)}</time>}</span>
-        </li>)}
-      </ol>
-      <Link href={href}>Открыть заказ</Link>
-    </div>
-    <div className="mkl-lines">
-      <table aria-label={`Строки заказа: ${label}`}>
-        <thead><tr>
-          <th className="mkl-line-num">№</th>
-          <th className="mkl-line-article">Артикул</th>
-          <th>Товар</th>
-          <th className="mkl-line-box">Коробка</th>
-          <th className="mkl-line-codes">Кодов</th>
-          <th className="mkl-line-where">Где сейчас</th>
-          <th className="mkl-line-since">С какого числа</th>
-        </tr></thead>
-        <tbody>
-          {cargoRows(order).map((row, index) => <tr key={row.sourceRow}>
-            <td className="mkl-line-num">{index + 1}</td>
-            <td className="mkl-line-article">{row.article || <span className="dir-none">—</span>}</td>
-            <td>{row.name || <span className="dir-none">—</span>}{row.sizes && <span className="mkl-sub">{row.sizes}</span>}</td>
-            <td className="mkl-line-box">{row.boxCode || <span className="dir-none">—</span>}</td>
-            <td className="mkl-line-codes">{formatRuNumber(row.codes)}</td>
-            <td className="mkl-line-where">
-              {row.parts.length === 0 ? <span className="dir-none">—</span> : row.parts.map((part) => <div key={part.label}>
-                <span className={`badge ${part.tone}`}>{part.label}{row.parts.length > 1 && `: ${formatRuNumber(part.count)}`}</span>
-                {part.note && <span className={part.tone === 'error' ? 'mkl-step-note error' : 'mkl-step-note'}>{part.note}</span>}
-              </div>)}
-            </td>
-            <td className="mkl-line-since">{row.since ? createdText(row.since, now) : <span className="dir-none">—</span>}</td>
-          </tr>)}
-        </tbody>
-      </table>
-    </div>
-  </>
 }

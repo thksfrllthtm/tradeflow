@@ -76,7 +76,8 @@ async function openAt(path: string, user = importer) {
 }
 
 const table = () => screen.getByRole('table', { name: 'Накладные' })
-const bodyRows = () => within(table()).getAllByRole('row').slice(1)
+// Строки накладных — без заголовков групп и раскрытых подробностей импортёра.
+const bodyRows = () => [...table().querySelectorAll<HTMLElement>(':scope > tbody > tr')].filter((one) => one.querySelector('.mkl-name'))
 // Номер накладной — из ссылки «№ 7».
 const numberOf = (row: HTMLElement) => row.querySelector('.mkl-name')?.textContent?.replace(/^№ /, '')
 const numbers = () => bodyRows().map(numberOf)
@@ -121,80 +122,373 @@ async function acceptOpen(actor: ReturnType<typeof userEvent.setup>) {
   await actor.click(pageButton('Принять'))
   await actor.click(within(screen.getByRole('dialog', { name: /^Принять накладную № \d+\?$/ })).getByRole('button', { name: 'Принять' }))
 }
-// Плашки над таблицей: «Все», шаги получателя («Ваш ход») и итоги; число — только когда накладные есть.
+// Плашки клиента над таблицей: «Все», его шаг («Ваш ход») и итоги; число — только когда накладные есть.
 const chipBar = () => screen.getByRole('group', { name: 'Накладные' })
 const chipButtons = () => within(chipBar()).getAllByRole('button')
 const chips = () => chipButtons().map((one) => one.textContent)
-const chip = (name: string) => within(chipBar()).getByRole('button', { name })
 const pressed = () => chipButtons().filter((one) => one.getAttribute('aria-pressed') === 'true').map((one) => one.textContent)
 
-describe('Приёмка импортёра: таблица', () => {
-  it('плашки с числами, нажатие меняет список и адрес без новой записи истории, повторное — снова все; строка целиком открывает накладную, «Приёмка» — назад к той же плашке', async () => {
-    const actor = await openAt('/marking/importer-shipments')
+// Список импортёра «Где товар»: полоса мест, группы (свёрнутая — с пометкой), номера строк по порядку.
+const LIST = '/marking/importer-shipments'
+const segments = () => within(screen.getByRole('group', { name: 'Где товар' })).getAllByRole('button')
+const segment = (title: string) => segments().find((one) => one.querySelector('.mkl-place-title')?.textContent === title) as HTMLElement
+const chosen = () => segments().filter((one) => one.getAttribute('aria-pressed') === 'true').map((one) => one.querySelector('.mkl-place-title')?.textContent)
+const sub = (title: string) => segment(title).querySelector('.mkl-place-sub')?.textContent
+const groupHeads = () => [...table().querySelectorAll('tr.mkl-group')]
+const groups = () => groupHeads().map((one) => `${one.querySelector('button')?.textContent}: ${one.querySelector('.count')?.textContent}${one.querySelector('button')?.getAttribute('aria-expanded') === 'true' ? '' : ' (свёрнута)'}`)
+const group = (title: string) => groupHeads().map((one) => one.querySelector('button') as HTMLButtonElement).find((one) => one.textContent === title) as HTMLButtonElement
+// Заголовок группы, под которым стоит накладная.
+const groupOf = (id: number) => {
+  let head = rowOf(id).previousElementSibling
+  while (head && !head.classList.contains('mkl-group')) head = head.previousElementSibling
+  return head?.querySelector('button')?.textContent
+}
+const places = () => bodyRows().map((one) => one.querySelector('td.mkl-num-col')?.textContent)
+const shown = () => screen.getByText(/^Показано/).textContent
+const searchField = () => screen.getByRole('searchbox', { name: 'Поиск накладных' }) as HTMLInputElement
+// «На этом шаге»: дни и пояснение — текст и класс; дней нет — null.
+const step = (id: number) => ['b', 'span'].map((tag) => rowOf(id).querySelector(`td.mkl-step-col ${tag}`)).map((one) => one && [one.textContent, one.className])
+// Раскрытая накладная: уголок, путь и строки (у «Где сейчас» — плашки и пояснения через « | »).
+const opener = (id: number) => screen.getByRole('button', { name: `Строки накладной № ${id}` })
+const path = (index = 0) => within(screen.getAllByRole('list', { name: 'Путь накладной' })[index]).getAllByRole('listitem').map((one) => {
+  const chip = one.querySelector('.chip') as HTMLElement
+  return [chip.firstChild?.textContent, chip.querySelector('time')?.textContent, chip.className]
+})
+const billLines = (id: number) => screen.getByRole('table', { name: `Строки накладной № ${id}` })
+const lineCells = (id: number) => within(billLines(id)).getAllByRole('row').slice(1).map((row) =>
+  [...row.querySelectorAll('td')].map((td) => td.className === 'mkl-line-where' ? [...td.querySelectorAll('span')].map((one) => one.textContent).join(' | ') : td.textContent))
+// Со всеми группами: «У клиента» и «Отклонено» при открытии свёрнуты.
+async function openAll() {
+  const actor = await openAt(LIST)
+  for (const title of ['У клиента', 'Отклонено']) await actor.click(group(title))
+  return actor
+}
+// Накладная от дня декабря, решена в тот же день в 20:00; время — местное (без Z): дни считаются по местному календарю.
+const local = (id: number, status: ImporterShipment['status'], day: number, extra: Partial<ImporterShipment> = {}) =>
+  toImporter(id, status, `2026-12-${day}T08:05:00`, { decidedAt: status === 'sent' ? null : `2026-12-${day}T20:00:00`, ...extra })
+// По накладной в каждом месте, новые сверху; у № 36 не введена одна строка из двух, а вторая — частью у клиента; № 33 вернул клиент.
+const placed = (): ImporterShipment[] => [
+  local(40, 'sent', 21),
+  local(39, 'rejected', 20, { note: 'Брак' }),
+  local(38, 'sent', 18, { cargoName: 'Хоргос Карго' }),
+  local(37, 'accepted', 16, { progress: [part(1, { handed: 180, recipient: 'Ким', circulatedAt: '2026-12-17T10:00:00', handedAt: '2026-12-19T10:00:00' })] }),
+  local(36, 'accepted', 15, { items: [item(5, 1, 100, { article: 'K23-08' }), item(5, 2, 80)], progress: [part(1, { accepted: 100 }),
+    part(2, { circulated: 30, handed: 50, recipient: 'Ким', circulatedAt: '2026-12-16T10:00:00', circulatedSince: '2026-12-16T10:00:00', handedAt: '2026-12-18T10:00:00' })] }),
+  local(35, 'accepted', 14, { progress: [part(1, { circulated: 180, circulatedAt: '2026-12-17T10:00:00', circulatedSince: '2026-12-17T10:00:00' })] }),
+  local(34, 'accepted', 13, { progress: [part(1, { clientWaiting: 180, recipient: 'ТОО Алтын', circulatedAt: '2026-12-14T10:00:00', waitingSince: '2026-12-20T10:00:00' })] }),
+  local(33, 'accepted', 12, { progress: [part(1, { circulated: 180, circulatedAt: '2026-12-13T10:00:00', circulatedSince: '2026-12-13T10:00:00', returned: { ...RETURNED, at: '2026-12-21T10:00:00' } })] }),
+]
 
-    expect(chips()).toEqual(['Все: 6', 'Примите коды: 2', 'Передано', 'Отклонено: 2'])
-    expect(pressed()).toEqual(['Все: 6'])
-    expect(numbers()).toEqual(['7', '6', '5', '4', '3', '2'])
+describe('Приёмка импортёра: полоса «Где товар»', () => {
+  beforeEach(() => { importerShipments.mockResolvedValue(placed()) })
 
+  it('пять мест: коды — там, где лежат (и у накладной из другой группы), накладные — по группам; ход импортёра — у первых трёх', async () => {
+    await openAt(LIST)
+    expect(segments().map((one) => [...one.querySelectorAll('.mkl-place-title, .mkl-place-codes, .mkl-place-sub')].map((text) => text.textContent))).toEqual([
+      ['Едет к вам', '360 кодов', '2 накладные ждут приёмки'], ['У вас, не в обороте', '100 кодов', '1 накладная · введите в оборот'], ['У вас, в обороте', '390 кодов', '2 накладные · передайте клиенту'],
+      ['Ждёт клиента', '180 кодов', '1 накладная'], ['У клиента', '230 кодов', '1 накладная передана полностью'],
+    ])
+    expect(segments().map((one) => one.classList.contains('mine'))).toEqual([true, true, true, false, false])
+    expect(document.querySelector('.mkl-place-sub.warn')).toBeNull()
+    expect(chosen()).toEqual([])
+    // Плашек «Ваш ход» у импортёра больше нет.
+    expect(screen.queryByRole('group', { name: 'Накладные' })).toBeNull()
+    expect(screen.queryByText('Ваш ход')).toBeNull()
+  })
+
+  it('клиент не принимает 3 дня — жёлтая строка; тысячи — с пробелом; коды места есть только у накладных других групп — «в N накладных»', async () => {
+    importerShipments.mockResolvedValue([
+      local(42, 'accepted', 12, { codeCount: 12480, progress: [part(1, { accepted: 12479, clientWaiting: 1 })] }),
+      local(41, 'accepted', 12, { progress: [part(1, { circulated: 100, handed: 80 })] }),
+      local(40, 'accepted', 12, { progress: [part(1, { circulated: 100, handed: 80 })] }),
+    ])
+    await openAt(LIST)
+    expect(segments().map((one) => one.querySelector('.mkl-place-sub')?.textContent)).toEqual(['нет накладных', '1 накладная · введите в оборот', '2 накладные · передайте клиенту', 'в 1 накладной', 'в 2 накладных'])
+    expect(segment('У вас, не в обороте').querySelector('.mkl-place-codes')?.textContent).toBe('12 479 кодов')
+    cleanup()
+
+    importerShipments.mockResolvedValue([local(40, 'accepted', 12, { progress: [part(1, { clientWaiting: 180, waitingSince: '2026-12-18T23:00:00' })] })])
+    await openAt(LIST)
+    expect([...document.querySelectorAll('.mkl-place-sub.warn')].map((one) => one.textContent)).toEqual(['1 накладная · не принята 3 дня'])
+  })
+
+  it('нажатие оставляет накладные с кодами в этом месте, каждую в своей группе (свёрнутую раскрывает), повторное — возвращает все; место — в адресе, без новой записи истории', async () => {
+    const actor = await openAt(LIST)
     const length = window.history.length
-    await actor.click(chip('Отклонено: 2'))
-    expect(pressed()).toEqual(['Отклонено: 2'])
-    expect(numbers()).toEqual(['5', '2'])
-    expect(address()).toBe('/marking/importer-shipments?status=rejected')
-    await actor.click(chip('Отклонено: 2'))
-    expect([pressed(), address()]).toEqual([['Все: 6'], '/marking/importer-shipments'])
-    await actor.click(chip('Отклонено: 2'))
+    await actor.click(segment('У клиента'))
+    // У № 36 часть кодов уже у клиента: накладная видна и здесь, в своей группе.
+    expect([address(), chosen(), groups(), numbers()]).toEqual([`${LIST}?place=client`, ['У клиента'], ['Введите в оборот: 1', 'У клиента: 1'], ['36', '37']])
+    expect(['Введите в оборот', 'У клиента'].map((title) => group(title).disabled)).toEqual([true, true])
+    await actor.click(segment('У вас, в обороте'))
+    expect([address(), chosen(), groups(), numbers()]).toEqual([`${LIST}?place=handover`, ['У вас, в обороте'], ['Введите в оборот: 1', 'Передайте клиенту: 2'], ['36', '35', '33']])
+    // Числа полосы — по всем накладным, а не по выбранному месту.
+    expect(sub('Едет к вам')).toBe('2 накладные ждут приёмки')
+    await actor.click(segment('У вас, в обороте'))
+    expect([address(), chosen(), numbers()]).toEqual([LIST, [], ['40', '38', '36', '35', '33', '34']])
+    expect(groups().slice(-2)).toEqual(['У клиента: 1 (свёрнута)', 'Отклонено: 1 (свёрнута)'])
+    expect(group('Примите коды').disabled).toBe(false)
     expect(window.history.length).toBe(length)
+  })
 
-    await actor.click(within(rowOf(2)).getByText('Хоргос Карго'))
-    expect(address()).toBe('/marking/importer-shipments?id=2&status=rejected')
-    expect(within(details()).getByRole('heading', { level: 1, name: 'Накладная № 2' })).toBeTruthy()
-    expect(kind()).toBe('Логистика · Хоргос Карго')
+  it.each([['take', 'Едет к вам', ['40', '38']], ['circulate', 'У вас, не в обороте', ['36']], ['waiting', 'Ждёт клиента', ['34']]])('?place=%s из адреса — выбрано «%s»', async (place, title, ids) => {
+    await openAt(`${LIST}?place=${place}`)
+    expect([chosen(), numbers()]).toEqual([[title], ids])
+  })
+
+  it.each(['?status=rejected', '?status=sent', '?place=rejected', '?place=foo'])('%s (старый или неверный) ничего не выбирает: видны все группы', async (query) => {
+    await openAt(LIST + query)
+    expect([chosen(), numbers(), groupHeads().length]).toEqual([[], ['40', '38', '36', '35', '33', '34'], 6])
+    expect(group('Примите коды').disabled).toBe(false)
+  })
+
+  it('в выбранном месте кодов нет — выбор снят и из адреса убран (поиск остаётся), видны все; нажатие на пустое место ничего не меняет', async () => {
+    importerShipments.mockResolvedValue(placed().filter((one) => one.status !== 'sent'))
+    const actor = await openAt(`${LIST}?place=take&q=3`)
+    await waitFor(() => expect(address()).toBe(`${LIST}?q=3`))
+    expect([chosen(), sub('Едет к вам'), numbers()]).toEqual([[], 'нет накладных', ['36', '35', '33', '34', '37', '39']])
+    expect(segment('Едет к вам').classList.contains('mine')).toBe(false)
+    await actor.click(segment('Едет к вам'))
+    await waitFor(() => expect(address()).toBe(`${LIST}?q=3`))
+    expect([chosen(), numbers()]).toEqual([[], ['36', '35', '33', '34', '37', '39']])
+  })
+
+  it('выбрано место — нажатие на пустое его не снимает', async () => {
+    importerShipments.mockResolvedValue(placed().filter((one) => one.status !== 'sent'))
+    const actor = await openAt(`${LIST}?place=handover`)
+    await actor.click(segment('Едет к вам'))
+    expect([address(), chosen()]).toEqual([`${LIST}?place=handover`, ['У вас, в обороте']])
+  })
+})
+
+describe('Приёмка импортёра: группы', () => {
+  beforeEach(() => { importerShipments.mockResolvedValue(placed()) })
+  // 27 накладных, новые сверху (№ 127–101): done — уже у клиента, остальные ждут передачи клиенту.
+  const many = (done: number[] = []) => Array.from({ length: 27 }, (_, index) => 127 - index).map((id) => local(id, 'accepted', 12, { progress: [part(1, done.includes(id) ? { handed: 180 } : { circulated: 180 })] }))
+  const pager = () => within(screen.getByRole('navigation', { name: 'Страницы' }))
+
+  it('по порядку цепочки, с числом накладных; «У клиента» и «Отклонено» свёрнуты; заметное число — где ход импортёра', async () => {
+    await openAt(LIST)
+    expect(groups()).toEqual(['Примите коды: 2', 'Введите в оборот: 1', 'Передайте клиенту: 2', 'Ждёт клиента: 1', 'У клиента: 1 (свёрнута)', 'Отклонено: 1 (свёрнута)'])
+    expect(groupHeads().map((one) => one.querySelector('.count')?.className)).toEqual(['count warn', 'count warn', 'count warn', 'count', 'count', 'count'])
+    expect([numbers(), places(), shown()]).toEqual([['40', '38', '36', '35', '33', '34'], ['1', '2', '3', '4', '5', '6'], 'Показано 6 из 8'])
+  })
+
+  it('нажатие на заголовок сворачивает и разворачивает; № — только по открытым строкам; адрес тот же', async () => {
+    const actor = await openAt(LIST)
+    await actor.click(group('Передайте клиенту'))
+    expect([groups()[2], numbers(), places(), shown()]).toEqual(['Передайте клиенту: 2 (свёрнута)', ['40', '38', '36', '34'], ['1', '2', '3', '4'], 'Показано 4 из 8'])
+    await actor.click(group('Отклонено'))
+    await actor.click(group('Передайте клиенту'))
+    expect([groups()[5], numbers(), shown()]).toEqual(['Отклонено: 1', ['40', '38', '36', '35', '33', '34', '39'], 'Показано 7 из 8'])
+    expect(address()).toBe(LIST)
+  })
+
+  it('группа раскрылась на следующей странице — открывается она; из накладной «Приёмка» возвращает туда же, группа раскрыта; свернули — снова первая страница', async () => {
+    importerShipments.mockResolvedValue(many([102, 101]))
+    const actor = await openAt(LIST)
+    expect([groups(), shown()]).toEqual([['Передайте клиенту: 25', 'У клиента: 2 (свёрнута)'], 'Показано 25 из 27'])
+    await actor.click(group('У клиента'))
+    const second = [`${LIST}?page=2`, ['У клиента: 2'], ['102', '101'], ['26', '27']]
+    expect([address(), groups(), numbers(), places()]).toEqual(second)
+
+    await actor.click(within(rowOf(101)).getByRole('link'))
+    expect(address()).toBe(`${LIST}?id=101&page=2`)
+    await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
+    expect([address(), groups(), numbers(), places()]).toEqual(second)
+
+    await actor.click(group('У клиента'))
+    expect([address(), groups()]).toEqual([LIST, ['Передайте клиенту: 25', 'У клиента: 2 (свёрнута)']])
+  })
+
+  it('больше 25 накладных — страницы: № сквозной, заголовок группы повторяется; выбрали место — снова первая', async () => {
+    importerShipments.mockResolvedValue(many())
+    const actor = await openAt(LIST)
+    expect(numbers()).toHaveLength(25)
+    await actor.click(pager().getByRole('button', { name: '2' }))
+    expect([address(), groups(), numbers(), places()]).toEqual([`${LIST}?page=2`, ['Передайте клиенту: 27'], ['102', '101'], ['26', '27']])
+    await actor.click(segment('У вас, в обороте'))
+    expect([address(), numbers().length]).toEqual([`${LIST}?place=handover`, 25])
+  })
+})
+
+describe('Приёмка импортёра: из списка в накладную и обратно', () => {
+  it('«Приёмка» возвращает к тому же месту, поиску и странице; строка и ссылка с номером ведут на один адрес', async () => {
+    importerShipments.mockResolvedValue(Array.from({ length: 27 }, (_, index) => local(127 - index, 'accepted', 12, { progress: [part(1, { circulated: 180 })] })))
+    const query = String(new URLSearchParams({ place: 'handover', q: 'урумчи', page: '2' }))
+    const actor = await openAt(`${LIST}?${query}`)
+    expect(numbers()).toEqual(['102', '101'])
+    expect(within(rowOf(101)).getByRole('link', { name: '№ 101' }).getAttribute('href')).toBe(`${LIST}?id=101&${query}`)
+    await actor.click(within(rowOf(101)).getByText('Урумчи Логистик'))
+    expect(address()).toBe(`${LIST}?id=101&${query}`)
+    expect(within(details()).getByRole('heading', { level: 1, name: 'Накладная № 101' })).toBeTruthy()
+    expect(kind()).toBe('Логистика · Урумчи Логистик')
     expect(screen.queryByRole('table', { name: 'Накладные' })).toBeNull()
 
     await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
-    expect(address()).toBe('/marking/importer-shipments?status=rejected')
-    expect(numbers()).toEqual(['5', '2'])
-
-    // Ссылка с номером — то же самое.
-    const link = within(rowOf(5)).getByRole('link', { name: '№ 5' })
-    expect(link.getAttribute('href')).toBe('/marking/importer-shipments?id=5&status=rejected')
-    await actor.click(link)
-    expect(address()).toBe('/marking/importer-shipments?id=5&status=rejected')
+    expect([address(), chosen(), searchField().value, numbers()]).toEqual([`${LIST}?${query}`, ['У вас, в обороте'], 'урумчи', ['102', '101']])
+    await actor.click(within(rowOf(102)).getByRole('link', { name: '№ 102' }))
+    expect(address()).toBe(`${LIST}?id=102&${query}`)
   })
 
-  it('столбцы — как в «Маркировках»: номер по порядку и этапы накладной; накладная — номером, один раз; кнопок в строках нет; имени файла нет ни в таблице, ни в подсказках', async () => {
-    await openAt('/marking/importer-shipments')
-    expect(within(table()).getAllByRole('columnheader').map((one) => one.textContent)).toEqual(['№', 'Логистика', 'Накладная', 'Кодов', 'Принято', 'Введено в оборот', 'У клиента', 'Статус', ''])
-    expect(bodyRows().map((one) => within(one).getAllByRole('cell')[0].textContent)).toEqual(['1', '2', '3', '4', '5', '6'])
-    expect(within(table()).queryByRole('button')).toBeNull()
+  it('группы и раскрытые накладные — какими были до ухода; открыли страницу заново — как в начале', async () => {
+    importerShipments.mockResolvedValue(placed())
+    const actor = await openAt(LIST)
+    await actor.click(group('У клиента'))
+    await actor.click(group('Введите в оборот'))
+    await actor.click(opener(40))
+    await actor.click(within(rowOf(37)).getByRole('link'))
+    expect(address()).toBe(`${LIST}?id=37`)
+    await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
+    expect(groups()).toEqual(['Примите коды: 2', 'Введите в оборот: 1 (свёрнута)', 'Передайте клиенту: 2', 'Ждёт клиента: 1', 'У клиента: 1', 'Отклонено: 1 (свёрнута)'])
+    expect([40, 38].map((id) => opener(id).getAttribute('aria-expanded'))).toEqual(['true', 'false'])
+    cleanup()
+
+    await openAt(LIST)
+    expect([groups()[1], groups()[4], opener(40).getAttribute('aria-expanded')]).toEqual(['Введите в оборот: 1', 'У клиента: 1 (свёрнута)', 'false'])
+  })
+})
+
+describe('Приёмка импортёра: таблица', () => {
+  beforeEach(() => { importerShipments.mockResolvedValue(placed()) })
+
+  it('столбцы и поиск в шапке страницы; кнопок действий в строках нет — только уголок раскрытия; имени файла нет ни в таблице, ни в подсказках, ни в раскрытых накладных', async () => {
+    const actor = await openAll()
+    expect(within(table()).getAllByRole('columnheader').map((one) => one.getAttribute('aria-label') ?? one.textContent))
+      .toEqual(['Строки накладной', '№', 'Логистика', 'Клиент', 'Накладная', 'Кодов', 'Принято', 'Введено в оборот', 'У клиента', 'На этом шаге'])
+    expect(numbers()).toEqual(['40', '38', '36', '35', '33', '34', '37', '39'])
+    expect(bodyRows().map((one) => within(one).getAllByRole('button').map((button) => button.getAttribute('aria-label')))).toEqual(numbers().map((id) => [`Строки накладной № ${id}`]))
+    expect(searchField().placeholder).toBe('Логистика, клиент или номер накладной')
+    expect(searchField().closest('section[aria-label="Накладные"]')).toBeNull()
+
+    for (const id of numbers()) await actor.click(opener(Number(id)))
+    expect(document.querySelectorAll('tr.mkl-details')).toHaveLength(8)
     expect(document.body.innerHTML).not.toContain('.xlsx')
   })
 
-  it.each(['done', 'rejected'])('плашка итога %s пуста — «Ничего не найдено…», плашка и адрес на месте', async (status) => {
-    shipments.mockResolvedValue(list().filter((one) => one.status !== status))
-    await openAt(`/marking/importer-shipments?status=${status}`)
-    expect(screen.getByText('Ничего не найдено. Измените поиск или фильтр.')).toBeTruthy()
-    expect(pressed()).toEqual([status === 'done' ? 'Передано' : 'Отклонено'])
-    expect(address()).toBe(`/marking/importer-shipments?status=${status}`)
+  it('этапы — в кодах: принято, введено в оборот, у клиента; жёлтый — этап, где ход импортёра; ход не его — жёлтого нет', async () => {
+    await openAll()
+    const DONE = '180 100%', NONE = '0 0%', MINE = '0 0% — ваш ход'
+    expect(numbers().map((id) => [id, ...stagesOf(Number(id))])).toEqual([
+      ['40', MINE, NONE, NONE], ['38', MINE, NONE, NONE], ['36', DONE, '80 44% — ваш ход', '50 28%'], ['35', DONE, DONE, MINE], ['33', DONE, DONE, MINE],
+      ['34', DONE, DONE, NONE], ['37', DONE, DONE, DONE], ['39', NONE, NONE, NONE],
+    ])
+    expect(rowOf(35).querySelector('td.mkl-stage-mine')?.getAttribute('data-tip')).toBe('У клиента: 0 из 180 кодов · ваш ход')
   })
 
-  it.each(['sent', 'circulate', 'handover'])('шаг %s в адресе, а накладных с ним нет — фильтр снят и из адреса убран, вместо плашек шагов — «Здесь от вас ничего не нужно»', async (status) => {
-    shipments.mockResolvedValue(list().filter((one) => one.status !== 'sent'))
-    await openAt(`/marking/importer-shipments?status=${status}`)
-    await waitFor(() => expect(address()).toBe('/marking/importer-shipments'))
-    expect(chips()).toEqual(['Все: 4', 'Передано', 'Отклонено: 2'])
-    expect(pressed()).toEqual(['Все: 4'])
-    expect(within(chipBar()).getByText('Здесь от вас ничего не нужно')).toBeTruthy()
-    expect(numbers()).toEqual(['5', '4', '3', '2'])
+  it('«На этом шаге» — сколько дней стоит (от 3 — заметно) и что с накладной; у клиента и у отклонённой дней нет', async () => {
+    await openAll()
+    expect(numbers().map((id) => [id, ...step(Number(id))])).toEqual([
+      ['40', ['сегодня', 'mkl-days'], ['ждёт приёмки', 'mkl-step-note']],
+      ['38', ['3 дня', 'mkl-days slow'], ['ждёт приёмки', 'mkl-step-note']],
+      ['36', ['6 дней', 'mkl-days slow'], ['не в обороте 1 строка из 2', 'mkl-step-note']],
+      ['35', ['4 дня', 'mkl-days slow'], ['ИП Сёмин', 'mkl-step-note']],
+      ['33', ['сегодня', 'mkl-days'], ['вернул клиент: 1 строка', 'mkl-step-note error']],
+      ['34', ['1 день', 'mkl-days'], ['ТОО Алтын', 'mkl-step-note']],
+      ['37', null, ['Ким · передано 19.12', 'mkl-step-note']],
+      ['39', null, ['Брак', 'mkl-step-note error']],
+    ])
   })
 
-  it('причина отказа — под статусом: слова импортёра — в кавычках, причина системы («Импортёр удалён») — без кавычек; целиком — в подсказке', async () => {
-    shipments.mockResolvedValue(list().map((one) => one.id === 2 ? { ...one, rejectedBySystem: true, note: 'Импортёр удалён' } : one))
-    await openAt('/marking/importer-shipments?status=rejected')
+  it('«Клиент» — клиенты заказов накладной, и до приёмки; не известен — прочерк; то же имя в «На этом шаге» не повторяется, другой получатель — остаётся; поиск находит по клиенту', async () => {
+    const own = { clientName: 'ИП Сёмин' }
+    importerShipments.mockResolvedValue([
+      local(40, 'sent', 21, own),
+      local(39, 'rejected', 20, { ...own, note: 'Брак' }),
+      local(38, 'sent', 18),
+      local(37, 'accepted', 16, { ...own, progress: [part(1, { handed: 180, handedAt: '2026-12-19T10:00:00' })] }),
+      local(35, 'accepted', 14, { ...own, progress: [part(1, { circulated: 180, circulatedSince: '2026-12-17T10:00:00' })] }),
+      local(34, 'accepted', 13, { ...own, progress: [part(1, { clientWaiting: 180, recipient: 'ТОО Алтын', waitingSince: '2026-12-20T10:00:00' })] }),
+    ])
+    const actor = await openAll()
+    expect(numbers().map((id) => [id, rowOf(Number(id)).querySelectorAll('td.mkl-client-col')[1].textContent, step(Number(id))[1]?.[0]])).toEqual([
+      ['40', 'ИП Сёмин', 'ждёт приёмки'], ['38', '—', 'ждёт приёмки'], ['35', 'ИП Сёмин', 'ждёт передачи'], ['34', 'ИП Сёмин', 'ТОО Алтын'], ['37', 'ИП Сёмин', 'передано 19.12'], ['39', 'ИП Сёмин', 'Брак'],
+    ])
+    await actor.type(searchField(), 'семин')
+    expect(numbers()).toEqual(['40', '35', '34', '37', '39'])
+  })
 
-    expect([5, 2].map(note)).toEqual([`Причина: «${REASON}»`, 'Причина: Импортёр удалён'])
-    expect(bodyRows().map((one) => one.querySelector('.mkl-state-note')?.getAttribute('data-tip'))).toEqual([`Причина: «${REASON}»`, 'Причина: Импортёр удалён'])
+  it('приехало не всё — «На этом шаге» красным; отклонила система — её причина без кавычек', async () => {
+    importerShipments.mockResolvedValue([
+      local(41, 'accepted', 21, { codeCount: 230, items: [item(5, 1, 180, { status: 'accepted', missing: 5, missingBoxes: ['15271-004'] }), item(5, 2, 50, { status: 'rejected', note: 'Нет в машине' })], progress: [part(1, { accepted: 175 })] }),
+      local(40, 'rejected', 20, { note: 'Импортёр удалён', rejectedBySystem: true }),
+    ])
+    const actor = await openAt(LIST)
+    await actor.click(group('Отклонено'))
+    expect([step(41), step(40)]).toEqual([[['сегодня', 'mkl-days'], ['не приехала 1 строка · не приехала 1 коробка', 'mkl-step-note error']], [null, ['Импортёр удалён', 'mkl-step-note error']]])
+  })
+})
+
+describe('Приёмка импортёра: раскрытая накладная', () => {
+  beforeEach(() => { importerShipments.mockResolvedValue(placed()) })
+
+  it('уголок раскрывает путь и строки, а накладную не открывает; повторно — сворачивает; столбца «Коробка» нет', async () => {
+    const actor = await openAt(LIST)
+    const state = () => [address(), opener(36).getAttribute('aria-expanded'), opener(36).getAttribute('data-tip'), document.querySelectorAll('tr.mkl-details').length]
+    expect(state()).toEqual([LIST, 'false', 'Раскрыть', 0])
+    await actor.click(opener(36))
+    expect(state()).toEqual([LIST, 'true', 'Свернуть', 1])
+    expect(path()).toEqual([['Принято вами', '15.12, 20:00', 'chip'], ['Введено в оборот: 1', '16.12, 10:00', 'chip'], ['У клиента: 1', '18.12, 10:00', 'chip']])
+    expect(within(billLines(36)).getAllByRole('columnheader').map((one) => one.textContent)).toEqual(['№', 'Артикул', 'Товар', 'Кодов', 'Где сейчас', 'С какого числа'])
+    expect(lineCells(36)).toEqual([
+      ['1', 'K23-08', 'Товар 1', '100', 'У вас, не в обороте', '15.12, 20:00'],
+      ['2', '—', 'Товар 2', '80', 'У вас, в обороте: 30 | ИП Сёмин | У клиента: 50 | Ким', '16.12, 10:00'],
+    ])
+    await actor.click(opener(36))
+    expect(state()).toEqual([LIST, 'false', 'Раскрыть', 0])
+  })
+
+  it('раскрыть можно несколько; щелчок рядом с уголком и внутри раскрытой накладную не открывает', async () => {
+    const actor = await openAll()
+    for (const id of [40, 33, 39]) await actor.click(opener(id))
+    expect([0, 1, 2].map(path)).toEqual([
+      [['Ждёт приёмки: 1', '21.12, 08:05', 'chip warn']],
+      [['Принято вами', '12.12, 20:00', 'chip'], ['Введено в оборот: 1', '13.12, 10:00', 'chip'], ['Клиент вернул: 1', '21.12, 10:00', 'chip error']],
+      [['Отклонено вами: 1', '20.12, 20:00', 'chip error']],
+    ])
+    expect([40, 33, 39].map((id) => lineCells(id)[0].slice(-3))).toEqual([
+      ['180', 'Ждёт приёмки', '21.12, 08:05'], ['180', 'Вернул клиент | у вас, в обороте · Брак', '21.12, 10:00'], ['180', 'Отклонено | Брак', '20.12, 20:00'],
+    ])
+    expect([40, 33, 39].map((id) => billLines(id).querySelector('.badge')?.className)).toEqual(['badge warn', 'badge error', 'badge error'])
+    await actor.click(opener(40).closest('td') as HTMLElement)
+    await actor.click(screen.getAllByText('Где сейчас')[0])
+    expect([address(), document.querySelectorAll('tr.mkl-details').length]).toEqual([LIST, 3])
+  })
+
+  it('«Открыть накладную» — её страница, место в адресе сохраняется', async () => {
+    const actor = await openAt(`${LIST}?place=circulate`)
+    await actor.click(opener(36))
+    await actor.click(screen.getByRole('link', { name: 'Открыть накладную' }))
+    expect(address()).toBe(`${LIST}?id=36&place=circulate`)
+    expect(within(details()).getByRole('heading', { level: 1, name: 'Накладная № 36' })).toBeTruthy()
+  })
+})
+
+describe('Приёмка импортёра: поиск', () => {
+  beforeEach(() => { importerShipments.mockResolvedValue(placed()) })
+
+  it('раскрывает свёрнутую группу с найденной накладной, заголовок неактивен; поиск стёрли — она снова свёрнута', async () => {
+    const actor = await openAt(LIST)
+    await actor.type(searchField(), '№ 37')
+    expect([address(), groups(), numbers(), places(), shown()]).toEqual([`${LIST}?${new URLSearchParams({ q: '№ 37' })}`, ['У клиента: 1'], ['37'], ['1'], 'Показано 1 из 1'])
+    expect(group('У клиента').disabled).toBe(true)
+    await actor.clear(searchField())
+    expect([address(), groups()[4], numbers()]).toEqual([LIST, 'У клиента: 1 (свёрнута)', ['40', '38', '36', '35', '33', '34']])
+  })
+
+  it.each([['отправитель', 'хоргос', ['38']], ['артикул', 'k23-08', ['36']]])('%s — «%s»', async (_, query, ids) => {
+    const actor = await openAt(LIST)
+    await actor.type(searchField(), query)
+    expect(numbers()).toEqual(ids)
+  })
+
+  it('действует внутри выбранного места, оба — в адресе; ничего не нашлось — «Ничего не найдено…» на всю ширину', async () => {
+    const actor = await openAt(LIST)
+    await actor.click(segment('Едет к вам'))
+    await actor.type(searchField(), '36')
+    expect(address()).toBe(`${LIST}?place=take&q=36`)
+    expect(screen.getByText('Ничего не найдено. Измените поиск или фильтр.').closest('td')?.colSpan).toBe(10)
+    await actor.click(segment('Едет к вам'))
+    expect([address(), numbers()]).toEqual([`${LIST}?q=36`, ['36']])
   })
 })
 
@@ -308,7 +602,7 @@ describe('Приёмка импортёра: подробности', () => {
 
   it.each([
     ['/marking/importer-shipments?id=999', '/marking/importer-shipments', list],
-    ['/marking/importer-shipments?id=999&status=rejected', '/marking/importer-shipments?status=rejected', list],
+    ['/marking/importer-shipments?id=999&place=client&q=9&page=2', '/marking/importer-shipments?place=client&q=9&page=2', list],
     ['/marking/importer-shipments?id=5', '/marking/importer-shipments', () => []],
   ])('чужая или несуществующая накладная (%s) — «Накладная не найдена», без её данных, со ссылкой назад', async (path, back, all) => {
     // Накладной нет в списке импортёра: другого импортёра или её нет вовсе — запроса по номеру нет.
@@ -347,7 +641,9 @@ describe('Приёмка импортёра: состояния', () => {
   it('накладных нет — «Передач от логистики пока нет»', async () => {
     shipments.mockResolvedValue([])
     await openAt('/marking/importer-shipments')
-    expect(screen.getByText('Передач от логистики пока нет')).toBeTruthy()
+    expect(screen.getByText('Передач от логистики пока нет').closest('td')?.colSpan).toBe(10)
+    expect(segments().map((one) => one.querySelector('.mkl-place-sub')?.textContent)).toEqual(Array(5).fill('нет накладных'))
+    expect(document.querySelector('.mkl-place.mine')).toBeNull()
   })
 })
 
@@ -367,13 +663,11 @@ const importerList = (): ImporterShipment[] => [
 describe('Приёмка импортёра: решение', () => {
   beforeEach(() => { importerShipments.mockResolvedValue(importerList()) })
 
-  it('столбец «Логистика»; удалённая логистика — «(удалён)»; ждущая — шаг плашкой «Примите коды» с подсказкой, кнопки — только в накладной; у решённой кнопок нет и там', async () => {
-    const actor = await openAt('/marking/importer-shipments')
+  it('столбец «Логистика»; удалённая логистика — «(удалён)»; у решённой накладной кнопок нет и на её странице', async () => {
+    const actor = await openAll()
 
     expect(within(table()).getByRole('columnheader', { name: 'Логистика' })).toBeTruthy()
     expect(within(rowOf(9)).getByText('Урумчи Логистик (удалён)')).toBeTruthy()
-    expect(within(table()).queryByRole('button')).toBeNull()
-    expect([badge(12), rowOf(12).querySelector('.mkl-state-col .badge')?.getAttribute('data-tip')]).toEqual(['Примите коды', 'Откройте накладную — шаг делается в ней'])
 
     await actor.click(within(rowOf(10)).getByRole('link'))
     expect(address()).toBe('/marking/importer-shipments?id=10')
@@ -383,14 +677,14 @@ describe('Приёмка импортёра: решение', () => {
 
   it('«Принять» — accept, накладные перечитаны, открытая остаётся и уже «Принято»', async () => {
     accept.mockResolvedValue(toImporter(12, 'accepted', '2026-12-14T08:00:00Z'))
-    const actor = await openAt('/marking/importer-shipments?id=12&status=sent')
+    const actor = await openAt('/marking/importer-shipments?id=12&place=take')
     importerShipments.mockResolvedValue(importerList().map((one) => one.id === 12 ? { ...one, status: 'accepted', decidedAt: '2026-12-15T10:00:00Z' } : one))
 
     await acceptOpen(actor)
 
     expect(accept).toHaveBeenCalledWith(12, 180)
     expect(await accepted()).toBeTruthy()
-    expect(address()).toBe('/marking/importer-shipments?id=12&status=sent')
+    expect(address()).toBe('/marking/importer-shipments?id=12&place=take')
     expect(within(details()).getByRole('heading', { name: 'Накладная № 12' })).toBeTruthy()
     expect(within(details()).queryByRole('button', { name: stepName('Принять') })).toBeNull()
     // Кнопки исчезли — фокус на странице накладной, а не на body; итог — диктору.
@@ -398,17 +692,17 @@ describe('Приёмка импортёра: решение', () => {
     expect(within(details()).getByRole('status').textContent).toBe('Передача принята')
   })
 
-  it('принята последняя накладная шага — «Приёмка» из неё ведёт ко всем накладным: фильтр шага снят и из адреса убран', async () => {
+  it('принята последняя ждущая накладная — «Приёмка» из неё ведёт ко всем накладным: место опустело, выбор снят и из адреса убран', async () => {
     accept.mockResolvedValue(toImporter(12, 'accepted', '2026-12-14T08:00:00Z'))
-    const actor = await openAt('/marking/importer-shipments?id=12&status=sent')
-    importerShipments.mockResolvedValue(importerList().map((one) => one.id === 12 ? { ...one, status: 'accepted', decidedAt: '2026-12-15T10:00:00Z' } : one))
+    const actor = await openAt('/marking/importer-shipments?id=12&place=take')
+    importerShipments.mockResolvedValue(importerList().map((one) => one.id === 12 ? { ...one, status: 'accepted', decidedAt: '2026-12-15T10:00:00Z', progress: [part(1, { accepted: 180 })] } : one))
     await acceptOpen(actor)
     expect(await accepted()).toBeTruthy()
 
     await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
     await waitFor(() => expect(address()).toBe('/marking/importer-shipments'))
-    expect(pressed()).toEqual(['Все: 4'])
-    expect(numbers()).toEqual(['12', '11', '10', '9'])
+    expect([chosen(), sub('Едет к вам')]).toEqual([[], 'нет накладных'])
+    expect([groups(), numbers()]).toEqual([['Введите в оборот: 1', 'У клиента: 1 (свёрнута)', 'Отклонено: 2 (свёрнута)'], ['12']])
   })
 
   it('«Принять» спрашивает, сколько строк и кодов; «Отмена» — запроса нет', async () => {
@@ -432,7 +726,8 @@ describe('Приёмка импортёра: решение', () => {
     expect(undo.mock.calls).toEqual([[10]])
     expect(await screen.findByText('Коды вернулись в заказ')).toBeTruthy()
     expect(window.location.search).toBe('')
-    expect(screen.queryByRole('link', { name: '№ 10' })).toBeNull()
+    // Принятых больше нет — нет и группы «У клиента», где стояла № 10.
+    expect(groups()).toEqual(['Примите коды: 1', 'Отклонено: 2 (свёрнута)'])
   })
 
   it('«Отменить приёмку» — у принятой с undoable: после подтверждения undo, накладная снова ждёт решения, фокус на странице', async () => {
@@ -494,14 +789,14 @@ describe('Приёмка импортёра: решение', () => {
   it('ответ пришёл после ухода со страницы — адрес не меняется, список не перечитывается', async () => {
     let answer = (_: ImporterShipment) => {}
     accept.mockReturnValue(new Promise((resolve) => { answer = resolve }))
-    const actor = await openAt('/marking/importer-shipments?id=12&status=sent')
+    const actor = await openAt('/marking/importer-shipments?id=12&place=take')
     await acceptOpen(actor)
     cleanup()
 
     answer(toImporter(12, 'accepted', '2026-12-14T08:00:00Z'))
     await new Promise((resolve) => setTimeout(resolve, 0))
 
-    expect(address()).toBe('/marking/importer-shipments?id=12&status=sent')
+    expect(address()).toBe('/marking/importer-shipments?id=12&place=take')
     expect(importerShipments).toHaveBeenCalledTimes(1)
   })
 
@@ -511,8 +806,9 @@ describe('Приёмка импортёра: решение', () => {
     const actor = await openAt('/marking/importer-shipments?id=12')
     await acceptOpen(actor)
     await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
+    await actor.click(group('У клиента'))
     await actor.click(within(rowOf(10)).getByRole('link'))
-    importerShipments.mockResolvedValue(importerList().map((one) => one.id === 12 ? { ...one, status: 'accepted', decidedAt: '2026-12-15T10:00:00Z' } : one))
+    importerShipments.mockResolvedValue(importerList().map((one) => one.id === 12 ? { ...one, status: 'accepted', decidedAt: '2026-12-15T10:00:00Z', progress: [part(1, { accepted: 180 })] } : one))
 
     answer(toImporter(12, 'accepted', '2026-12-14T08:00:00Z'))
 
@@ -520,8 +816,7 @@ describe('Приёмка импортёра: решение', () => {
     expect(address()).toBe('/marking/importer-shipments?id=10')
     expect(within(details()).getByRole('heading', { name: 'Накладная № 10' })).toBeTruthy()
     await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
-    expect(badge(12)).toBe('Принято')
-    expect(within(chipBar()).getByText('Здесь от вас ничего не нужно')).toBeTruthy()
+    expect([groupOf(12), step(12)[1]?.[0], sub('Едет к вам')]).toEqual(['Введите в оборот', 'принято полностью', 'нет накладных'])
   })
 
   it('ушёл в список, а приёмка не прошла — ошибка видна в списке', async () => {
@@ -707,6 +1002,8 @@ describe('Приёмка импортёра: решение', () => {
     expect(dates()).toBe(`отправлена ${short('2026-12-14T08:00:00Z')} · изменена ${short('2026-12-14T09:30:00Z')}`)
     await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
     expect(within(rowOf(12)).getByText(/ · изменена 14\.12, /)).toBeTruthy()
+    await actor.click(group('У клиента'))
+    expect(within(rowOf(10)).queryByText(/изменена/)).toBeNull()
     await actor.click(within(rowOf(10)).getByRole('link'))
     expect(within(details()).queryByText(/изменена/)).toBeNull()
   })
@@ -764,63 +1061,6 @@ const ACT: HandoverDetails = { sellerBin: '123456789012', operationType: 'Реа
 const pageStatus = () => details().querySelector('p.sr-only[role="status"]')?.textContent
 const headButton = (name: string) => within(details()).getAllByRole('button', { name: stepName(name) }).find((one) => !one.closest('[role="dialog"]')) as HTMLButtonElement
 
-describe('Приёмка импортёра: шаги в таблице', () => {
-  beforeEach(() => { importerShipments.mockResolvedValue(steps()) })
-
-  it('плашки — по шагам, «Ваш ход» — жёлтые и по порядку работы; в строке шаг — жёлтой плашкой и жёлтым этапом, иначе — где коды; под статусом — пояснение; кнопок нет', async () => {
-    await openAt('/marking/importer-shipments')
-    expect(chips()).toEqual(['Все: 8', 'Примите коды: 1', 'Введите в оборот: 1', 'Передайте клиенту: 2', 'Передано: 2', 'Отклонено: 1'])
-    expect(chipButtons().map((one) => one.className)).toEqual(['chip-button active', 'chip-button warn', 'chip-button warn', 'chip-button warn', 'chip-button', 'chip-button'])
-    expect(within(chipBar()).getByText('Ваш ход')).toBeTruthy()
-    // Ход импортёра — первыми; порядок сервера внутри обеих частей сохраняется. Этапы — в кодах: принято, введено в оборот, у клиента.
-    expect(bodyRows().map((one) => Number(numberOf(one))).map((id) => [id, badge(id), rowOf(id).querySelector('.mkl-state-col .badge')?.className, stagesOf(id), note(id)])).toEqual([
-      [27, 'Передайте клиенту', 'badge warn', ['180 100%', '180 100%', '0 0% — ваш ход'], 'ИП Сёмин'],
-      [26, 'Примите коды', 'badge warn', ['0 0% — ваш ход', '0 0%', '0 0%'], ''],
-      [25, 'Введите в оборот', 'badge warn', ['180 100%', '0 0% — ваш ход', '0 0%'], ''],
-      [24, 'Передайте клиенту', 'badge warn', ['180 100%', '180 100%', '0 0% — ваш ход'], 'Клиент вернул 180 кодов. Причина: «Брак»'],
-      [29, 'Отклонено', 'badge error', ['0 0%', '0 0%', '0 0%'], 'Причина: «Брак»'],
-      [28, 'У клиента', 'badge ok', ['180 100%', '180 100%', '180 100%'], 'ИП Сёмин'],
-      // Ход клиента, а не импортёра — серым.
-      [23, 'Ждёт клиента', 'badge ', ['180 100%', '180 100%', '0 0%'], 'ИП Сёмин'],
-      [21, 'Принято', 'badge ok', ['180 100%', '0 0%', '0 0%'], ''],
-    ])
-    expect(rowOf(27).querySelector('td.mkl-stage-mine')?.getAttribute('data-tip')).toBe('У клиента: 0 из 180 кодов · ваш ход')
-    expect(within(table()).queryByRole('button')).toBeNull()
-  })
-
-  it.each([
-    ['sent', 'Примите коды: 1', ['26']], ['circulate', 'Введите в оборот: 1', ['25']], ['handover', 'Передайте клиенту: 2', ['27', '24']], ['done', 'Передано: 2', ['28', '23']], ['rejected', 'Отклонено: 1', ['29']],
-  ])('адрес ?status=%s — нажата плашка «%s»; щелчок по ней ведёт туда же', async (status, label, ids) => {
-    const actor = await openAt('/marking/importer-shipments')
-    await actor.click(chip(label))
-    expect(address()).toBe(`/marking/importer-shipments?status=${status}`)
-    cleanup()
-    await openAt(`/marking/importer-shipments?status=${status}`)
-    expect(pressed()).toEqual([label])
-    expect(numbers()).toEqual(ids)
-  })
-
-  it.each(['accepted', 'abc', ''])('?status=%s (старая или неверная) — «Все»', async (status) => {
-    await openAt(`/marking/importer-shipments?status=${status}`)
-    expect(pressed()).toEqual(['Все: 8'])
-    expect(numbers()).toHaveLength(8)
-  })
-
-  it('под статусом переданной — кому коды ушли (recipient), каждое имя один раз; получатель не известен или коды ещё пора передать — клиент заказа', async () => {
-    const own = { clientName: 'Тест Клиент', recipient: 'Другой Клиент' }
-    importerShipments.mockResolvedValue([
-      inWork(28, [part(1, { ...own, handed: 180 })]),
-      inWork(27, [part(1, { ...own, clientWaiting: 100 }), part(2, { ...own, clientWaiting: 40 }), part(3, { ...own, handed: 40, recipient: 'Третий Клиент' })]),
-      inWork(26, [part(1, { ...own, handed: 180, recipient: '' })]),
-      inWork(25, [part(1, { ...own, circulated: 100, handed: 80 })]),
-    ])
-    await openAt('/marking/importer-shipments')
-    expect([28, 27, 26, 25].map((id) => [badge(id), note(id)])).toEqual([
-      ['У клиента', 'Другой Клиент'], ['Ждёт клиента', 'Другой Клиент, Третий Клиент'], ['У клиента', 'Тест Клиент'], ['Передайте клиенту', 'Тест Клиент'],
-    ])
-  })
-})
-
 describe('Приёмка импортёра: занятость — общая у всех накладных', () => {
   const taken = () => inWork(25, [part(1, { accepted: 180 })], { undoable: true })
   // Действие начато на странице накладной, импортёр открыл другую и вернулся.
@@ -864,11 +1104,11 @@ describe('Приёмка импортёра: итог действия — в с
     await actor.click(pageButton('Передать клиенту'))
     await handOverOpen(actor, '180 кодов')
     await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
-    expect([status(), badge(27)]).toEqual(['', 'Передайте клиенту'])
+    expect([status(), groupOf(27)]).toEqual(['', 'Передайте клиенту'])
 
     importerShipments.mockResolvedValue(steps().map((one) => one.id === 27 ? inWork(27, [part(1, { clientWaiting: 180 })]) : one))
     await act(async () => finish())
-    await waitFor(() => expect([status(), badge(27)]).toEqual(['Коды переданы клиенту', 'Ждёт клиента']))
+    await waitFor(() => expect([status(), groupOf(27)]).toEqual(['Коды переданы клиенту', 'Ждёт клиента']))
     await actor.click(within(rowOf(27)).getByRole('link'))
     await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
     expect(status()).toBe('')
@@ -1156,8 +1396,8 @@ describe('Приёмка импортёра: оборот и передача н
     expectButtons([])
 
     await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
-    expect(chips()).toEqual(['Все: 2', 'Введите в оборот: 1', 'Передано: 1', 'Отклонено'])
-    expect([badge(30), note(30), stagesOf(30)]).toEqual(['Ждёт клиента', 'ИП Сёмин', ['180 100%', '180 100%', '0 0%']])
+    expect(groups()).toEqual(['Введите в оборот: 1', 'Ждёт клиента: 1'])
+    expect([groupOf(30), step(30)[1]?.[0], stagesOf(30)]).toEqual(['Ждёт клиента', 'ИП Сёмин', ['180 100%', '180 100%', '0 0%']])
   })
 
   it.each<[string, Partial<BillProgress>]>([['Ввести в оборот', { accepted: 180 }], ['Передать клиенту', { circulated: 180 }]])('«%s»: «Отмена» — ни запроса, ни перечитывания', async (label, where) => {

@@ -403,7 +403,7 @@ func (r *markingRepository) MarkingImporterShipmentCodes(_ context.Context, id i
 // importerShipmentKeys, importerProgressKeys, cargoStockKeys — ключи ответов по контракту; progress — только в списке импортёра.
 var (
 	importerProgressKeys = []string{"accepted", "circulated", "clientAccepts", "clientBin", "clientId", "clientName", "clientWaiting", "fileId", "handed", "recipient", "returned", "sourceRow"}
-	importerShipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "codeCount", "createdAt", "decidedAt", "direct", "id", "importerDeleted", "importerId",
+	importerShipmentKeys = []string{"cargoDeleted", "cargoId", "cargoName", "changedAt", "clientName", "codeCount", "createdAt", "decidedAt", "direct", "id", "importerDeleted", "importerId",
 		"importerName", "items", "note", "rejectedBySystem", "status", "undoable"}
 	cargoStockKeys = []string{"accepted", "acceptedBy", "article", "atCargo", "circulated", "clientName", "fileCreatedAt", "fileId", "fileName", "handed", "name", "sent", "sentTo", "sizes", "sourceRow"}
 )

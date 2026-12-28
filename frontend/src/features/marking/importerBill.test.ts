@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ImporterStep, SteppedBill, handOverText, importerStep, nextStep, progressState, rowSteps, stepAction, stepCodes, stepItems, stepRows } from './importerBill'
+import { BillPlace, ImporterStep, SteppedBill, billAt, billMatches, billPath, billPlace, billRows, billStep, billStrip, handOverText, importerStep, nextStep, progressState, rowSteps, stepAction, stepCodes, stepItems, stepRows } from './importerBill'
 import { BillProgress, ReturnedCodes } from './importerShipmentsApi'
 import { CirculationDetails, HandoverDetails, ImporterOperation, importerStockApi } from './importerStockApi'
+import { ShipmentItem } from './shipmentsApi'
 
 vi.mock('./importerStockApi', () => ({ importerStockApi: { circulate: vi.fn(), circulateByKey: vi.fn(), handOver: vi.fn(), handOverByKey: vi.fn() } }))
 const api = vi.mocked(importerStockApi)
@@ -148,5 +149,227 @@ describe('stepAction: запрос; кому уйдут коды', () => {
       await expect(stepAction(bill(rows), step).run()).rejects.toMatchObject({ status })
       expect(byKey).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('список импортёра «Где товар»', () => {
+  // Время — местное (без Z): дни считаются по местному календарю. «Сейчас» — утро 22 декабря 2026.
+  const on = (day: number, time = '10:00') => `2026-12-${day}T${time}:00`
+  const NOW = new Date(2026, 11, 22, 9)
+  // Строка накладной — 50 кодов; без status — решение как у всей накладной.
+  const line = (sourceRow: number, extra: Partial<ShipmentItem> = {}): ShipmentItem =>
+    ({ fileId: 5, fileName: 'зима.xlsx', sourceRow, name: `Товар ${sourceRow}`, article: `A-${sourceRow}`, sizes: '36-1', count: 50, ...extra })
+  // Накладная от 10 декабря, решена 11-го; строк — сколько их в progress (не меньше одной).
+  const own = (progress: BillProgress[] | null, extra: Partial<SteppedBill> = {}): SteppedBill => {
+    const items = extra.items ?? (progress?.length ? progress : [part(1)]).map((row) => line(row.sourceRow))
+    return { ...bill(progress), createdAt: on(10), decidedAt: on(11), items, codeCount: 50 * items.length, ...extra }
+  }
+  const sent = (day = 22) => own(null, { status: 'sent', createdAt: on(day), decidedAt: null })
+  const gone = (sourceRow: number) => line(sourceRow, { status: 'rejected', note: 'Потерялась' })
+
+  describe('billAt и billPlace: коды по местам, группа — по самому отставшему шагу', () => {
+    const NONE = { take: 0, circulate: 0, handover: 0, waiting: 0, client: 0 }
+    it.each<[string, SteppedBill, Partial<typeof NONE>, BillPlace]>([
+      ['ждёт приёмки — все коды накладной', sent(), { take: 50 }, 'take'],
+      ['коды во всех местах сразу', own([part(1, { accepted: 1, circulated: 2 }), part(2, { clientWaiting: 3, handed: 4 }), part(3, { accepted: 10, handed: 20 })]), { circulate: 11, handover: 2, waiting: 3, client: 24 }, 'circulate'],
+      ['всё введено, часть уже ушла', own([part(1, { circulated: 2, clientWaiting: 3, handed: 4 })]), { handover: 2, waiting: 3, client: 4 }, 'handover'],
+      ['часть ждёт клиента, часть у него', own([part(1, { clientWaiting: 3 }), part(2, { handed: 4 })]), { waiting: 3, client: 4 }, 'waiting'],
+      ['всё у клиента', own([part(1, { handed: 50 })]), { client: 50 }, 'client'],
+      ['принята, где коды — не известно (старый сервер)', own(null), {}, 'client'],
+      ['отклонена — кодов нет нигде, что бы ни пришло в progress', own([part(1, { accepted: 50 })], { status: 'rejected' }), {}, 'rejected'],
+      ['ждёт приёмки, а в progress что-то есть — только «Едет к вам»', own([part(1, { handed: 7 })], { status: 'sent' }), { take: 50 }, 'take'],
+    ])('%s', (_, one, codes, place) => {
+      expect(billAt(one)).toEqual({ ...NONE, ...codes })
+      expect(billPlace(one)).toBe(place)
+    })
+  })
+
+  describe('billStep: «На этом шаге»', () => {
+    const missing = (codes: number, boxes?: string[]) => line(1, { status: 'accepted', missing: codes, missingBoxes: boxes })
+    const accepted = (rows: number) => Array.from({ length: rows }, (_, index) => part(index + 1, { accepted: 50 }))
+
+    // since — с какого дня накладная на этом месте.
+    it.each<[string, (since: number) => SteppedBill, string]>([
+      ['take', sent, 'ждёт приёмки'],
+      ['circulate', (since) => own(accepted(1), { decidedAt: on(since) }), 'принято полностью'],
+      ['handover', (since) => own([part(1, { circulated: 50, circulatedSince: on(since) })]), 'ИП Сёмин'],
+      ['waiting', (since) => own([part(1, { clientWaiting: 50, waitingSince: on(since) })]), 'ИП Сёмин'],
+    ])('%s: дни — по календарю, от трёх — заметно', (_, at, note) => {
+      expect([22, 21, 20, 19, 12].map((since) => billStep(at(since), NOW))).toEqual([
+        { days: 0, slow: false, note }, { days: 1, slow: false, note }, { days: 2, slow: false, note }, { days: 3, slow: true, note }, { days: 10, slow: true, note },
+      ])
+    })
+
+    it.each<[string, SteppedBill, string, 'error'?]>([
+      ['введена часть строк', own([...accepted(2), part(3, { circulated: 50 }), part(4, { clientWaiting: 50 }), part(5, { handed: 50 })]), 'не в обороте 2 строки из 5'],
+      ['введена часть кодов каждой строки', own([part(1, { accepted: 10, circulated: 40 })]), 'принято полностью'],
+      ['не приехала коробка', own([part(1, { accepted: 40 })], { items: [missing(10, ['15271-001'])] }), 'не приехала 1 коробка', 'error'],
+      ['коды коробок не известны', own([part(1, { accepted: 45 })], { items: [missing(5)] }), 'не приехало 5 кодов', 'error'],
+      ['недостача важнее не введённых строк', own([part(1, { accepted: 45 }), part(2, { circulated: 50 })], { items: [missing(5), line(2)] }), 'не приехало 5 кодов', 'error'],
+      ['строка не приехала целиком', own(accepted(1), { items: [line(1), gone(2)] }), 'не приехала 1 строка', 'error'],
+      ['две строки', own(accepted(1), { items: [line(1), gone(2), gone(3)] }), 'не приехали 2 строки', 'error'],
+      ['пять строк', own(accepted(1), { items: [line(1), ...[2, 3, 4, 5, 6].map(gone)] }), 'не приехало 5 строк', 'error'],
+      ['строка целиком и коробка', own([part(1, { accepted: 40 })], { items: [missing(10, ['15271-001']), gone(2)] }), 'не приехала 1 строка · не приехала 1 коробка', 'error'],
+      ['возврат клиента важнее недостачи', own([part(1, { accepted: 40 }), part(2, { circulated: 50, returned: back() })], { items: [missing(10), line(2), gone(3)] }), 'вернул клиент: 1 строка', 'error'],
+    ])('ввод в оборот: %s', (_, one, note, tone) => {
+      expect(billPlace(one)).toBe('circulate')
+      expect(billStep(one, NOW)).toEqual({ days: 11, slow: true, note, tone })
+    })
+
+    it.each<[string, SteppedBill, ReturnType<typeof billStep>]>([
+      ['самый ранний ввод; клиенты — без повторов, строки без ожидающих передачи кодов не в счёт',
+        own([part(1, { circulated: 5, circulatedSince: on(21) }), part(2, { circulated: 5, circulatedSince: on(20), clientName: 'Ким' }), part(3, { circulated: 5 }), part(4, { handed: 5, circulatedSince: on(12), clientName: 'Ли' })]),
+        { days: 2, slow: false, note: 'ИП Сёмин, Ким' }],
+      ['клиент не указан, даты нет', own([part(1, { circulated: 5, clientName: '' })]), { days: null, slow: false, note: 'клиент не указан' }],
+      ['клиент тот же, что в столбце «Клиент», — имя не повторяется', own([part(1, { circulated: 5, circulatedSince: on(21) })], { clientName: 'ИП Сёмин' }), { days: 1, slow: false, note: 'ждёт передачи' }],
+      ['в столбце клиентов больше — имя остаётся', own([part(1, { circulated: 5, circulatedSince: on(21) })], { clientName: 'ИП Сёмин, Ким' }), { days: 1, slow: false, note: 'ИП Сёмин' }],
+      ['вернул клиент — с даты возврата, а не ввода', own([part(1, { circulated: 5, circulatedSince: on(12), returned: back({ at: on(21) }) })]), { days: 1, slow: false, note: 'вернул клиент: 1 строка', tone: 'error' }],
+      ['вернул одну строку, другая ждёт дольше', own([part(1, { circulated: 5, circulatedSince: on(12), returned: back({ at: on(21) }) }), part(2, { circulated: 5, circulatedSince: on(18) })]),
+        { days: 4, slow: true, note: 'вернул клиент: 1 строка', tone: 'error' }],
+    ])('передача клиенту: %s', (_, one, step) => {
+      expect(billPlace(one)).toBe('handover')
+      expect(billStep(one, NOW)).toEqual(step)
+    })
+
+    it.each<[string, SteppedBill, ReturnType<typeof billStep>]>([
+      ['самая ранняя накладная; кому ушло — recipient, каждое имя один раз',
+        own([part(1, { clientWaiting: 5, waitingSince: on(20), recipient: 'Ким, Ли' }), part(2, { clientWaiting: 5, waitingSince: on(18), recipient: 'Ли' }), part(3, { handed: 5, recipient: 'Пак' })]), { days: 4, slow: true, note: 'Ким, Ли' }],
+      ['получатель не известен — клиент заказа', own([part(1, { clientWaiting: 5, waitingSince: on(22), recipient: '' })]), { days: 0, slow: false, note: 'ИП Сёмин' }],
+      ['не известен никто', own([part(1, { clientWaiting: 5, clientName: '' })]), { days: null, slow: false, note: 'клиент ещё не принял' }],
+      ['ушло клиенту из столбца «Клиент» — имя не повторяется', own([part(1, { clientWaiting: 5, waitingSince: on(22), recipient: 'ИП Сёмин' })], { clientName: 'ИП Сёмин' }), { days: 0, slow: false, note: 'клиент ещё не принял' }],
+      ['ушло другому — имя остаётся', own([part(1, { clientWaiting: 5, waitingSince: on(22), recipient: 'Ким' })], { clientName: 'ИП Сёмин' }), { days: 0, slow: false, note: 'Ким' }],
+    ])('ждёт клиента: %s', (_, one, step) => {
+      expect(billPlace(one)).toBe('waiting')
+      expect(billStep(one, NOW)).toEqual(step)
+    })
+
+    it.each<[string, SteppedBill, string, 'error'?]>([
+      ['у клиента — самая поздняя дата', own([part(1, { handed: 5, handedAt: on(18), recipient: 'Ким' }), part(2, { handed: 5, handedAt: on(20), recipient: 'Ким' })]), 'Ким · передано 20.12'],
+      ['у клиента, даты нет', own([part(1, { handed: 5 })]), 'ИП Сёмин · передано'],
+      ['у клиента, имени и даты нет', own([part(1, { handed: 5, clientName: '' })]), 'передано'],
+      ['у клиентов из столбца «Клиент» (порядок другой) — без имён', own([part(1, { handed: 5, handedAt: on(20) }), part(2, { handed: 5, clientName: 'Ким' })], { clientName: 'Ким, ИП Сёмин' }), 'передано 20.12'],
+      ['принята, где коды — не известно', own(null), 'принято'],
+      ['отклонена — причина без кавычек, как у логиста', own(null, { status: 'rejected', note: ' Брак ' }), 'Брак', 'error'],
+      ['отклонила система', own(null, { status: 'rejected', note: 'Импортёр удалён', rejectedBySystem: true }), 'Импортёр удалён', 'error'],
+      ['отклонена без причины', own(null, { status: 'rejected', note: ' ' }), 'отклонено', 'error'],
+    ])('дней нет: %s', (_, one, note, tone) => {
+      expect(billStep(one, NOW)).toEqual({ days: null, slow: false, note, tone })
+    })
+  })
+
+  describe('billStrip: полоса', () => {
+    const at = { circulate: (codes: number) => own([part(1, { accepted: codes })]), handover: (codes: number) => own([part(1, { circulated: codes })]),
+      waiting: (since: number) => own([part(1, { clientWaiting: 1, waitingSince: on(since) })]), client: () => own([part(1, { handed: 1 })]) }
+    const times = (count: number, one: () => SteppedBill) => Array.from({ length: count }, one)
+
+    it('накладных нет — пять пустых мест, «Отклонено» среди них нет; отклонённые и принятые без progress полосу не меняют', () => {
+      const empty = ['take', 'circulate', 'handover', 'waiting', 'client'].map((place) => ({ place, codes: 0, unit: 'кодов', count: 0, sub: 'нет накладных', mine: false, tone: undefined }))
+      expect(billStrip([], NOW)).toMatchObject(empty)
+      expect(billStrip([own(null, { status: 'rejected' }), own(null)], NOW)).toMatchObject(empty)
+      expect(billStrip([], NOW).map((one) => one.title)).toEqual(['Едет к вам', 'У вас, не в обороте', 'У вас, в обороте', 'Ждёт клиента', 'У клиента'])
+    })
+
+    it.each<[number, string[]]>([
+      [1, ['1 накладная ждёт приёмки', '1 накладная · введите в оборот', '1 накладная · передайте клиенту', '1 накладная', '1 накладная передана полностью']],
+      [2, ['2 накладные ждут приёмки', '2 накладные · введите в оборот', '2 накладные · передайте клиенту', '2 накладные', '2 накладные переданы полностью']],
+      [5, ['5 накладных ждут приёмки', '5 накладных · введите в оборот', '5 накладных · передайте клиенту', '5 накладных', '5 накладных переданы полностью']],
+    ])('подписи: накладных %s', (count, subs) => {
+      const strip = billStrip([...times(count, sent), ...times(count, () => at.circulate(1)), ...times(count, () => at.handover(1)), ...times(count, () => at.waiting(20)), ...times(count, at.client)], NOW)
+      expect(strip.map((one) => one.sub)).toEqual(subs)
+      expect(strip.map((one) => [one.count, one.mine, one.tone])).toEqual([[count, true, undefined], [count, true, undefined], [count, true, undefined], [count, false, undefined], [count, false, undefined]])
+    })
+
+    it('коды — по всем накладным, а число накладных — по группам; группы нет — «в N накладных», не жёлтая', () => {
+      // Обе накладные — на шаге «Введите в оборот», но их коды есть и дальше.
+      const strip = billStrip([own([part(1, { accepted: 1, circulated: 2, clientWaiting: 3 })]), own([part(1, { accepted: 20, circulated: 1 })])], NOW)
+      expect(strip.map(({ codes, unit, count, sub, mine }) => [codes, unit, count, sub, mine])).toEqual([
+        [0, 'кодов', 0, 'нет накладных', false], [21, 'код', 2, '2 накладные · введите в оборот', true], [3, 'кода', 0, 'в 2 накладных', false], [3, 'кода', 0, 'в 1 накладной', false], [0, 'кодов', 0, 'нет накладных', false],
+      ])
+    })
+
+    it.each<[string, SteppedBill[], string, 'warn' | undefined]>([
+      ['2 дня — без срока', [at.waiting(20)], '1 накладная', undefined],
+      ['3 дня', [at.waiting(19)], '1 накладная · не принята 3 дня', 'warn'],
+      ['несколько — по самой долгой', [at.waiting(21), at.waiting(17)], '2 накладные · не приняты 5 дней', 'warn'],
+      ['долго ждут коды накладной другой группы — без срока', [own([part(1, { accepted: 1, clientWaiting: 1, waitingSince: on(12) })])], 'в 1 накладной', undefined],
+    ])('ждёт клиента: %s', (_, bills, sub, tone) => {
+      expect(billStrip(bills, NOW)[3]).toMatchObject({ place: 'waiting', sub, tone, mine: false })
+    })
+  })
+
+  describe('billRows: строки раскрытой накладной', () => {
+    const label = (name: string, count: number, note = '', tone: 'ok' | 'warn' | 'error' = 'ok') => ({ label: name, tone, count, note })
+    const taken = on(11)
+    it.each<[string, SteppedBill, { codes: number; parts: ReturnType<typeof label>[]; since: string | null }]>([
+      ['ждёт приёмки — с даты накладной', sent(20), { codes: 50, parts: [label('Ждёт приёмки', 50, '', 'warn')], since: on(20) }],
+      ['не введена — с даты приёмки', own([part(1, { accepted: 50 })]), { codes: 50, parts: [label('У вас, не в обороте', 50)], since: taken }],
+      ['своя дата решения строки важнее', own([part(1, { accepted: 50 })], { items: [line(1, { status: 'accepted', decidedAt: on(13) })] }), { codes: 50, parts: [label('У вас, не в обороте', 50)], since: on(13) }],
+      ['приехало не всё', own([part(1, { accepted: 45 })], { items: [line(1, { status: 'accepted', missing: 5 })] }), { codes: 45, parts: [label('У вас, не в обороте', 45, 'не приехало 5 кодов')], since: taken }],
+      ['во всех местах — по порядку цепочки; дата — первого из них', own([part(1, { accepted: 1, circulated: 2, clientWaiting: 3, handed: 4, recipient: 'Ким', circulatedSince: on(12), waitingSince: on(13), handedAt: on(14) })]),
+        { codes: 10, parts: [label('У вас, не в обороте', 1), label('У вас, в обороте', 2, 'ИП Сёмин'), label('Ждёт клиента', 3, 'Ким'), label('У клиента', 4, 'Ким')], since: taken }],
+      ['введена, часть у клиента', own([part(1, { circulated: 20, handed: 30, circulatedAt: on(16), circulatedSince: on(12), handedAt: on(14) })]),
+        { codes: 50, parts: [label('У вас, в обороте', 20, 'ИП Сёмин'), label('У клиента', 30, 'ИП Сёмин')], since: on(12) }],
+      ['ждёт клиента', own([part(1, { clientWaiting: 50, waitingSince: on(13) })]), { codes: 50, parts: [label('Ждёт клиента', 50, 'ИП Сёмин')], since: on(13) }],
+      ['у клиента, даты нет', own([part(1, { handed: 50 })]), { codes: 50, parts: [label('У клиента', 50, 'ИП Сёмин')], since: null }],
+      ['вернул клиент — с даты возврата', own([part(1, { circulated: 10, handed: 40, circulatedSince: on(12), returned: back({ at: on(15) }) })]),
+        { codes: 50, parts: [label('Вернул клиент', 10, 'у вас, в обороте · Брак', 'error'), label('У клиента', 40, 'ИП Сёмин')], since: on(15) }],
+      ['вернул без причины', own([part(1, { circulated: 10, returned: back({ note: ' ' }) })]), { codes: 10, parts: [label('Вернул клиент', 10, 'у вас, в обороте', 'error')], since: null }],
+      ['отклонена — причина строки', own(null, { status: 'rejected', items: [line(1, { status: 'rejected', note: ' Брак ', decidedAt: on(12) })] }), { codes: 50, parts: [label('Отклонено', 50, 'Брак', 'error')], since: on(12) }],
+      ['отклонена вся — причина накладной', own(null, { status: 'rejected', note: 'Не тот рейс' }), { codes: 50, parts: [label('Отклонено', 50, 'Не тот рейс', 'error')], since: taken }],
+      ['отклонённая строка принятой накладной — не приехала целиком', own([], { items: [gone(1)] }), { codes: 50, parts: [label('Не приехало', 50, 'Потерялась', 'error')], since: taken }],
+      ['принята, где коды — не известно', own(null), { codes: 0, parts: [], since: null }],
+    ])('%s', (_, one, expected) => {
+      const { codes, parts, since } = billRows(one)[0]
+      expect({ codes, parts, since }).toEqual(expected)
+    })
+
+    it('по порядку позиций накладной; коды — своей строки своего заказа', () => {
+      const rows = billRows(own([part(1, { accepted: 1 }), { ...part(1, { handed: 2 }), fileId: 6 }, part(3, { circulated: 3 })], { items: [line(3), line(1, { fileId: 6, article: 'B-1', name: 'Кеды', sizes: '40-2' }), line(1)] }))
+      expect(rows.map(({ article, name, sizes, codes, parts }) => [article, name, sizes, codes, parts[0].label])).toEqual([
+        ['A-3', 'Товар 3', '36-1', 3, 'У вас, в обороте'], ['B-1', 'Кеды', '40-2', 2, 'У клиента'], ['A-1', 'Товар 1', '36-1', 1, 'У вас, не в обороте'],
+      ])
+    })
+  })
+
+  describe('billPath: путь накладной', () => {
+    it('все шаги принятой по порядку: числа — строк; «Ждёт клиента» — самая ранняя дата, остальные — самая поздняя', () => {
+      const items = [line(1, { status: 'accepted', decidedAt: on(11) }), line(2, { status: 'accepted', decidedAt: on(12) }), ...[3, 4, 5].map((row) => line(row)), line(6, { status: 'rejected', decidedAt: on(13) })]
+      expect(billPath(own([
+        part(1, { accepted: 50 }), part(2, { circulated: 50, circulatedAt: on(14), returned: back({ at: on(19) }) }),
+        part(3, { clientWaiting: 50, circulatedAt: on(16), waitingSince: on(18) }), part(4, { clientWaiting: 20, handed: 30, circulatedAt: on(15), waitingSince: on(17), handedAt: on(20) }),
+        part(5, { handed: 50, circulatedAt: on(14), handedAt: on(21) }),
+      ], { items }))).toEqual([
+        { label: 'Принято вами: 5', at: on(12) },
+        { label: 'Не приехало: 1', at: on(13), tone: 'error' },
+        { label: 'Введено в оборот: 4', at: on(16) },
+        { label: 'Ждёт клиента: 2', at: on(17) },
+        { label: 'Клиент вернул: 1', at: on(19), tone: 'error' },
+        { label: 'У клиента: 2', at: on(21) },
+      ])
+    })
+
+    it.each<[string, SteppedBill, ReturnType<typeof billPath>]>([
+      ['ждёт приёмки', own(null, { status: 'sent', decidedAt: null, items: [line(1), line(2)] }), [{ label: 'Ждёт приёмки: 2', at: on(10), tone: 'warn' }]],
+      ['приняты все строки — без числа', own(null, { items: [line(1), line(2)] }), [{ label: 'Принято вами', at: on(11) }]],
+      ['даты шага нет — null', own([part(1, { circulated: 50 })], { decidedAt: null }), [{ label: 'Принято вами', at: null }, { label: 'Введено в оборот: 1', at: null }]],
+      ['отклонена импортёром', own(null, { status: 'rejected', items: [line(1), line(2)] }), [{ label: 'Отклонено вами: 2', at: on(11), tone: 'error' }]],
+      ['отклонила система', own(null, { status: 'rejected', rejectedBySystem: true }), [{ label: 'Отклонено: 1', at: on(11), tone: 'error' }]],
+      ['отклонила система — признак у строки', own(null, { status: 'rejected', items: [line(1, { status: 'rejected', bySystem: true })] }), [{ label: 'Отклонено: 1', at: on(11), tone: 'error' }]],
+    ])('%s', (_, one, steps) => {
+      expect(billPath(one)).toEqual(steps)
+    })
+  })
+
+  it.each<[string, string, boolean]>([
+    ['пусто — все', ' ', true], ['отправитель, «е» вместо «ё»', 'семен', true], ['номер со знаком', '№ 30', true], ['номер', '30', true], ['файл', 'ЗИМА', true], ['артикул второй строки', 'b-77', true],
+    ['другой номер', '№ 31', false], ['название товара — не ищется', 'Товар', false],
+  ])('billMatches: %s', (_, query, found) => {
+    expect(billMatches({ ...own(null, { items: [line(1), line(2, { article: 'B-77' })] }), who: 'Семён Карго' }, query)).toBe(found)
+  })
+
+  it('billMatches: клиенты накладной ищутся, когда переданы (импортёр); без них — нет', () => {
+    const one = { ...own(null), who: 'Семён Карго' }
+    expect([billMatches(one, 'алтын', 'ТОО Алтын, Ким'), billMatches(one, ' КИМ ', 'ТОО Алтын, Ким'), billMatches(one, 'семен', 'Ким'), billMatches(one, 'ли', 'Ким'), billMatches(one, 'ким')])
+      .toEqual([true, true, true, false, false])
   })
 })

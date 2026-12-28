@@ -16,7 +16,8 @@ describe('router: приёмка', () => {
     expect(paths.acceptance()).toBe('/marking/acceptance')
     expect(paths.acceptance({ status: 'sent' })).toBe('/marking/acceptance?status=sent')
     expect(paths.importerShipments()).toBe('/marking/importer-shipments')
-    expect(paths.importerShipments({ status: 'sent' })).toBe('/marking/importer-shipments?status=sent')
+    expect(paths.importerShipments({ id: 5, place: 'take', q: '7', page: 2 })).toBe('/marking/importer-shipments?id=5&place=take&q=7&page=2')
+    expect(paths.importerShipments({ place: '', page: 1 })).toBe('/marking/importer-shipments')
   })
 
   it('разбор; старые страницы логиста — неизвестные адреса', () => {

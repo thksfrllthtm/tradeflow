@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react'
 //   /data-updates            — обновление данных: номенклатура, перечень РК, антидемпинг, СУР, ТРОИС (только администратор)
 //   /marking[/id]            — маркировки: Excel поставщика → таблица для m-ark.asia: файлы или файл (клиенту свои, администратору все); у списка ?scope= — чьи заказы, ?step= — плашка «Ваш ход», ?place= — место в полосе «Где товар» логиста, ?q= и ?page= — поиск и страница
 //   /marking/acceptance      — «Приёмка» клиента: накладные от импортёра; ?id= — подробности, ?status= — вкладка, ?q= и ?page= — поиск и страница; логисту — только подробности накладной клиента (?id=), без него — /marking
-//   /marking/importer-shipments — «Приёмка» импортёра: накладные от логистики; ?id= — подробности, ?status= — вкладка, ?q= и ?page= — поиск и страница (только импортёр)
+//   /marking/importer-shipments — «Приёмка» импортёра: накладные от логистики; ?id= — подробности, ?place= — место в полосе «Где товар» (?status= — только у клиента), ?q= и ?page= — поиск и страница (только импортёр)
 //   /ceramics[/base]         — подбор наименования и цены керамики (отдельно от смет)
 //   /util-fee                — калькулятор утильсбора
 //   /export-check            — сверка инвойса с экспортной декларацией КНР
@@ -46,15 +46,16 @@ type Route =
   | { page: 'login' }
   | { page: 'register' }
 
-// accepted — вкладка клиента, circulate, handover и done — импортёра. q — поиск, page — страница списка.
-type TransfersQuery = { id?: number; status?: 'sent' | 'rejected' | 'accepted' | 'circulate' | 'handover' | 'done'; q?: string; page?: number }
+// status — плашка клиента, place — место в полосе «Где товар» импортёра. q — поиск, page — страница списка.
+type TransfersQuery = { id?: number; status?: 'sent' | 'rejected' | 'accepted'; place?: string; q?: string; page?: number }
 
-// Адрес «Приёмки» со строкой запроса: ?id= — открыта эта накладная, ?status= — вкладка, ?q= и ?page= — поиск и страница
-// списка (первая страница в адрес не пишется).
-function transfersPath(path: string, { id, status, q, page }: TransfersQuery) {
+// Адрес «Приёмки» со строкой запроса: ?id= — открыта эта накладная, ?status= — плашка клиента, ?place= — место импортёра, ?q= и
+// ?page= — поиск и страница списка (первая страница в адрес не пишется).
+function transfersPath(path: string, { id, status, place, q, page }: TransfersQuery) {
   const query = new URLSearchParams()
   if (id) query.set('id', String(id))
   if (status) query.set('status', status)
+  if (place) query.set('place', place)
   if (q) query.set('q', q)
   if (page && page > 1) query.set('page', String(page))
   const text = query.toString()

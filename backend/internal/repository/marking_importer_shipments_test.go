@@ -1246,6 +1246,7 @@ func progressLine(file int64, row int, counts [4]int, client string, accepts boo
 // списка не перемешиваются. До приёмки клиентом — clientWaiting, после — handed; отказ клиента — снова в обороте, причина
 // только у накладной с кодами в обороте, после повторной передачи её нет. Клиента нет — ""/false (не создатель), без
 // входа, отключён или уже не клиент — имя/false, коды сразу у клиента. В накладной по id и по ключу (логисту) Progress — nil.
+// ClientName накладной — клиенты заказов её состава, при любом статусе.
 func TestMarkingImporterShipmentsProgress(t *testing.T) {
 	f := newShipmentsFixture(t)
 	repo, ctx := f.repo, f.ctx
@@ -1325,12 +1326,29 @@ func TestMarkingImporterShipmentsProgress(t *testing.T) {
 		t.Errorf("другой импортёр: %v", got)
 	}
 
+	// ClientName — клиенты заказов состава без повторов: известны и до приёмки, и у отклонённой, и в накладной по ключу.
+	mixed := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 7, 1), item(b.ID, 6, 1))
+	list, err := repo.MarkingImporterShipments(ctx, importer.ID)
+	must(err)
+	clients := map[int64]string{}
+	for _, s := range list {
+		clients[s.ID] = s.ClientName
+	}
+	both := []string{"Клиент Алия, " + unnamed.Email, unnamed.Email + ", Клиент Алия"}
+	if clients[first] != "Клиент Алия" || clients[sent] != "Клиент Алия" || clients[rejected] != "Клиент Алия" || clients[part] != unnamed.Email ||
+		!slices.Contains(both, clients[mixed]) || byKey.ClientName != "Клиент Алия" {
+		t.Errorf("клиенты накладных: %v, по ключу %q", clients, byKey.ClientName)
+	}
+
 	for name, tc := range map[string]struct {
 		client int64
 		shown  string
 	}{"без клиента": {0, ""}, "без входа": {noEmail.ID, "Без входа"}, "отключён": {disabled.ID, "Отключённый"}, "не клиент": {moved.ID, "Инвойсер"}} {
 		o := f.clientOrder(supplier.ID, tc.client, cargo.ID, importer2.ID, map[int]int{5: 1})
 		id := f.toImporter(o.ID, 5)[0]
+		if got := f.importerShipment(id).ClientName; got != tc.shown {
+			t.Errorf("%s: клиент накладной %q", name, got)
+		}
 		for _, counts := range [][4]int{{0, 1}, {0, 0, 0, 1}} {
 			if got, want := f.progress(importer2.ID)[id], []string{progressLine(o.ID, 5, counts, tc.shown, false)}; !slices.Equal(got, want) {
 				t.Errorf("%s: %v, ждали %v", name, got, want)
@@ -1340,6 +1358,87 @@ func TestMarkingImporterShipmentsProgress(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Даты в Progress — по кодам строки в этой накладной: CirculatedAt — последний ввод в оборот, CirculatedSince — самый ранний
+// среди ещё не переданных, WaitingSince — самая ранняя накладная, ждущая клиента, HandedAt — когда клиент принял, а без
+// накладной — сама передача. У другой накладной той же строки дат нет.
+func TestMarkingImporterShipmentsProgressDates(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	client, cargo, importer := f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo), f.user("importer", "", RoleImporter)
+	a, b := f.order(client.ID, true, map[int]int{5: 8}), f.order(client.ID, true, map[int]int{5: 3}) // у b клиент не указан
+	f.setClient(a.ID, client.ID)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond) // часы Windows идут шагами: следующее — позже
+	}
+	must(repo.AcceptMarkingShipment(ctx, f.ship(client.ID, cargo.ID, item(a.ID, 5, 8), item(b.ID, 5, 3)), cargo.ID))
+	accept := func(items ...MarkingShipmentItem) int64 {
+		t.Helper()
+		id := f.shipImporter(cargo.ID, importer.ID, items...)
+		must(repo.AcceptMarkingImporterShipment(ctx, id, importer.ID, 0, nil, ""))
+		return id
+	}
+	first, second, other := accept(item(a.ID, 5, 6)), accept(item(a.ID, 5, 2)), accept(item(b.ID, 5, 3))
+	// operate — шаг kind с count кодами накладной bill: когда сделан и id операции.
+	operate := func(kind string, bill, file int64, count int) (*time.Time, int64) {
+		t.Helper()
+		id, err := repo.CreateMarkingImporterOperation(ctx, importer.ID, kind, bill, "", []MarkingShipmentItem{item(file, 5, count)}, nil, nil)
+		must(err)
+		operation, err := repo.MarkingImporterOperation(ctx, id)
+		must(err)
+		return &operation.CreatedAt, id
+	}
+	// counts — принят, в обороте, ждёт клиента, у клиента; dates — CirculatedAt, CirculatedSince, WaitingSince, HandedAt.
+	check := func(name string, bill int64, counts [4]int, dates [4]*time.Time) {
+		t.Helper()
+		list, err := repo.MarkingImporterShipments(ctx, importer.ID)
+		must(err)
+		i := slices.IndexFunc(list, func(s MarkingImporterShipment) bool { return s.ID == bill })
+		if i < 0 || len(list[i].Progress) != 1 {
+			t.Fatalf("%s: накладная %d: %+v", name, bill, list)
+		}
+		p := list[i].Progress[0]
+		if got := [4]int{p.Accepted, p.Circulated, p.ClientWaiting, p.Handed}; got != counts {
+			t.Errorf("%s: числа %v, ждали %v", name, got, counts)
+		}
+		for j, got := range [4]*time.Time{p.CirculatedAt, p.CirculatedSince, p.WaitingSince, p.HandedAt} {
+			if want := dates[j]; (got == nil) != (want == nil) || got != nil && !got.Equal(*want) {
+				t.Errorf("%s: %s %v, ждали %v", name, [4]string{"circulatedAt", "circulatedSince", "waitingSince", "handedAt"}[j], got, want)
+			}
+		}
+	}
+
+	check("принята", first, [4]int{6}, [4]*time.Time{})
+	early, _ := operate(MarkingOperationCirculate, first, a.ID, 2)
+	check("в обороте часть", first, [4]int{4, 2}, [4]*time.Time{early, early})
+	late, _ := operate(MarkingOperationCirculate, first, a.ID, 3)
+	check("в обороте ещё", first, [4]int{1, 5}, [4]*time.Time{late, early})
+
+	_, op := operate(MarkingOperationHandover, first, a.ID, 2) // уходят введённые раньше: ждут передачи поздние
+	waybill := f.clientShipments(op)[0]
+	check("ждёт клиента", first, [4]int{1, 3, 2}, [4]*time.Time{late, late, &waybill.CreatedAt})
+	_, op = operate(MarkingOperationHandover, first, a.ID, 1)
+	next := f.clientShipments(op)[0]
+	check("ждут две накладные", first, [4]int{1, 2, 3}, [4]*time.Time{late, late, &waybill.CreatedAt})
+	must(repo.AcceptMarkingClientShipment(ctx, waybill.ID, client.ID, 0, nil, ""))
+	handed := f.clientShipment(waybill.ID).DecidedAt
+	check("клиент принял первую", first, [4]int{1, 2, 1, 2}, [4]*time.Time{late, late, &next.CreatedAt, handed})
+	must(repo.RejectMarkingClientShipment(ctx, next.ID, client.ID, 0, "не то"))
+	check("клиент отказал во второй", first, [4]int{1, 3, 0, 2}, [4]*time.Time{late, late, nil, handed})
+	check("другая накладная строки", second, [4]int{2}, [4]*time.Time{})
+
+	// Клиента нет — накладной нет, коды сразу у клиента: дата — сама передача.
+	circulated, _ := operate(MarkingOperationCirculate, other, b.ID, 3)
+	at, op := operate(MarkingOperationHandover, other, b.ID, 2)
+	if got := f.clientShipments(op); len(got) != 0 {
+		t.Fatalf("накладные без клиента: %+v", got)
+	}
+	check("без накладной", other, [4]int{0, 1, 0, 2}, [4]*time.Time{circulated, circulated, nil, at})
 }
 
 // Recipient в списке импортёра — кому по накладным ушли коды строки: клиент заказа или покупатель вместо него, через «, » без
