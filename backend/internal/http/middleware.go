@@ -35,7 +35,8 @@ func (s *Server) requireUser(c *gin.Context) {
 // Импортер: вход, «Маркировки», чат справки на главной (фото его вопросов — тоже) и группа «Коды ТН ВЭД» (номенклатура
 // с антидемпингом и СУР, база решений, справочник товаров, ТРОИС); права внутри — как у бухгалтера: админские
 // действия закрывает requireAdmin, подбор по сметам — requireEstimates; разделы, открытые импортёру администратором,
-// добавляют свои префиксы (sectionRoutes). Клиент: только вход и «Маркировки». Логист (карго): вход, экран заказов
+// добавляют свои префиксы (sectionRoutes). Клиент: только вход и «Маркировки» (список импортёров — выбрать импортёра
+// заказа — открыт и ему). Логист (карго): вход, экран заказов
 // «Маркировок» (только чтение своих строк: cargoMarkingRoutes в requireMarking), передачи от клиентов (приёмка по
 // строкам, накладная) и отправка импортёру с экрана заказа (склад логиста cargo-stock, список импортёров, отправка и
 // передача по ключу; список передач импортёру — только импортёру; склада клиента нет). Поставщик: вход и «Маркировки»
@@ -143,7 +144,7 @@ func (s *Server) requireMarking(c *gin.Context) {
 // (markingSentChange; the service lets only the opened rows through). An
 // importer works with another user's order only while it is assigned to him and sent for moderation, but neither
 // deletes it nor changes its sheet (403); assigned but returned to the client — reads only (changes 409); assigned but never
-// sent (a supplier chose him on upload) — not visible yet, 404. Another importer's own order and any order sent for moderation the importer
+// sent (a supplier or a client chose him on upload) — not visible yet, 404. Another importer's own order and any order sent for moderation the importer
 // only reads: changes answer 403 (taken by another importer, or free — take it first); so does any other order whose codes the
 // importer accepted from cargo (marking.Service.ImporterHolds). Any other file (or one without
 // an uploader) answers 404 like a missing one. The client of an order uploaded by staff who holds its codes

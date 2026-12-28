@@ -327,9 +327,9 @@ func TestMarkingStaffOrder(t *testing.T) {
 		t.Errorf("импортеру: создал %q, возвращён %v", file.CreatedBy, file.ReturnedAt)
 	}
 	repo.files[id].ReturnedAt = nil
-	for _, sent := range []int{0, 3} { // отправлен сотрудником на модерацию — клиенту всё равно не «свободен»
+	for _, sent := range []int{0, 3} { // отправлен сотрудником на модерацию — клиенту всё равно не «свободен»; импортёр виден, как в списке
 		repo.files[id].SentCount = sent
-		if file := decodeFile(t, markingGet(client, markingPath(id)), http.StatusOK); file.Free || file.ImporterID != nil || file.ImporterName != "" {
+		if file := decodeFile(t, markingGet(client, markingPath(id)), http.StatusOK); file.Free || !sameID(file.ImporterID, new(int64(2))) || file.ImporterName != "Иван" {
 			t.Errorf("клиенту, отправлено %d: free %v, импортер %v %q", sent, file.Free, file.ImporterID, file.ImporterName)
 		}
 	}

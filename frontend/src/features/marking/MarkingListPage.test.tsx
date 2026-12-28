@@ -110,6 +110,13 @@ async function chooseClient(user: ReturnType<typeof userEvent.setup>, name = 'И
   await user.selectOptions(await within(dialog).findByLabelText('Клиент'), name)
   await user.click(createButton(dialog))
 }
+// Окно «Импортёр заказа» (клиенту: клиент заказа — он сам): выбрать импортёра и «Создать заказ».
+const importerDialog = () => screen.findByRole('dialog', { name: 'Импортёр заказа' })
+async function chooseImporter(user: ReturnType<typeof userEvent.setup>) {
+  const dialog = await importerDialog()
+  await user.selectOptions(await within(dialog).findByLabelText('Импортёр'), 'Ли Импорт')
+  await user.click(createButton(dialog))
+}
 
 describe('MarkingListPage', () => {
   describe('загрузка списка', () => {
@@ -854,7 +861,7 @@ describe('MarkingListPage', () => {
       expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
     })
 
-    it('у клиента выбран файл — заказ создаётся сразу, без окна клиента; во время загрузки кнопка недоступна и строка статуса; после — открыт новый заказ, а в списке, куда вернутся, выбранный шаг и поиск сброшены', async () => {
+    it('у клиента выбран файл — окно «Импортёр заказа» без выбора клиента, без импортёра «Создать заказ» недоступна; во время загрузки кнопка недоступна и строка статуса; после — открыт новый заказ, а в списке, куда вернутся, выбранный шаг и поиск сброшены', async () => {
       const asked = summary({ id: 14, name: 'вопросы.xlsx', createdBy: 3, rows: 2, ready: 1 })
       files.mockResolvedValue([asked, ...list()])
       const { user } = await openList({ ...admin, id: 3, role: 'client' })
@@ -864,10 +871,19 @@ describe('MarkingListPage', () => {
       const upload = excel()
       await user.upload(fileInput(), upload)
 
+      const dialog = await importerDialog()
+      expect(within(dialog).getByText('новый.xlsx')).toBeTruthy()
+      const select = await within(dialog).findByLabelText('Импортёр') as HTMLSelectElement
+      expect([...select.options].map((option) => option.textContent)).toEqual(['Выберите', 'ТОО Импорт', 'Ли Импорт'])
+      expect(within(dialog).queryByLabelText('Клиент')).toBeNull()
+      expect(createButton(dialog).disabled).toBe(true)
+      expect(createFile).not.toHaveBeenCalled()
+      await chooseImporter(user)
+
       expect(screen.queryByRole('dialog')).toBeNull()
       expect(clients).not.toHaveBeenCalled()
       expect(createFile).toHaveBeenCalledTimes(1)
-      expect(createFile).toHaveBeenCalledWith(upload, {})
+      expect(createFile).toHaveBeenCalledWith(upload, { importerId: 9 })
       expect(createFile.mock.calls[0][1]?.clientId).toBeUndefined()
       // Значение поля сброшено — тот же файл можно выбрать снова.
       expect(fileInput().value).toBe('')
@@ -926,6 +942,7 @@ describe('MarkingListPage', () => {
       let finish: (value: MarkingFile) => void = () => undefined
       createFile.mockReturnValue(new Promise((resolve) => { finish = resolve }))
       await user.upload(fileInput(), excel())
+      await chooseImporter(user)
       cleanup()
 
       await act(async () => finish({ id: 15 } as MarkingFile))

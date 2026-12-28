@@ -9,19 +9,21 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 )
 
-// Импортёр при загрузке поставщиком: без действующего импортёра — 400 до разбора файла; выбранный закрепляется за заказом,
-// виден поставщику в файле и списке, клиенту — нет. Сам импортёр видит заказ только после отправки; возвращённый —
-// только для чтения. Остальным поле не нужно и не действует.
+// Импортёр при загрузке поставщиком и клиентом: без действующего импортёра — 400 до разбора файла; выбранный закрепляется
+// за заказом, виден автору в файле и списке. Сам импортёр видит заказ только после отправки; возвращённый — только для
+// чтения. Остальным поле не нужно и не действует.
 func TestMarkingSupplierImporter(t *testing.T) {
 	str := func(s string) *string { return &s }
 	_, repo := markingServer(repository.RoleSupplier)
 	repo.users[1] = repository.User{ID: 1, Name: "Поставщик", Role: repository.RoleSupplier}
 	repo.users[6] = repository.User{ID: 6, Name: "Бывший", Role: repository.RoleImporter, DisabledAt: new(time.Now())}
 	supplier := as(repo, 1, repository.RoleSupplier)
-	for _, importer := range []*string{nil, str(""), str("abc"), str("-1"), str("900"), str("6"), str("777")} {
-		response := serveMarking(supplier, true, uploadWith(t, []byte("не excel"), "", str("900"), importer))
-		if response.Code != http.StatusBadRequest || errorField(response) != "importerId" || !strings.Contains(response.Body.String(), "Выберите импортёра") || len(repo.files) != 0 {
-			t.Errorf("importerId %v: %d %s", importer, response.Code, response.Body.String())
+	for role, author := range map[string]*Server{repository.RoleSupplier: supplier, repository.RoleClient: as(repo, orderClient, repository.RoleClient)} {
+		for _, importer := range []*string{nil, str(""), str("abc"), str("-1"), str("900"), str("6"), str("777")} {
+			response := serveMarking(author, true, uploadWith(t, []byte("не excel"), "", str("900"), importer))
+			if response.Code != http.StatusBadRequest || errorField(response) != "importerId" || !strings.Contains(response.Body.String(), "Выберите импортёра") || len(repo.files) != 0 {
+				t.Errorf("%s, importerId %v: %d %s", role, importer, response.Code, response.Body.String())
+			}
 		}
 	}
 	created := decodeFile(t, serveMarking(supplier, true, uploadWith(t, twoSheetBook(t), "Sheet1", str("900"), str("901"))), http.StatusCreated)
@@ -51,7 +53,31 @@ func TestMarkingSupplierImporter(t *testing.T) {
 	file.SentCount, file.ReturnedAt = 0, new(time.Now())
 	see("возвращён", 1, http.StatusOK, http.StatusConflict)
 
-	for role, user := range map[string]int64{repository.RoleModerator: 4, repository.RoleAdmin: 5, repository.RoleClient: 900, repository.RoleImporter: 902} {
+	// Клиент выбирает импортёра так же: заказ закреплён сразу, импортёр виден клиенту в файле и в списке, «свободен» — нет.
+	client := as(repo, orderClient, repository.RoleClient)
+	own := decodeFile(t, serveMarking(client, true, uploadWith(t, twoSheetBook(t), "Sheet1", nil, str("901"))), http.StatusCreated)
+	if !sameID(own.ImporterID, new(orderImporter)) || own.ImporterName != "Импортёр заказа" || own.Free || !sameID(repo.files[own.ID].AssigneeID, new(orderImporter)) {
+		t.Errorf("клиент создал: импортёр %v %q, free %v", own.ImporterID, own.ImporterName, own.Free)
+	}
+	repo.files[own.ID].SentCount = repo.files[own.ID].RowCount
+	if sent := decodeFile(t, markingGet(client, markingPath(own.ID)), http.StatusOK); sent.Free || !sameID(sent.ImporterID, new(orderImporter)) {
+		t.Errorf("клиент отправил: free %v, импортёр %v", sent.Free, sent.ImporterID)
+	}
+	if response := markingSend(client, http.MethodPost, markingPath(own.ID)+"/withdraw", ""); response.Code != http.StatusConflict {
+		t.Errorf("клиент возвращает на правку заказ с импортёром: %d %s", response.Code, response.Body.String())
+	}
+	// Импортёр отказался — заказ свободен, и клиент снова может вернуть его на правку.
+	if response := markingSend(importer, http.MethodPost, markingPath(own.ID)+"/release", ""); !markingDone(response) {
+		t.Errorf("импортёр отказывается от заказа клиента: %d %s", response.Code, response.Body.String())
+	}
+	if freed := decodeFile(t, markingGet(client, markingPath(own.ID)), http.StatusOK); !freed.Free || freed.ImporterID != nil {
+		t.Errorf("после отказа импортёра: free %v, импортёр %v", freed.Free, freed.ImporterID)
+	}
+	if response := markingSend(client, http.MethodPost, markingPath(own.ID)+"/withdraw", ""); !markingDone(response) {
+		t.Errorf("клиент возвращает на правку свободный заказ: %d %s", response.Code, response.Body.String())
+	}
+
+	for role, user := range map[string]int64{repository.RoleModerator: 4, repository.RoleAdmin: 5, repository.RoleImporter: 902} {
 		own := decodeFile(t, serveMarking(as(repo, user, role), true, uploadWith(t, twoSheetBook(t), "Sheet1", str("900"), str("901"))), http.StatusCreated)
 		if repo.files[own.ID].AssigneeID != nil {
 			t.Errorf("%s: импортёр из формы закреплён", role)

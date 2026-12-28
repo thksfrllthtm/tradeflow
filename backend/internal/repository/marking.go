@@ -148,7 +148,7 @@ type MarkingFileSummary struct {
 	// Waiting — строк с вопросами для зрителя; колонки нет, заполняет сервис (marking.Service.Files).
 	Waiting int `json:"waiting" gorm:"-"`
 	// Импортер заказа (кто ведёт) и «свободен» — считает сервис (marking.Service.Files) по роли загрузившего и закреплению;
-	// клиенту — пусто, поставщику и логисту — только импортер.
+	// клиенту, поставщику и логисту — только импортер.
 	ImporterID   *int64 `json:"importerId" gorm:"-"`
 	ImporterName string `json:"importerName" gorm:"-"`
 	Free         bool   `json:"free" gorm:"-"`

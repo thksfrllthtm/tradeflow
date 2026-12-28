@@ -9046,8 +9046,8 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     expect(queryMoreItem('Оценить по фото')).toBeTruthy()
   })
 
-  it('поставщик с выбранным импортёром отправил заказ: он только для просмотра, «Вернуть на правку» не предлагается', async () => {
-    const { user } = await openFile(answered({ check: clean, clientOrder: true, importerId: 30, importerName: 'ТОО Импорт' }), { ...client, role: 'supplier' })
+  it.each(['supplier', 'client'] as const)('%s с выбранным импортёром отправил заказ: он только для просмотра, «Вернуть на правку» не предлагается', async (role) => {
+    const { user } = await openFile(answered({ check: clean, clientOrder: true, importerId: 30, importerName: 'ТОО Импорт' }), { ...client, role })
 
     await user.click(submitButton())
 

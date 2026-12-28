@@ -3674,8 +3674,8 @@ type importerWant struct {
 
 // Список: импортер видит свои, закреплённые за ним (и возвращённые), все отправленные (свободные и взятые другими) и
 // собственные заказы других импортеров; неотправленный незакреплённый заказ клиента и модератора — нет. Импортер заказа:
-// принявший, иначе владелец-импортер; свободен — отправлен, владелец не импортер, никем не взят. Клиенту в списке импортер
-// виден, а «свободен» — нет (в файле наоборот: импортер пуст, free остаётся); модератор и клиент видят только свои, администратор — все.
+// принявший, иначе владелец-импортер; свободен — отправлен, владелец не импортер, никем не взят. Клиенту импортер виден и в
+// списке, и в файле, а «свободен» — только в файле; модератор и клиент видят только свои, администратор — все.
 func TestMarkingAssigneeList(t *testing.T) {
 	repo, o := assigneeSetup(t)
 	ivan, petr := new(int64(2)), new(int64(3))
@@ -3710,20 +3710,17 @@ func TestMarkingAssigneeList(t *testing.T) {
 			t.Errorf("%s: заказы %v, ждали %v", tc.who, got, tc.ids)
 		}
 	}
-	// Файл: те же поля; клиенту импортер — null и "", а free — как у сотрудников (по нему «Вернуть на правку»).
-	importer := as(repo, 2, repository.RoleImporter)
-	for _, id := range []int64{o.free, o.taken, o.returned, o.other} {
-		w := want[id]
-		if opened := decodeFile(t, markingGet(importer, markingPath(id)), http.StatusOK); !sameID(opened.ImporterID, w.id) || opened.ImporterName != w.name || opened.Free != w.free {
-			t.Errorf("файл %d импортеру: %v %q %v; ждали %+v", id, opened.ImporterID, opened.ImporterName, opened.Free, w)
-		}
-	}
-	client := as(repo, 1, repository.RoleClient)
-	for _, id := range []int64{o.free, o.taken, o.returned} {
-		response := markingGet(client, markingPath(id))
-		if opened := decodeFile(t, response, http.StatusOK); opened.ImporterID != nil || opened.ImporterName != "" || opened.Free != want[id].free ||
-			!strings.Contains(response.Body.String(), `"importerId":null`) {
-			t.Errorf("файл %d клиенту: %s", id, response.Body.String())
+	// Файл: те же поля — и клиенту (импортёра он выбирает сам; по free у него «Вернуть на правку»).
+	importer, client := as(repo, 2, repository.RoleImporter), as(repo, 1, repository.RoleClient)
+	for who, tc := range map[string]struct {
+		server *Server
+		ids    []int64
+	}{"импортеру": {importer, []int64{o.free, o.taken, o.returned, o.other}}, "клиенту": {client, []int64{o.free, o.taken, o.returned}}} {
+		for _, id := range tc.ids {
+			w := want[id]
+			if opened := decodeFile(t, markingGet(tc.server, markingPath(id)), http.StatusOK); !sameID(opened.ImporterID, w.id) || opened.ImporterName != w.name || opened.Free != w.free {
+				t.Errorf("файл %d %s: %v %q %v; ждали %+v", id, who, opened.ImporterID, opened.ImporterName, opened.Free, w)
+			}
 		}
 	}
 }

@@ -68,8 +68,10 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   // Имя файла, который сейчас загружается; пусто — загрузки нет.
   const [uploading, setUploading] = useState('')
   const [parseError, setParseError] = useState('')
-  // Файл, для которого выбирают клиента (поставщик — и импортёра; ClientDialog); null — окна нет.
+  // Файл, для которого выбирают клиента (поставщик — и импортёра, клиент — только импортёра; ClientDialog); null — окна нет.
   const [pending, setPending] = useState<File | null>(null)
+  // Заказ создаёт сам клиент: клиент заказа — он, сервер берёт его сам.
+  const me = user.role === 'client' ? user : undefined
   const ask = useConfirm()
   const [removing, setRemoving] = useState(0)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -96,12 +98,11 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const processing = items.some((item) => item.parsing)
   useEffect(() => processing ? pollParsing(load) : undefined, [processing])
 
-  // Выбранный файл: клиенту — сразу загрузка (клиент заказа — он сам); остальным — сначала окно выбора клиента.
+  // Выбранный файл: сначала окно — клиент заказа (клиенту не нужен: он сам), а поставщику и клиенту ещё импортёр.
   function picked(upload: File) {
     if (!/\.xlsx?$/i.test(upload.name)) { setParseError('Нужен файл Excel .xlsx или .xls'); return }
     setParseError('')
-    if (user.role === 'client') void create(upload)
-    else setPending(upload)
+    setPending(upload)
   }
 
   // Страницу закрыли, пока файл загружался, — после ответа списка не запрашиваем.
@@ -219,7 +220,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
         event.target.value = ''
         if (upload) picked(upload)
       }} />
-      {pending && <ClientDialog admin={admin} withImporter={user.role === 'supplier'} subtitle={pending.name} action="Создать заказ" onCancel={() => setPending(null)} onPick={(client, importerId) => void create(pending, client.id, importerId)} />}
+      {pending && <ClientDialog admin={admin} me={me} withImporter={me !== undefined || user.role === 'supplier'} subtitle={pending.name} action="Создать заказ" onCancel={() => setPending(null)} onPick={(client, importerId) => void create(pending, me ? undefined : client.id, importerId)} />}
       {loadError && <Alert action={<Button variant="secondary" size="sm" icon={<RestoreIcon size={14} />} onClick={reload}>Повторить</Button>}>{loadError}</Alert>}
       {parseError && <Alert onClose={() => setParseError('')}>{parseError}</Alert>}
       {uploading && <p className="loading-text" role="status">Загружаем файл «{uploading}»: не закрывайте вкладку, пока он не загрузится</p>}

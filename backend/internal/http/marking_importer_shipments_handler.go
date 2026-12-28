@@ -26,7 +26,7 @@ func (s *Server) markingCargoStock(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"rows": rows})
 }
 
-// markingImporters — {"importers":[{"id","name"}]}: кому карго может отправить коды.
+// markingImporters — {"importers":[{"id","name"}]}: кому карго может отправить коды и кого поставщик или клиент выбирает импортёром заказа.
 func (s *Server) markingImporters(c *gin.Context) {
 	importers, err := s.marking.Importers(c.Request.Context())
 	if err != nil {

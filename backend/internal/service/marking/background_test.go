@@ -24,6 +24,14 @@ func (r *parseFiles) CreateMarkingFile(_ context.Context, file *repository.Marki
 	return nil
 }
 
+// UserByID — импортёр 2: клиент выбирает его импортёром заказа.
+func (r *parseFiles) UserByID(_ context.Context, id int64) (repository.User, error) {
+	if id != 2 {
+		return repository.User{}, repository.ErrNotFound
+	}
+	return repository.User{ID: id, Role: repository.RoleImporter}, nil
+}
+
 func (r *parseFiles) FinishMarkingParse(_ context.Context, in *repository.MarkingFile) error {
 	if r.file.Parsing {
 		r.file.TableRows, r.file.RowCount, r.file.ReadyCount, r.file.AskCount = in.TableRows, in.RowCount, in.ReadyCount, in.AskCount
@@ -79,7 +87,7 @@ func TestCreateFileBackground(t *testing.T) {
 			var background func()
 			svc.Background = func(run func()) { background = run }
 			data := photoBook(t, kindBook, map[string][]byte{"K2": tinyPNG(t, blue, 3, 2)})
-			view, err := svc.CreateFile(ctx, bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "", 1, repository.RoleClient, 0, 0)
+			view, err := svc.CreateFile(ctx, bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "", 1, repository.RoleClient, 0, 2)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -144,7 +152,7 @@ func TestBackgroundParsesLimit(t *testing.T) {
 			return &fakeModel{name: "off"}
 		})
 		for range 3 {
-			if _, err := svc.CreateFile(t.Context(), bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "", 1, repository.RoleClient, 0, 0); err != nil {
+			if _, err := svc.CreateFile(t.Context(), bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "", 1, repository.RoleClient, 0, 2); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -196,7 +204,7 @@ func TestCreateFileSourceSurvivesCancel(t *testing.T) {
 	svc := NewService(&memoryRepository{}, store, store, slotSource(&fakeModel{name: "first"}, &fakeModel{name: "second"}, nil))
 	svc.Background = func(run func()) { run() }
 	data := buildBook(t, serviceBook)
-	_, _ = svc.CreateFile(ctx, bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "", 1, repository.RoleClient, 0, 0)
+	_, _ = svc.CreateFile(ctx, bytes.NewReader(data), int64(len(data)), "заказ.xlsx", "", 1, repository.RoleClient, 0, 2)
 	if store.put != nil || !store.limit || store.file.SourceKey != "marking/1" || store.file.Parsing {
 		t.Errorf("хранилище: %v, срок %v, ключ %q, parsing %v", store.put, store.limit, store.file.SourceKey, store.file.Parsing)
 	}

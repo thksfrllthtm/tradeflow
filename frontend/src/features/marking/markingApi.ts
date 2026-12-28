@@ -42,9 +42,9 @@ export type MarkingCheck = { remarks: MarkingRemark[]; checked: number; ai: Mark
 // Готовые тексты документа и производителя — как их ставит правило ('' — не заданы).
 type RuleProfileValues = { document: string; producer: string }
 export type MarkingRuleValues = { groups: RuleGroup[]; adult: RuleProfileValues; child: RuleProfileValues; adultMore?: RuleProfileValues[]; childMore?: RuleProfileValues[] }
-// Кто ведёт заказ: importerId, importerName — принявший его импортер (у заказа поставщика — выбранный при создании) или
+// Кто ведёт заказ: importerId, importerName — принявший его импортер (у заказа поставщика и клиента — выбранный при создании) или
 // сам владелец-импортер (нет — null и ''); free — отправлен на модерацию, владелец не импортер и никто не взял. Клиенту
-// в файле сервер отдаёт null и '', а free — настоящий (можно вернуть на правку); в списке — импортёра, а free — false.
+// в файле сервер отдаёт то же (free — можно вернуть на правку); в списке — импортёра, а free — false.
 export type MarkingAssignee = { importerId: number | null; importerName: string; free: boolean }
 // Сколько кодов строки дошло до каждого шага: отправлено логистике, принято логистикой, принято импортёром, введено
 // в оборот (вместе с переданными дальше), у клиента; clientWaiting — передано клиенту и ждёт его приёмки (нет — 0). Коды строки
@@ -216,7 +216,7 @@ export const markingApi = {
   // Клиент созданного заказа — сотруднику; уже не сменить (заказ создал он сам, маркировки открыты, коды отправлены) — 409.
   setClient: (id: number, clientId: number) => request<void>(`${filePath(id)}/client`, { method: 'PUT', body: JSON.stringify({ clientId }) }),
   // Новый заказ. clientId — клиент заказа: обязателен всем, кроме клиента (у него сервер берёт его самого); importerId —
-  // импортёр: обязателен поставщику, остальным не нужен. Ответ — сохранённый файл сразу после чтения таблицы; значения ИИ
+  // импортёр: обязателен поставщику и клиенту, остальным не нужен. Ответ — сохранённый файл сразу после чтения таблицы; значения ИИ
   // подбирает в фоне (parsing).
   createFile: async (upload: File, { sheet, clientId, importerId }: { sheet?: string; clientId?: number; importerId?: number } = {}): Promise<MarkingFile> => {
     const form = new FormData()

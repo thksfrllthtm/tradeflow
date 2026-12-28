@@ -124,7 +124,7 @@ type SourceStore interface {
 // правила пустые; клиенту — всегда false, ClientView); Sent — заказ отправлен на модерацию; ReturnedAt — когда его вернули
 // на доработку (nil — не возвращали или отправлен снова); CreatedBy — id владельца; UpdatedAt — последнее сохранение
 // заказа (marking_files.updated_at, клиенту тоже); ImporterID, ImporterName, Free —
-// импортер заказа и «свободен» (importerOf; клиенту в файле импортер пуст — поставщику и логисту нет, в списке (Files) виден и клиенту, — а Free остаётся — по нему сайт показывает «Вернуть
+// импортер заказа и «свободен» (importerOf; импортер виден и клиенту — в файле и в списке (Files); по Free сайт показывает клиенту «Вернуть
 // на правку», ClientView; в чужом заказе — false); ClientOrder — заказ загрузил клиент или поставщик (repository.OrderAuthorRole); MarksOpenedAt — когда маркировки открылись клиенту (nil —
 // закрыты: клиент их не видит, HideMarks); ClientID, ClientName — клиент заказа (null и "" — не указан); ClientNoLogin —
 // он сам войти не может: за него действует сотрудник (ActingClient). Здесь — по клиенту заказа, кто бы заказ ни создал (нужно
@@ -209,8 +209,9 @@ var errSheetLocked = &ConflictError{Message: "Коды уже выданы: ли
 // решает остальное уже в фоне (Background, finishParse) по копии исходника: до конца у заказа стоит parsing, а нерешённое
 // записано вопросами — с ними заказ и останется, если фон не закончит.
 // Клиент заказа: создатель с ролью client (role) — он сам, clientID не смотрится; остальным clientID — действующий
-// аккаунт «Клиент», иначе errChooseClient до разбора (разбор с ИИ платный). Импортёр importerID — только поставщику, ему
-// обязателен: действующий аккаунт «Импортёр» (иначе errChooseImporter, тоже до разбора), заказ закрепляется за ним.
+// аккаунт «Клиент», иначе errChooseClient до разбора (разбор с ИИ платный). Импортёр importerID — только поставщику и
+// клиенту, им обязателен: действующий аккаунт «Импортёр» (иначе errChooseImporter, тоже до разбора), заказ закрепляется за
+// ним; у остальных не смотрится.
 func (s *Service) CreateFile(ctx context.Context, source io.ReaderAt, size int64, fileName, sheet string, userID int64, role string, clientID, importerID int64) (*FileView, error) {
 	if role == repository.RoleClient {
 		clientID = userID
@@ -218,7 +219,7 @@ func (s *Service) CreateFile(ctx context.Context, source io.ReaderAt, size int64
 		return nil, err
 	}
 	var assignee *int64
-	if role == repository.RoleSupplier {
+	if role == repository.RoleSupplier || role == repository.RoleClient {
 		if err := s.checkUser(ctx, importerID, repository.RoleImporter, errChooseImporter); err != nil {
 			return nil, err
 		}
@@ -482,17 +483,14 @@ func clientCounts(file repository.MarkingFile, rows []Row) (ready, asks, checked
 }
 
 // ClientView — файл для клиента, а также поставщика и логиста (role — кому): без полей правила и «Наименования» (clientHidden) в списке полей, в ячейках строк и
-// в замечаниях проверки; кто ведёт заказ, клиенту не показывается (поставщик выбрал импортёра сам, логист отправляет ему
-// коды — им показывается). Free остаётся: отправлен и никем не взят — клиент
+// в замечаниях проверки; кто ведёт заказ, показывается (клиент и поставщик выбирают импортёра сами, логист отправляет ему
+// коды). Free остаётся: отправлен и никем не взят — клиент
 // может отозвать заказ (Withdraw); у строк уже есть коды или заказ создал сотрудник — Free false (отозвать нельзя, Withdraw
 // — 409 или 404). RulesApplied и ClientNoLogin — для сотрудников: клиенту всегда false. Кому коды переданы вместо клиента
 // заказа (Recipient в CodePath), видит клиент, поставщику и логисту имени нет. В отправленном заказе закрыты (Locked) все
 // строки, кроме открытых для правки, и проверка устарела (Check.Stale), только если изменили их. Маркировки
 // клиенту не открыты — полученные строки показываются «на обработке» (HideMarks).
 func ClientView(view *FileView, role string) {
-	if role != repository.RoleSupplier && role != repository.RoleCargo {
-		view.ImporterID, view.ImporterName = nil, ""
-	}
 	if role != repository.RoleClient {
 		for row, path := range view.CodePath {
 			path.Recipient, path.OtherWaiting = "", 0 // и число: по нему видно, что коды ждут не клиента заказа

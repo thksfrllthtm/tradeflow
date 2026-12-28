@@ -151,8 +151,8 @@ func (s *Server) setMarkingClient(c *gin.Context) {
 }
 
 // createMarkingFile — multipart: file (.xlsx/.xls до markingMaxFileBytes), необязательный sheet, clientId — клиент
-// заказа (обязателен всем, кроме клиента: у него — он сам), importerId — импортёр заказа (обязателен поставщику, у
-// остальных не смотрится); проверяет marking.Service.CreateFile до разбора. Ответ — файл после разбора словарём; parsing —
+// заказа (обязателен всем, кроме клиента: у него — он сам), importerId — импортёр заказа (обязателен поставщику и
+// клиенту, у остальных не смотрится); проверяет marking.Service.CreateFile до разбора. Ответ — файл после разбора словарём; parsing —
 // остальное ещё решает ИИ в фоне.
 func (s *Server) createMarkingFile(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, markingMaxFileBytes+(1<<20))

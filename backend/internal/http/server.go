@@ -588,12 +588,12 @@ func (s *Server) Router() *gin.Engine {
 	// отправки импортёру с экрана заказа), список импортёров, отправка, возврат строк, которые импортёр ещё не решил, и
 	// передача по ключу — логист; принять (с недостачей коробок), отклонить, отменить ошибочную приёмку (пока коды не в
 	// обороте), строки с фото, коробки и список передач — импортёр (только адресованные ему, чужая — 404). Остальным (клиенту, модератору, администратору) —
-	// 403.
+	// 403; у списка импортёров роли свои — ниже.
 	cargoSender := requireRoles("Отправка импортёру доступна только логистике", repository.RoleCargo)
 	importerOnly := requireRoles("Принять, отклонить передачу логистики или отменить приёмку может только импортёр", repository.RoleImporter)
 	shipmentRoutes.GET("/cargo-stock", cargoSender, s.markingCargoStock)
-	// Список импортёров — ещё и поставщику: он выбирает импортёра, загружая заказ.
-	shipmentRoutes.GET("/importers", requireRoles("Список импортёров доступен логистике и поставщику", repository.RoleCargo, repository.RoleSupplier),
+	// Список импортёров — ещё и поставщику с клиентом: они выбирают импортёра, загружая заказ.
+	shipmentRoutes.GET("/importers", requireRoles("Список импортёров доступен логистике, поставщику и клиенту", repository.RoleCargo, repository.RoleSupplier, repository.RoleClient),
 		s.markingImporters)
 	shipmentRoutes.POST("/importer-shipments", cargoSender, s.createMarkingImporterShipment)
 	shipmentRoutes.POST("/importer-shipments/recall", cargoSender, s.recallMarkingImporterShipmentRows)

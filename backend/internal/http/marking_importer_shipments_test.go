@@ -589,7 +589,7 @@ func TestMarkingImporterShipmentRoutesAccess(t *testing.T) {
 		code               int
 	}{
 		{http.MethodGet, "/api/marking/cargo-stock", "", []string{repository.RoleCargo}, http.StatusOK},
-		{http.MethodGet, "/api/marking/importers", "", []string{repository.RoleCargo, repository.RoleSupplier}, http.StatusOK},
+		{http.MethodGet, "/api/marking/importers", "", []string{repository.RoleCargo, repository.RoleSupplier, repository.RoleClient}, http.StatusOK},
 		{http.MethodPost, "/api/marking/importer-shipments", `[{"fileId":{file},"sourceRow":6,"count":1}]`, []string{repository.RoleCargo}, http.StatusCreated},
 		{http.MethodGet, "/api/marking/importer-shipments/by-key/missing", "", []string{repository.RoleCargo}, http.StatusNotFound},
 		{http.MethodGet, "/api/marking/importer-shipments", "", []string{repository.RoleImporter}, http.StatusOK},
