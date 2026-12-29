@@ -259,14 +259,14 @@ func (r *markingRepository) AssignMarkingFile(_ context.Context, id, userID int6
 	return nil
 }
 
-// TransferMarkingFile — как транзакция репозитория: только заказ отключённого импортёра без закрепления и только
+// TransferMarkingFile — как транзакция репозитория: только заказ другого импортёра без закрепления и только
 // действующему импортёру; новый автор — userID.
 func (r *markingRepository) TransferMarkingFile(_ context.Context, id, userID int64) error {
 	file, err := r.file(id)
 	if err != nil {
 		return err
 	}
-	if file.CreatedBy == nil || r.role(file.CreatedBy) != repository.RoleImporter || r.users[*file.CreatedBy].DisabledAt == nil {
+	if file.CreatedBy == nil || r.role(file.CreatedBy) != repository.RoleImporter || *file.CreatedBy == userID {
 		return repository.ErrMarkingOwnerImporter
 	}
 	if file.AssigneeID != nil {
@@ -4016,7 +4016,8 @@ func TestMarkingAssign(t *testing.T) {
 			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
 		}
 	}
-	if response := assign(admin, o.other, `{"userId":2}`); response.Code != http.StatusBadRequest || errorField(response) != "userId" ||
+	// Свой заказ за автором не закрепить; другому импортёру он передаётся — TestMarkingTransfer.
+	if response := assign(admin, o.other, `{"userId":3}`); response.Code != http.StatusBadRequest || errorField(response) != "userId" ||
 		!strings.Contains(response.Body.String(), "Свой заказ импортер ведёт сам") || repo.files[o.other].AssigneeID != nil {
 		t.Errorf("заказ импортера: %d %s", response.Code, response.Body.String())
 	}

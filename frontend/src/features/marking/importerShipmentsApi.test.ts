@@ -80,6 +80,18 @@ describe('importerShipmentsApi.shipments', () => {
   })
 })
 
+// Администратор действует за отключённого импортёра; без него (сам импортёр) адреса прежние — их проверяют тесты выше.
+describe('importerShipmentsApi: за импортёра importer', () => {
+  it('список, строки и фото — с ?importer=', async () => {
+    fetchMock.mockImplementation(async () => json({}))
+    await importerShipmentsApi.shipments(9)
+    expect(sent()).toMatchObject({ url: '/api/marking/importer-shipments?importer=9', method: 'GET' })
+    await importerShipmentsApi.rows(4, 9)
+    expect(sent()).toMatchObject({ url: '/api/marking/importer-shipments/4/rows?importer=9', method: 'GET' })
+    expect(importerShipmentsApi.photoUrl(4, 1, 5, 9)).toBe('/api/marking/importer-shipments/4/photos/1/5?importer=9')
+  })
+})
+
 describe('importerShipmentsApi.send', () => {
   it('POST importerId, позиции и ключ; ответ — созданная передача', async () => {
     fetchMock.mockResolvedValue(json(shipment, 201))

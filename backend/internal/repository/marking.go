@@ -841,7 +841,8 @@ var (
 	ErrMarkingNotSent = errors.New("marking file is not sent for moderation")
 	// ErrMarkingNotAssignee — заказ закреплён не за этим импортером: закрепление не снято.
 	ErrMarkingNotAssignee = errors.New("marking file is not assigned to the user")
-	// ErrMarkingOwnerImporter — заказ загрузил импортер (свой заказ он ведёт сам): не закреплён.
+	// ErrMarkingOwnerImporter — заказ загрузил импортер (свой заказ он ведёт сам): не закреплён. У передачи
+	// (TransferMarkingFile) — автор заказа не импортёр, неизвестен или это сам получатель: не передан.
 	ErrMarkingOwnerImporter = errors.New("marking file owner is an importer")
 	// ErrMarkingAssigned — заказ закреплён за импортёром, ведёт его он: не передан (TransferMarkingFile).
 	ErrMarkingAssigned = errors.New("marking file is assigned")
@@ -922,24 +923,24 @@ func (r *Repository) ReleaseMarkingFile(ctx context.Context, id, userID int64) e
 }
 
 // AssignMarkingFile — закрепить заказ за импортером userID (роль проверяет сервис) в любом состоянии заказа; заказ
-// импортера или без владельца (импортер такой не откроет — 404) — ErrMarkingOwnerImporter.
+// импортера или без владельца (импортер такой не откроет — 404) — ErrMarkingOwnerImporter: заказ импортёра не закрепляют,
+// а передают (TransferMarkingFile).
 func (r *Repository) AssignMarkingFile(ctx context.Context, id, userID int64) error {
 	return r.setMarkingAssignee(ctx, id, userID, "created_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = marking_files.created_by AND u.role = ?)",
 		[]any{RoleImporter}, ErrMarkingOwnerImporter)
 }
 
-// TransferMarkingFile — передать импортёру userID заказ, который создал импортёр, теперь отключённый: заказ становится
-// собственным заказом нового импортёра (created_by). Так же заказы переходят наследнику при удалении сотрудника
-// (DeleteUser). updated_at не меняется, как у закрепления: это не правка таблицы. Заказа нет — ErrNotFound; автор —
-// действующий импортёр (свой заказ он ведёт сам), не импортёр или неизвестен — ErrMarkingOwnerImporter; заказ закреплён
-// (ведёт его закреплённый импортёр: сначала закрепление снимают, и тот об этом узнаёт) — ErrMarkingAssigned; userID
-// уже не действующий импортёр — ErrMarkingImporterGone. Во всех случаях ничего не записано. Коды, которые прежний автор
-// уже принял от логистики, остаются на его складе.
+// TransferMarkingFile — передать импортёру userID заказ, который создал другой импортёр (действующий или отключённый):
+// заказ становится собственным заказом нового импортёра (created_by). Так же заказы переходят наследнику при удалении
+// сотрудника (DeleteUser); возврат прежнему автору — такая же передача. updated_at не меняется, как у закрепления: это
+// не правка таблицы. Заказа нет — ErrNotFound; автор не импортёр, неизвестен или это сам userID — ErrMarkingOwnerImporter;
+// заказ закреплён (ведёт его закреплённый импортёр: сначала закрепление снимают, и тот об этом узнаёт) —
+// ErrMarkingAssigned; userID уже не действующий импортёр — ErrMarkingImporterGone. Во всех случаях ничего не записано.
+// Коды, которые прежний автор уже принял от логистики, остаются на его складе.
 func (r *Repository) TransferMarkingFile(ctx context.Context, id, userID int64) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Заказ, затем users — порядок блокировок DeleteUser и createMarkingShipment. Вторая передача и удаление автора
-		// (его заказы уходят наследнику) ждут этой и видят уже нового автора; автора включили обратно одновременно —
-		// как если бы включили сразу после передачи.
+		// (его заказы уходят наследнику) ждут этой и видят уже нового автора.
 		var files []struct{ CreatedBy, AssigneeID *int64 }
 		if err := tx.Raw(`SELECT created_by, assignee_id FROM marking_files WHERE id = ? FOR NO KEY UPDATE`, id).Scan(&files).Error; err != nil {
 			return fmt.Errorf("lock marking file: %w", err)
@@ -948,11 +949,10 @@ func (r *Repository) TransferMarkingFile(ctx context.Context, id, userID int64) 
 			return ErrNotFound
 		}
 		var owner []int64
-		if err := tx.Raw(`SELECT id FROM users WHERE id = ? AND role = ? AND disabled_at IS NOT NULL`, files[0].CreatedBy, RoleImporter).
-			Scan(&owner).Error; err != nil {
+		if err := tx.Raw(`SELECT id FROM users WHERE id = ? AND role = ?`, files[0].CreatedBy, RoleImporter).Scan(&owner).Error; err != nil {
 			return fmt.Errorf("read marking file owner: %w", err)
 		}
-		if len(owner) == 0 {
+		if len(owner) == 0 || owner[0] == userID {
 			return ErrMarkingOwnerImporter
 		}
 		if files[0].AssigneeID != nil {

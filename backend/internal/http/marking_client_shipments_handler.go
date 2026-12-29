@@ -37,12 +37,12 @@ func (s *Server) markingClientShipmentBoxes(c *gin.Context) {
 
 // markingClientShipmentRows — строки накладной :id клиенту (shipmentRows).
 func (s *Server) markingClientShipmentRows(c *gin.Context) {
-	shipmentRows(c, s.marking.ClientShipmentRows)
+	shipmentRows(c, currentUser(c).ID, s.marking.ClientShipmentRows)
 }
 
 // markingClientShipmentPhoto — фото строки накладной :id клиенту (shipmentPhoto).
 func (s *Server) markingClientShipmentPhoto(c *gin.Context) {
-	shipmentPhoto(c, s.marking.ClientShipmentPhoto)
+	shipmentPhoto(c, currentUser(c).ID, s.marking.ClientShipmentPhoto)
 }
 
 // acceptMarkingClientShipment — клиент принимает накладную :id; тело, ответ и ошибки — как у

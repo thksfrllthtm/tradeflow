@@ -74,12 +74,12 @@ func (s *Server) markingImporterShipmentByKey(c *gin.Context) {
 	c.JSON(http.StatusOK, shipment)
 }
 
-// listMarkingImporterShipments — {"shipments":[…]}: импортёру — адресованные ему (маршрут только импортёру); новые
+// listMarkingImporterShipments — {"shipments":[…]}: импортёру — адресованные ему (actingImporter); новые
 // сверху. У каждой — progress: по строкам принятой, сколько её кодов в обороте и у клиента, клиент заказа и его
 // ИИН/БИН (не принята — []), и importerBin — ИИН/БИН самого импортёра (нет — поля нет): оба — из его последних актов,
 // подставить в следующий.
 func (s *Server) listMarkingImporterShipments(c *gin.Context) {
-	shipments, err := s.marking.ImporterShipments(c.Request.Context(), currentUser(c).ID)
+	shipments, err := s.marking.ImporterShipments(c.Request.Context(), markingImporter(c))
 	if err != nil {
 		markingError(c, err)
 		return
@@ -126,23 +126,23 @@ func (s *Server) markingImporterShipmentBoxes(c *gin.Context) {
 // {"tnved":"36–37: 6403911100","document":"Декларация …","parts":{"kind":"Декларация","number":"…","from":"2026-01-15","to":""}};
 // parts нет — документа с таким текстом в правиле нет.
 func (s *Server) markingImporterShipmentRows(c *gin.Context) {
-	shipmentRows(c, s.marking.ImporterShipmentRows)
+	shipmentRows(c, markingImporter(c), s.marking.ImporterShipmentRows)
 }
 
 // markingImporterShipmentPhoto — фото строки передачи :id импортёру (shipmentPhoto).
 func (s *Server) markingImporterShipmentPhoto(c *gin.Context) {
-	shipmentPhoto(c, s.marking.ImporterShipmentPhoto)
+	shipmentPhoto(c, markingImporter(c), s.marking.ImporterShipmentPhoto)
 }
 
-// shipmentRows — строки накладной :id её получателю, в любом состоянии: {"fields":[{"key","title"}],"rows":[{"fileId":1,
+// shipmentRows — строки накладной :id её получателю userID, в любом состоянии: {"fields":[{"key","title"}],"rows":[{"fileId":1,
 // "sourceRow":5,"cells":{"brand":"…"},"boxCode":"15274-001","photo":"data:image/jpeg;base64,…"}]} — только строки
 // накладной; удалённых из заказа нет, boxCode и photo могут быть пустыми. Нет или чужая — 404.
-func shipmentRows(c *gin.Context, rows func(ctx context.Context, id, userID int64) (*marking.ShipmentTable, error)) {
+func shipmentRows(c *gin.Context, userID int64, rows func(ctx context.Context, id, userID int64) (*marking.ShipmentTable, error)) {
 	id, ok := nctID(c)
 	if !ok {
 		return
 	}
-	table, err := rows(c.Request.Context(), id, currentUser(c).ID)
+	table, err := rows(c.Request.Context(), id, userID)
 	if err != nil {
 		shipmentError(c, err, "Передача не найдена")
 		return
@@ -150,9 +150,9 @@ func shipmentRows(c *gin.Context, rows func(ctx context.Context, id, userID int6
 	c.JSON(http.StatusOK, table)
 }
 
-// shipmentPhoto — фото строки :row заказа :file из накладной :id её получателю, ответ — как у markingFilePhoto. Накладной
+// shipmentPhoto — фото строки :row заказа :file из накладной :id её получателю userID, ответ — как у markingFilePhoto. Накладной
 // нет, она чужая, строки в ней нет или у строки нет фото — 404.
-func shipmentPhoto(c *gin.Context, photo func(ctx context.Context, id, userID, fileID int64, sourceRow int) ([]byte, error)) {
+func shipmentPhoto(c *gin.Context, userID int64, photo func(ctx context.Context, id, userID, fileID int64, sourceRow int) ([]byte, error)) {
 	id, ok := nctID(c)
 	if !ok {
 		return
@@ -167,7 +167,7 @@ func shipmentPhoto(c *gin.Context, photo func(ctx context.Context, id, userID, f
 		badRequest(c, "Неверный номер строки", "row")
 		return
 	}
-	data, err := photo(c.Request.Context(), id, currentUser(c).ID, file, row)
+	data, err := photo(c.Request.Context(), id, userID, file, row)
 	if err != nil {
 		shipmentError(c, err, "Передача не найдена")
 		return

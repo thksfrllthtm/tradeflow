@@ -75,14 +75,16 @@ func (r *Repository) MarkingImporterOrders(ctx context.Context, userID int64) ([
 	return ids, err
 }
 
-// MarkingImporterOwnOrders — сколько заказов в работе (есть строка без маркировки и без отказа) импортёр userID создал сам и
-// ведёт без закрепления: за другим импортёром их не закрепить (AssignMarkingFile) — отключённого заказы передают другому
-// целиком (TransferMarkingFile). Сотрудник сейчас не импортёр (клиент, поставщик; импортёр, которому сменили роль) — 0: его
+// MarkingImporterOwnOrders — сколько заказов в работе импортёр userID создал сам и ведёт без закрепления: есть строка без
+// маркировки и без отказа либо код, ещё не отправленный логистике (в своём заказе автор-импортёр сам наносит и отправляет
+// коды; принятые им коды — дело его склада, не заказа). За другим импортёром такие заказы не закрепить (AssignMarkingFile) —
+// их передают другому целиком (TransferMarkingFile). Сотрудник сейчас не импортёр (клиент, поставщик; импортёр, которому сменили роль) — 0: его
 // заказы закрепить можно, как любые.
 func (r *Repository) MarkingImporterOwnOrders(ctx context.Context, userID int64) (int64, error) {
 	var count int64
 	err := r.db.WithContext(ctx).Model(&MarkingFile{}).
-		Where("created_by = ? AND assignee_id IS NULL AND received_count + rejected_count < row_count", userID).
+		Where("created_by = ? AND assignee_id IS NULL", userID).
+		Where("received_count + rejected_count < row_count OR EXISTS (SELECT 1 FROM marking_codes c WHERE c.file_id = marking_files.id AND c.shipment_id IS NULL)").
 		Where("EXISTS (SELECT 1 FROM users u WHERE u.id = marking_files.created_by AND u.role = ?)", RoleImporter).Count(&count).Error
 	return count, err
 }

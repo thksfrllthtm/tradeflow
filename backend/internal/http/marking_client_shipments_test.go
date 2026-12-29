@@ -429,7 +429,7 @@ func TestMarkingClientShipmentFlow(t *testing.T) {
 	refused("чужой клиент отклоняет", stranger, http.MethodPost, reject, `{"note":"нет"}`, http.StatusNotFound, "Передача не найдена")
 	refused("чужой импортёр отзывает", as(repo, shipImporter2, repository.RoleImporter), http.MethodPost, recall, "", http.StatusNotFound, "Передача не найдена")
 	// Заказ создал поставщик, импортёр его только обрабатывает: накладную не отзывает и до решения клиента, и после; own — заказ его.
-	refused("отозвать в заказе поставщика", importer, http.MethodPost, recall, "", http.StatusForbidden, "создали не вы")
+	refused("отозвать в заказе поставщика", importer, http.MethodPost, recall, "", http.StatusForbidden, "создал не импортёр")
 	own := func(mine bool) {
 		repo.files[id].CreatedBy = new(shipClient)
 		if mine {
@@ -459,7 +459,7 @@ func TestMarkingClientShipmentFlow(t *testing.T) {
 		t.Errorf("склад после недостачи: %v %v", five, six)
 	}
 	refused("принять ещё раз", client, http.MethodPost, accept, "", http.StatusConflict, "уже приняли или отклонили")
-	refused("отозвать принятую в заказе поставщика", importer, http.MethodPost, recall, "", http.StatusForbidden, "создали не вы")
+	refused("отозвать принятую в заказе поставщика", importer, http.MethodPost, recall, "", http.StatusForbidden, "создал не импортёр")
 	own(true)
 	refused("отозвать принятую", importer, http.MethodPost, recall, "", http.StatusConflict, "Клиент уже принял или отклонил")
 	own(false)

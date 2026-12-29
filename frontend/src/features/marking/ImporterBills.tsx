@@ -18,8 +18,8 @@ const COLUMNS = 10
 // Список «Приёмки» импортёра — как у логиста (CargoOrders): полоса «Где товар» и накладные группами по этим местам. «Клиент» —
 // клиенты заказов накладной (clientName): виден и до приёмки. Кнопок
 // действий нет: шаг делают на странице накладной, её открывает строка; уголок слева раскрывает путь накладной и её строки.
-// Загрузка, поле поиска и страница накладной — AcceptancePage.
-export function ImporterBills({ bills, view, onView }: { bills: (SteppedBill & { who: string })[]; view: BillsView; onView: (view: BillsView) => void }) {
+// Загрузка, поле поиска и страница накладной — AcceptancePage. importerId — за какого импортёра действует администратор.
+export function ImporterBills({ bills, view, onView, importerId }: { bills: (SteppedBill & { who: string })[]; view: BillsView; onView: (view: BillsView) => void; importerId?: number }) {
   // Место (?place= — сегмент полосы; пусто — все), поиск (?q=) и страница (?page=) — в адресе.
   const [params, setParams] = useQueryParams()
   const query = params.get('q') ?? '', page = pageOf(params)
@@ -59,7 +59,7 @@ export function ImporterBills({ bills, view, onView }: { bills: (SteppedBill & {
             : list.groups.map((group) => <Fragment key={group.place}>
               <GroupHead colSpan={COLUMNS} title={group.title} count={group.count} open={group.open} fixed={allOpen} warn={billTurn(group.place)} onToggle={() => toggleGroup(group.place)} />
               {group.items.map((bill, index) => {
-                const href = paths.importerShipments({ place, q: query, page, id: bill.id })
+                const href = paths.importerShipments({ importer: importerId, place, q: query, page, id: bill.id })
                 const stages = billStages(bill, true)
                 const step = nextStep(importerStep(bill))
                 const label = `Строки накладной № ${bill.id}`

@@ -25,7 +25,7 @@ import { TranslatorPage } from '@/features/translator/TranslatorPage'
 import { TranslatorDocumentPage } from '@/features/translator/TranslatorDocumentPage'
 import { NctPage } from '@/features/nct/NctPage'
 import { NctBatchPage } from '@/features/nct/NctBatchPage'
-import { isOldImporterPath, mayLeave, navigate, parseRoute, paths, usePathname, useRefreshKey } from '@/shared/router/router'
+import { idOf, isOldImporterPath, mayLeave, navigate, parseRoute, paths, usePathname, useRefreshKey, useSearch } from '@/shared/router/router'
 
 const estimatePages: string[] = ['goods']
 const codeBasePages: string[] = ['products', 'decisions']
@@ -45,6 +45,7 @@ export function App() {
   const [checkingSession, setCheckingSession] = useState(true)
   const [sessionNotice, setSessionNotice] = useState('')
   const pathname = usePathname()
+  const search = useSearch()
   // Уведомление ведёт на заказ, который уже открыт, — страница монтируется заново и перечитывает всё (список заказов и
   // «Приёмка» перечитывают данные сами — useRefresh).
   const fresh = useRefreshKey()
@@ -58,9 +59,10 @@ export function App() {
   // справочник товаров, база решений и керамика — не переводчику, «Маркировки» — импортеру, модератору, клиенту и администратору,
   // утильсбор — не импортеру; остальных на главную. Клиенту, поставщику и логисту — только «Маркировки»
   // (их стартовая страница — список заказов), клиенту — ещё «Приёмка», логисту по тому же адресу — только подробности накладной
-  // (?id=); «Приёмка» от логистики — только импортеру.
+  // (?id=); «Приёмка» от логистики — импортеру, администратору — только с ?importer=: он действует за отключённого импортёра.
   const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates']
-  const knownRoute = route !== null && !(user !== null && ((onlyMarking(user) || onlyShipments(user)) && route.page !== 'marking' && route.page !== 'acceptance' || route.page === 'acceptance' && !canAccept(user) || route.page === 'importerShipments' && user.role !== 'importer' || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'markingRules' && !canMarkingRules(user) || route.page === 'marking' && !markingOpen(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
+  const importerOpen = (user: User) => user.role === 'importer' || isAdmin(user) && Boolean(idOf(new URLSearchParams(search), 'importer'))
+  const knownRoute = route !== null && !(user !== null && ((onlyMarking(user) || onlyShipments(user)) && route.page !== 'marking' && route.page !== 'acceptance' || route.page === 'acceptance' && !canAccept(user) || route.page === 'importerShipments' && !importerOpen(user) || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'markingRules' && !canMarkingRules(user) || route.page === 'marking' && !markingOpen(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
 
   useEffect(() => {
     const onSessionExpired = () => {
@@ -134,7 +136,7 @@ export function App() {
       ? <MarkingPage key={`${route.fileId}:${fresh}`} user={user} fileId={route.fileId} onLogout={() => void logout()} />
       : <MarkingListPage user={user} onLogout={() => void logout()} />
     case 'acceptance': return !canAccept(user) ? null : <AcceptancePage user={user} onLogout={() => void logout()} />
-    case 'importerShipments': return user.role !== 'importer' ? null : <AcceptancePage user={user} onLogout={() => void logout()} />
+    case 'importerShipments': return !importerOpen(user) ? null : <AcceptancePage user={user} onLogout={() => void logout()} />
     case 'decisions': return <DecisionsPage user={user} onLogout={() => void logout()} />
     case 'ceramics': return !canCeramics(user) ? null : <CeramicsPage user={user} tab={route.tab} onLogout={() => void logout()} />
     case 'utilFee': return !canUtilFee(user) ? null : <UtilFeePage user={user} onLogout={() => void logout()} />

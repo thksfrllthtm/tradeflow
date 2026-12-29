@@ -72,13 +72,13 @@ describe('stepAction: запрос; кому уйдут коды', () => {
     const { run } = stepAction(bill(rows), 'circulate')
     expect(api.circulate).not.toHaveBeenCalled()
     await run(DETAILS)
-    expect(api.circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 60 }, { fileId: 5, sourceRow: 3, count: 1000 }], expect.stringMatching(/./), DETAILS]])
+    expect(api.circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 60 }, { fileId: 5, sourceRow: 3, count: 1000 }], expect.stringMatching(/./), DETAILS, undefined]])
     expect(api.handOver).not.toHaveBeenCalled()
   })
 
   it('передача — все введённые коды и данные окна; строки без них не входят', async () => {
     await stepAction(bill(rows), 'handover').run(ACT)
-    expect(api.handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 5 }, { fileId: 5, sourceRow: 2, count: 40 }], expect.stringMatching(/./), ACT]])
+    expect(api.handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 5 }, { fileId: 5, sourceRow: 2, count: 40 }], expect.stringMatching(/./), ACT, undefined]])
     expect(api.circulate).not.toHaveBeenCalled()
   })
 
@@ -86,10 +86,10 @@ describe('stepAction: запрос; кому уйдут коды', () => {
     const keys = new Set(['5:1', '5:2'])
     expect(stepItems(bill(rows), 'circulate', keys)).toEqual([{ fileId: 5, sourceRow: 1, count: 60 }])
     await stepAction(bill(rows), 'circulate', keys).run(DETAILS)
-    expect(api.circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 60 }], expect.stringMatching(/./), DETAILS]])
+    expect(api.circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 60 }], expect.stringMatching(/./), DETAILS, undefined]])
 
     await stepAction(bill(rows), 'handover', keys).run(ACT)
-    expect(api.handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 5 }, { fileId: 5, sourceRow: 2, count: 40 }], expect.stringMatching(/./), ACT]])
+    expect(api.handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 5 }, { fileId: 5, sourceRow: 2, count: 40 }], expect.stringMatching(/./), ACT, undefined]])
   })
 
   it('сколько кодов затронет шаг и какие шаги возможны: без отметок (и с пустыми) — все строки', () => {
@@ -132,7 +132,15 @@ describe('stepAction: запрос; кому уйдут коды', () => {
       send.mockRejectedValue(fail(status))
       byKey.mockResolvedValue(FOUND)
       await expect(stepAction(bill(rows), step).run()).resolves.toBeUndefined()
-      expect(byKey.mock.calls).toEqual([[send.mock.calls[0][2]]])
+      expect(byKey.mock.calls).toEqual([[send.mock.calls[0][2], undefined]])
+    })
+
+    it('администратор за отключённого импортёра: его id — и в действии, и в поиске по ключу', async () => {
+      send.mockRejectedValue(fail(502))
+      byKey.mockResolvedValue(FOUND)
+      await stepAction(bill(rows), step, undefined, 9).run()
+      expect(send.mock.calls.map((call) => call[4])).toEqual([9])
+      expect(byKey.mock.calls).toEqual([[send.mock.calls[0][2], 9]])
     })
 
     it('не нашлось или проверить не удалось — исходная ошибка; повтор — с новым ключом', async () => {

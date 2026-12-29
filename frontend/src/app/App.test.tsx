@@ -164,6 +164,24 @@ describe('App: приёмка импортёра — только импортё
   })
 })
 
+// Администратор действует за отключённого импортёра: «Приёмка» от логистики открыта ему только с номером импортёра в адресе.
+describe('App: «Приёмка» отключённого импортёра — администратору с ?importer=', () => {
+  it.each(['/marking/importer-shipments?importer=5', '/marking/importer-shipments?importer=5&id=7&place=take'])('администратор на %s — остаётся', async (path) => {
+    await open(path, 'admin')
+    expect(await screen.findByText('Приёмка')).toBeTruthy()
+    expect(window.location.pathname + window.location.search).toBe(path)
+  })
+
+  it.each([
+    ['admin', '?importer=abc', '/'], ['admin', '?importer=', '/'], ['admin', '?importer=0', '/'], ['admin', '?importer=-5', '/'], ['admin', '?id=5', '/'],
+    ['moderator', '?importer=5', '/'], ['invoicer', '?importer=5', '/'], ['client', '?importer=5', '/marking'], ['supplier', '?importer=5', '/marking'], ['cargo', '?importer=5', '/marking'],
+  ] as [Role, string, string][])('%s на /marking/importer-shipments%s — на стартовой', async (role, search, start) => {
+    await open(`/marking/importer-shipments${search}`, role)
+    await waitFor(() => expect(window.location.pathname).toBe(start))
+    expect(screen.queryByText('Приёмка')).toBeNull()
+  })
+})
+
 describe('App: убранные страницы «Ввод в оборот» и «Передача клиенту»', () => {
   it.each([
     '/marking/importer-stock', '/marking/importer-stock/12', '/marking/importer-handover', '/marking/importer-handover/12',

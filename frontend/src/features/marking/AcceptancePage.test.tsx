@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Mock, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Employee, employeesApi } from '@/features/employees/employeesApi'
 import { ConfirmProvider } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { navigate } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
@@ -17,6 +18,7 @@ import { BillRows, Shipment, ShipmentItem, shipmentsApi } from './shipmentsApi'
 vi.mock('./importerShipmentsApi', () => ({ importerShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), reject: vi.fn(), undo: vi.fn() } }))
 vi.mock('./importerStockApi', () => ({ importerStockApi: { circulate: vi.fn(), circulateByKey: vi.fn(), handOver: vi.fn(), handOverByKey: vi.fn() } }))
 vi.mock('./markingApi', () => ({ markingApi: { clients: vi.fn() } }))
+vi.mock('@/features/employees/employeesApi', () => ({ employeesApi: { list: vi.fn() } }))
 vi.mock('./clientShipmentsApi', () => ({ clientShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), reject: vi.fn() } }))
 vi.mock('./shipmentsApi', async (importOriginal) => ({ ...await importOriginal<typeof import('./shipmentsApi')>(), shipmentsApi: { shipments: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
@@ -1219,7 +1221,7 @@ describe('Приёмка импортёра: оборот и передача н
 
       // Накладная на том же шаге (вторая строка не введена) — итог всё равно объявлен.
       await waitFor(() => expect(within(details()).getByRole('status').textContent).toBe('Коды введены в оборот'))
-      expect(circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 120 }], expect.stringMatching(/./), circulated([1])]])
+      expect(circulate.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 1, count: 120 }], expect.stringMatching(/./), circulated([1]), undefined]])
       expect(screen.queryByRole('dialog')).toBeNull()
       expect(handOver).not.toHaveBeenCalled()
       expect([chip(), picked()]).toEqual([null, [false, false, false]])
@@ -1241,7 +1243,7 @@ describe('Приёмка импортёра: оборот и передача н
       await handOverOpen(actor, '20 кодов')
 
       await waitFor(() => expect(within(details()).getByRole('status').textContent).toBe('Коды переданы клиенту'))
-      expect(handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 3, count: 20 }], expect.stringMatching(/./), ACT]])
+      expect(handOver.mock.calls).toEqual([[30, [{ fileId: 5, sourceRow: 3, count: 20 }], expect.stringMatching(/./), ACT, undefined]])
       expect(circulate).not.toHaveBeenCalled()
       // Нажатой кнопки больше нет — фокус на странице накладной.
       await waitFor(() => expect(document.activeElement).toBe(details()))
@@ -1309,7 +1311,7 @@ describe('Приёмка импортёра: оборот и передача н
 
       await actor.click(again())
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-      const request = [30, [{ fileId: 5, sourceRow: 2, count: 60 }], expect.stringMatching(/./), circulated([2])]
+      const request = [30, [{ fileId: 5, sourceRow: 2, count: 60 }], expect.stringMatching(/./), circulated([2]), undefined]
       expect(circulate.mock.calls).toEqual([request, request])
       expect(screen.queryByRole('alert')).toBeNull()
     })
@@ -1344,7 +1346,7 @@ describe('Приёмка импортёра: оборот и передача н
       expect([stage(1)[0], rowNote(1)[0], within(lines()).queryByRole('checkbox')]).toEqual(['Введите в оборот', 'ИП Сёмин', null])
       await actor.click(pageButton('Передать клиенту'))
       await handOverOpen(actor, '40 кодов')
-      expect(handOver.mock.calls).toEqual([[25, [{ fileId: 5, sourceRow: 1, count: 40 }], expect.stringMatching(/./), ACT]])
+      expect(handOver.mock.calls).toEqual([[25, [{ fileId: 5, sourceRow: 1, count: 40 }], expect.stringMatching(/./), ACT, undefined]])
     })
   })
 
@@ -1409,8 +1411,8 @@ describe('Приёмка импортёра: оборот и передача н
 
     const all = [{ fileId: 5, sourceRow: 1, count: 120 }, { fileId: 5, sourceRow: 2, count: 60 }]
     expect(accept.mock.calls).toEqual([[30, 180]])
-    expect(circulate.mock.calls).toEqual([[30, all, expect.stringMatching(/./), circulated([1, 2])]])
-    expect(handOver.mock.calls).toEqual([[30, all, expect.stringMatching(/./), ACT]])
+    expect(circulate.mock.calls).toEqual([[30, all, expect.stringMatching(/./), circulated([1, 2]), undefined]])
+    expect(handOver.mock.calls).toEqual([[30, all, expect.stringMatching(/./), ACT, undefined]])
     expect(importerShipments).toHaveBeenCalledTimes(4)
     expectButtons([])
 
@@ -1453,6 +1455,142 @@ describe('Приёмка импортёра: оборот и передача н
     expect(screen.getAllByRole('alert').map((one) => [one.textContent, one.closest('[role="dialog"]') !== null])).toEqual([['Коды уже введены', true]])
     expect(importerShipments).toHaveBeenCalledTimes(2)
     expect(pageStatus()).toBe('')
+  })
+})
+
+// Администратор действует за отключённого импортёра (?importer=): вводит его коды в оборот и передаёт клиенту; решения по
+// накладным (принять, отклонить, отменить приёмку) ему закрыты.
+describe('Приёмка отключённого импортёра: администратор', () => {
+  const admin: User = { id: 1, name: 'Админ', email: 'admin@example.com', role: 'admin' }
+  const employees = vi.mocked(employeesApi.list)
+  const employee = (extra: Partial<Employee> = {}): Employee =>
+    ({ id: 9, name: 'Пётр', email: 'importer@example.com', role: 'importer', company: 'ТОО Импорт', disabled: true, createdAt: '2026-12-01', estimateCount: 0, ...extra })
+  const HIS = `${LIST}?importer=9`
+  const at = (one: ImporterShipment) => { importerShipments.mockResolvedValue([one]); return openAt(`${HIS}&id=${one.id}`, admin) }
+  const text = (name: string) => `Приёмка импортёра ${name}: он отключён, вы действуете за него`
+  beforeEach(() => {
+    importerShipments.mockResolvedValue(steps())
+    billRows.mockResolvedValue(RULED)
+    employees.mockResolvedValue([employee({ id: 8, company: 'ТОО Другой' }), employee()])
+  })
+
+  it('накладные запрашиваются с id импортёра; над списком — за кого действует администратор', async () => {
+    await openAt(HIS, admin)
+    expect(await screen.findByText(text('«ТОО Импорт»'))).toBeTruthy()
+    expect(importerShipments.mock.calls).toEqual([[9]])
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Приёмка')
+    expect(numbers()).toEqual(['26', '25', '27', '24', '23'])
+  })
+
+  it.each<[string, () => Promise<Employee[]>, string]>([
+    ['компании нет — имя', async () => [employee({ company: '' })], '«Пётр»'],
+    ['среди сотрудников его нет — номер', async () => [employee({ id: 8 })], '№ 9'],
+    ['сотрудники не загрузились — номер', async () => { throw new Error('Сеть недоступна') }, '№ 9'],
+  ])('%s', async (_, answer, name) => {
+    employees.mockImplementation(answer)
+    await openAt(HIS, admin)
+    expect(await screen.findByText(text(name))).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('сервер не отдал накладные (импортёр действующий) — его ответ, без «он отключён»; «Повторить» — снова с id импортёра', async () => {
+    importerShipments.mockRejectedValueOnce(new Error('Импортёр не отключён'))
+    const actor = await openAt(HIS, admin)
+    await act(async () => {})
+    expect(screen.getByRole('alert').textContent).toContain('Импортёр не отключён')
+    expect(screen.queryByText(/вы действуете за него/)).toBeNull()
+
+    await actor.click(screen.getByRole('button', { name: 'Повторить' }))
+    expect(await screen.findByText(text('«ТОО Импорт»'))).toBeTruthy()
+    expect(importerShipments.mock.calls).toEqual([[9], [9]])
+  })
+
+  it('importer остаётся в адресе: выбор места, накладная и возврат в список', async () => {
+    const actor = await openAt(HIS, admin)
+    await actor.click(segment('У вас, в обороте'))
+    expect([address(), numbers()]).toEqual([`${HIS}&place=handover`, ['27', '24']])
+    await actor.click(within(rowOf(27)).getByRole('link', { name: '№ 27' }))
+    expect(address()).toBe(`${HIS}&id=27&place=handover`)
+    expect(within(details()).getByRole('heading', { level: 1, name: 'Накладная № 27' })).toBeTruthy()
+    expect(within(details()).getByText(text('«ТОО Импорт»'))).toBeTruthy()
+
+    await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
+    expect([address(), chosen(), numbers()]).toEqual([`${HIS}&place=handover`, ['У вас, в обороте'], ['27', '24']])
+  })
+
+  it('накладной нет — «Накладная не найдена», назад — в «Приёмку» того же импортёра', async () => {
+    await openAt(`${HIS}&id=999`, admin)
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Накладная не найдена')
+    expect(screen.getByRole('link', { name: 'Приёмка' }).getAttribute('href')).toBe(HIS)
+  })
+
+  it('перешли к другому импортёру — его накладные и его название, прежних нет', async () => {
+    await openAt(HIS, admin)
+    await screen.findByText(text('«ТОО Импорт»'))
+    importerShipments.mockResolvedValue([inWork(35, [part(1, { accepted: 180 })])])
+    act(() => navigate(`${LIST}?importer=8`, { search: true }))
+    expect(await screen.findByText(text('«ТОО Другой»'))).toBeTruthy()
+    expect(screen.queryByText(text('«ТОО Импорт»'))).toBeNull()
+    expect([importerShipments.mock.calls, numbers()]).toEqual([[[9], [8]], ['35']])
+  })
+
+  // Те же накладные у самого импортёра — с кнопками решения («Приёмка импортёра: оборот и передача на странице накладной»).
+  it.each<[string, ImporterShipment, string[]]>([
+    ['ждёт приёмки', toImporter(26, 'sent', '2026-12-06T08:00:00Z'), []],
+    ['принята, приёмку можно отменить', inWork(25, [part(1, { accepted: 180 })], { undoable: true }), ['Ввести в оборот · 180 кодов']],
+    ['принята без логистики, можно вернуть в заказ', inWork(25, [part(1, { accepted: 180 })], { undoable: true, direct: true }), ['Ввести в оборот · 180 кодов']],
+    ['введена в оборот', inWork(25, [part(1, { circulated: 180 })]), ['Передать клиенту · 180 кодов']],
+    ['вернул клиент', inWork(25, [part(1, { circulated: 180, returned: RETURNED })]), ['Передать клиенту · 180 кодов']],
+    ['ждёт клиента', inWork(25, [part(1, { clientWaiting: 180 })]), []],
+    ['отклонена', toImporter(29, 'rejected', '2026-12-09T08:00:00Z'), []],
+  ])('%s: из кнопок — только ввод в оборот и передача клиенту', async (_, one, names) => {
+    await at(one)
+    expectButtons(names)
+  })
+
+  it('ввод в оборот и передача — с id импортёра, список после каждого шага перечитан с ним же', async () => {
+    let own = inWork(25, [part(1, { accepted: 180 })])
+    importerShipments.mockImplementation(async () => [own])
+    circulate.mockImplementation(async () => { own = inWork(25, [part(1, { circulated: 180 })]); return operation })
+    handOver.mockImplementation(async () => { own = inWork(25, [part(1, { clientWaiting: 180 })]); return operation })
+    const actor = await openAt(`${HIS}&id=25`, admin)
+
+    await actor.click(pageButton('Ввести в оборот'))
+    await circulateOpen(actor, '180 кодов')
+    await waitFor(() => expect(pageButton('Передать клиенту').disabled).toBe(false))
+    expect(pageStatus()).toBe('Коды введены в оборот')
+    await actor.click(pageButton('Передать клиенту'))
+    await handOverOpen(actor, '180 кодов')
+    await waitFor(() => expect(pageStatus()).toBe('Коды переданы клиенту'))
+
+    const items = [{ fileId: 5, sourceRow: 1, count: 180 }]
+    expect(circulate.mock.calls).toEqual([[25, items, expect.stringMatching(/./), circulated([1]), 9]])
+    expect(handOver.mock.calls).toEqual([[25, items, expect.stringMatching(/./), ACT, 9]])
+    expect(importerShipments.mock.calls).toEqual([[9], [9], [9]])
+    expect(address()).toBe(`${HIS}&id=25`)
+    expectButtons([])
+  })
+
+  it('строки заказа и фото — с id импортёра', async () => {
+    billRows.mockResolvedValue({ ...RULED, rows: RULED.rows.map((row) => ({ ...row, photo: 'data:image/png;base64,AAAA' })) })
+    vi.mocked(importerShipmentsApi.photoUrl).mockReturnValue('/photo')
+    const actor = await at(inWork(25, [part(1, { accepted: 180 })]))
+    await actor.click(await within(lines()).findByRole('button', { name: 'Фото строки 1' }))
+    expect(billRows.mock.calls).toEqual([[25, 9]])
+    expect(vi.mocked(importerShipmentsApi.photoUrl)).toHaveBeenLastCalledWith(25, 5, 1, 9)
+  })
+
+  it('сам импортёр с ?importer= в адресе — своя «Приёмка»: запросы без id, без пояснения, с кнопками решения', async () => {
+    const actor = await openAt(`${LIST}?importer=8`)
+    await act(async () => {})
+    expect(importerShipments.mock.calls).toEqual([[undefined]])
+    expect(employees).not.toHaveBeenCalled()
+    expect(screen.queryByText(/вы действуете за него/)).toBeNull()
+
+    await actor.click(within(rowOf(26)).getByRole('link', { name: '№ 26' }))
+    expect(address()).toBe(`${LIST}?id=26`)
+    expectButtons(['Приехало не всё', 'Отклонить', 'Принять · 180 кодов'])
+    expect(billRows.mock.calls).toEqual([[26]])
   })
 })
 

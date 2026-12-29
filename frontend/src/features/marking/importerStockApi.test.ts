@@ -33,6 +33,12 @@ describe('importerStockApi.stock', () => {
     fetchMock.mockResolvedValue(json({}))
     expect(await importerStockApi.stock()).toEqual([])
   })
+
+  it('администратор за отключённого импортёра — ?importer=', async () => {
+    fetchMock.mockResolvedValue(json({ rows: [stockRow] }))
+    expect(await importerStockApi.stock(9)).toEqual([stockRow])
+    expect(sent()).toMatchObject({ url: '/api/marking/importer-stock?importer=9', method: 'GET' })
+  })
 })
 
 it('ввод в оборот и передача клиенту: данные окна — в теле запроса полем details', async () => {
@@ -64,6 +70,15 @@ describe.each([
 
     fetchMock.mockResolvedValue(json({ ...operation, items: null }))
     expect((await run(7, [{ fileId: 1, sourceRow: 5, count: 60 }], 'k1')).items).toEqual([])
+  })
+
+  it('администратор за отключённого импортёра: importer — в адресе действия и поиска по ключу, а не в теле', async () => {
+    fetchMock.mockImplementation(async () => json(operation, 201))
+    await run(7, [{ fileId: 1, sourceRow: 5, count: 60 }], 'k1', undefined, 9)
+    expect(sent()).toMatchObject({ url: `${path}?importer=9`, method: 'POST' })
+    expect(JSON.parse(sent().body as string)).toEqual({ shipmentId: 7, items: [{ fileId: 1, sourceRow: 5, count: 60 }], requestKey: 'k1' })
+    expect(await byKey('k 1', 9)).toEqual(operation)
+    expect(sent()).toMatchObject({ url: `${path}/by-key/k%201?importer=9`, method: 'GET' })
   })
 
   it('409 — status и сообщение сервера; список нехватки из error.short тела — в short ошибки', async () => {

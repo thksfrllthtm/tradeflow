@@ -126,6 +126,29 @@ describe('EmployeesPage, компания импортёра', () => {
   })
 })
 
+describe('EmployeesPage, «Приёмка» отключённого импортёра', () => {
+  const acceptance = async (id: number) => within(await rowOf(`user${id}@example.com`)).queryByRole('link', { name: 'Приёмка' })
+
+  it('ссылка — только у заблокированного импортёра, ведёт в его «Приёмку»', async () => {
+    vi.mocked(employeesApi.list).mockResolvedValue([
+      employee(2, 'importer'), { ...employee(3, 'importer'), disabled: true }, { ...employee(4, 'cargo'), disabled: true }, { ...employee(5, 'client'), disabled: true }, employee(6, 'invoicer'),
+    ])
+    render(<EmployeesPage user={admin} onLogout={() => {}} />)
+    expect((await acceptance(3))?.getAttribute('href')).toBe('/marking/importer-shipments?importer=3')
+    for (const id of [2, 4, 5, 6]) expect(await acceptance(id)).toBeNull()
+  })
+
+  it('разблокировали — ссылки больше нет', async () => {
+    vi.mocked(employeesApi.list).mockResolvedValue([{ ...employee(3, 'importer'), disabled: true }])
+    vi.mocked(employeesApi.update).mockResolvedValue(employee(3, 'importer'))
+    render(<ConfirmProvider><EmployeesPage user={admin} onLogout={() => {}} /></ConfirmProvider>)
+    expect(await acceptance(3)).toBeTruthy()
+    fireEvent.click(within(await rowOf('user3@example.com')).getByRole('button', { name: 'Разблокировать' }))
+    await waitFor(async () => expect(await acceptance(3)).toBeNull())
+    expect(employeesApi.update).toHaveBeenCalledWith(3, { disabled: false })
+  })
+})
+
 describe('EmployeesPage, смена роли и блокировка', () => {
   const PENDING = 'Накладные, которые ждут приёмки этим сотрудником, отклонятся, а коды вернутся отправителю.'
   const roleOf = async (id: number) => await screen.findByLabelText(`Роль user${id}@example.com`) as HTMLSelectElement

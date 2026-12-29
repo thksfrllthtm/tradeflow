@@ -48,7 +48,7 @@ func (s *Service) StaffWork(ctx context.Context, userID int64) StaffWork {
 // NotifyStaffLeft — администратор отключил, удалил сотрудника или сменил ему роль; work — что ждало сотрудника до этого
 // (StaffWork). Заказы, с которых снялось закрепление (импортёра удалили), снова свободны: узнают владельцы и остальные
 // импортёры. Накладные, которые за него отклонила система, — тот, к кому вернулись коды: отправитель (ушёл логист), логист
-// (ушёл импортёр), импортёр (ушёл клиент). Накладная ещё ждёт (правка её получателя не тронула) — ничего. Узнаёт и сам
+// (ушёл импортёр), импортёр (ушёл клиент), а отключён и он — администраторы (notifyStockReturned). Накладная ещё ждёт (правка её получателя не тронула) — ничего. Узнаёт и сам
 // администратор, если он среди получателей: это не эхо его действия, а то, что после него осталось. Каждая запись
 // перечитывается, и уведомление — только о том, что действительно изменилось: вызывать можно и после правки с ошибкой (она
 // могла записаться, а упасть — следующий за ней шаг).
@@ -104,6 +104,7 @@ func (s *Service) NotifyStaffLeft(ctx context.Context, work StaffWork) {
 		} else if shipment.RejectedBySystem && shipment.Status == repository.MarkingShipmentRejected {
 			s.notify(ctx, 0, toImporter, repository.MarkingNotification{Kind: NoticeClientBillRejected, FileID: s.billOrder(ctx, shipment), BillID: &id,
 				Title: fmt.Sprintf("Накладная № %d отклонена — коды вернулись к вам", id), Detail: shipment.ClientName + " · " + shipment.Note}, shipment.ImporterID)
+			s.notifyStockReturned(ctx, shipment, shipment.Note)
 		}
 	}
 }

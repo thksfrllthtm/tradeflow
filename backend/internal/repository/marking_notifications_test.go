@@ -199,28 +199,36 @@ func TestMarkingNotificationsRolesAndReads(t *testing.T) {
 	}
 }
 
-// Собственные заказы импортёра — созданные им, без закрепления и со строкой без решения (отправленные или нет). Законченные,
-// без строк, закреплённые за кем-то и чужие — не в счёт.
+// Собственные заказы импортёра — созданные им, без закрепления и ещё в работе: есть строка без решения (отправленные или
+// нет) либо код, не отправленный логистике. Законченные с отправленными кодами, без строк, закреплённые за кем-то и чужие —
+// не в счёт.
 func TestMarkingImporterOwnOrders(t *testing.T) {
 	f := newShipmentsFixture(t)
 	importer, other, client := f.user("importer", "", RoleImporter).ID, f.user("other", "", RoleImporter).ID, f.user("client", "", RoleClient).ID
+	bill := MarkingShipment{ClientID: client, CargoID: f.user("cargo", "", RoleCargo).ID, Status: MarkingShipmentSent, Items: JSON("[]")}
+	if err := f.repo.db.Create(&bill).Error; err != nil {
+		t.Fatal(err)
+	}
 	two := map[int]int{1: 1, 2: 1}
 	for _, tc := range []struct {
-		name   string
-		owner  int64
-		rows   map[int]int
-		values map[string]any
+		name    string
+		owner   int64
+		rows    map[int]int
+		values  map[string]any
+		shipped int // сколько кодов заказа уже в накладной логистике
 	}{
-		{"в работе", importer, two, nil},
-		{"решена одна строка из двух", importer, two, map[string]any{"received_count": 1}},
-		{"не отправлен", importer, two, map[string]any{"sent_count": 0}},
-		{"закончен", importer, two, map[string]any{"received_count": 2}},
-		{"закончен с отказом", importer, two, map[string]any{"received_count": 1, "rejected_count": 1}},
-		{"без строк", importer, nil, nil},
-		{"закреплён за другим", importer, two, map[string]any{"assignee_id": other}},
-		{"закреплён за ним самим", importer, two, map[string]any{"assignee_id": importer}},
-		{"чужой, закреплён за ним", client, two, map[string]any{"assignee_id": importer}},
-		{"чужой без закрепления", client, two, nil},
+		{"в работе", importer, two, nil, 0},
+		{"решена одна строка из двух", importer, two, map[string]any{"received_count": 1}, 2},
+		{"не отправлен", importer, two, map[string]any{"sent_count": 0}, 0},
+		{"закончен, коды не отправлены", importer, two, map[string]any{"received_count": 2}, 0},
+		{"закончен, отправлен один код из двух", importer, two, map[string]any{"received_count": 2}, 1},
+		{"закончен, коды отправлены", importer, two, map[string]any{"received_count": 2}, 2},
+		{"закончен с отказом, коды отправлены", importer, two, map[string]any{"received_count": 1, "rejected_count": 1}, 2},
+		{"без строк", importer, nil, nil, 0},
+		{"закреплён за другим", importer, two, map[string]any{"assignee_id": other}, 0},
+		{"закреплён за ним самим", importer, two, map[string]any{"assignee_id": importer}, 0},
+		{"чужой, закреплён за ним", client, two, map[string]any{"assignee_id": importer}, 0},
+		{"чужой без закрепления", client, two, nil, 0},
 	} {
 		order := f.order(tc.owner, false, tc.rows)
 		if len(tc.values) > 0 {
@@ -228,9 +236,15 @@ func TestMarkingImporterOwnOrders(t *testing.T) {
 				t.Fatalf("%s: %v", tc.name, err)
 			}
 		}
+		if tc.shipped > 0 {
+			if err := f.repo.db.Exec("UPDATE marking_codes SET shipment_id = ? WHERE id IN (SELECT id FROM marking_codes WHERE file_id = ? ORDER BY id LIMIT ?)",
+				bill.ID, order.ID, tc.shipped).Error; err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+		}
 	}
 	// У клиента незакреплённый заказ в работе есть, но он не импортёр: такой заказ закрепляют как обычно — не в счёт.
-	for user, want := range map[int64]int64{importer: 3, other: 0, client: 0} {
+	for user, want := range map[int64]int64{importer: 5, other: 0, client: 0} {
 		if got, err := f.repo.MarkingImporterOwnOrders(f.ctx, user); err != nil || got != want {
 			t.Errorf("собственных заказов в работе у %d: %d %v, ждали %d", user, got, err, want)
 		}

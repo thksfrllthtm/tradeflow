@@ -1328,8 +1328,9 @@ export function MarkingPage({ user, fileId, onLogout }: { user: User; fileId: nu
     loadMine()
     return () => { mineRun.current++ }
   }, [needMine, loadMine])
-  // Накладные клиенту импортёр видит и отзывает только в заказе, который создал сам: чужой он лишь обрабатывает.
-  const holds = ownOrder && mine !== null && mine.rows.size > 0
+  // Накладные клиенту импортёр видит и отзывает в заказе, который создал сам, и в заказе, который ведёт другой импортёр-автор
+  // (его заказ передали другому импортёру — свои накладные остались за ним). Заказ клиента он лишь обрабатывает: там — нет.
+  const holds = (ownOrder || result?.importerId != null && result.importerId === result.createdBy) && mine !== null && mine.rows.size > 0
   // Вкладка «Передачи» — владельцу заказа с кодами (или тому, кто действует за него), логисту (его передачи с этим заказом) и импортёру, у которого есть коды
   // своего заказа (его накладные клиенту).
   const transfersTab = owner && hasMarks || cargo || holds

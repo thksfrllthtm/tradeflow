@@ -1,7 +1,8 @@
 package httpapi
 
 // Склад импортёра: ввод кодов в оборот (имитация: отметка и данные декларации, без ISMET) и передача введённых
-// клиенту с данными акта — только импортёру (requireRoles на маршрутах), каждому — его склад и его операции. Страница
+// клиенту с данными акта — импортёру, каждому — его склад и его операции, а за отключённого — администратору
+// (actingImporter на маршрутах). Страница
 // «Приёмка» делает это по накладным от логиста.
 
 import (
@@ -15,7 +16,7 @@ import (
 
 // markingImporterStock — склад импортёра: {"rows":[…]} по строке на строку заказов с кодами в принятых им передачах.
 func (s *Server) markingImporterStock(c *gin.Context) {
-	rows, err := s.marking.ImporterStock(c.Request.Context(), currentUser(c).ID)
+	rows, err := s.marking.ImporterStock(c.Request.Context(), markingImporter(c))
 	if err != nil {
 		markingError(c, err)
 		return
@@ -57,7 +58,7 @@ func (s *Server) createMarkingImporterOperation(kind string) gin.HandlerFunc {
 			badRequest(c, "Не удалось прочитать операцию", "items")
 			return
 		}
-		operation, created, err := s.marking.CreateImporterOperation(c.Request.Context(), currentUser(c).ID, kind, input.ShipmentID, input.RequestKey, input.Items, details, act)
+		operation, created, err := s.marking.CreateImporterOperation(c.Request.Context(), markingImporter(c), kind, input.ShipmentID, input.RequestKey, input.Items, details, act)
 		if err != nil {
 			shipmentError(c, err, "Заказ не найден")
 			return
@@ -74,7 +75,7 @@ func (s *Server) createMarkingImporterOperation(kind string) gin.HandlerFunc {
 // ключ не по формату — 400, такой операции у импортёра нет — 404.
 func (s *Server) markingImporterOperationByKey(kind string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		operation, err := s.marking.ImporterOperationByKey(c.Request.Context(), currentUser(c).ID, kind, c.Param("key"))
+		operation, err := s.marking.ImporterOperationByKey(c.Request.Context(), markingImporter(c), kind, c.Param("key"))
 		if err != nil {
 			shipmentError(c, err, "Операция не найдена")
 			return

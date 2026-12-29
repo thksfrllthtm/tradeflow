@@ -842,9 +842,9 @@ func (s *Server) releaseMarkingFile(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// assignMarkingFile — JSON {"userId": 12}: администратор закрепляет заказ за импортером: 204; заказ отключённого
-// импортёра не закрепляется, а передаётся (marking.Assign) — тоже 204. Не импортер, нет такого сотрудника, заказ
-// действующего импортера или заказ отключённого с закреплением — 400, файл ещё обрабатывается — 409.
+// assignMarkingFile — JSON {"userId": 12}: администратор закрепляет заказ за импортером: 204; собственный заказ
+// импортёра не закрепляется, а передаётся (marking.Assign) — тоже 204. Не импортер, нет такого сотрудника, передача
+// самому автору или заказ импортёра с закреплением — 400, файл ещё обрабатывается — 409.
 func (s *Server) assignMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok || !s.markingParsed(c, id) {
@@ -858,10 +858,17 @@ func (s *Server) assignMarkingFile(c *gin.Context) {
 		badRequest(c, "Укажите импортера", "userId")
 		return
 	}
-	if err := s.marking.Assign(c.Request.Context(), id, *input.UserID); err != nil {
+	from, err := s.marking.Assign(c.Request.Context(), id, *input.UserID)
+	if err != nil {
 		markingError(c, err)
 		return
 	}
+	// В журнал действий: кому, а при передаче — и от кого: в самом заказе прежнего автора потом не узнать.
+	note := fmt.Sprintf("импортёру %d", *input.UserID)
+	if from != 0 {
+		note = fmt.Sprintf("от импортёра %d импортёру %d", from, *input.UserID)
+	}
+	c.Set(actionNoteKey, note)
 	c.Status(http.StatusNoContent)
 }
 

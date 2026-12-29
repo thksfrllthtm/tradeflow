@@ -14724,6 +14724,34 @@ describe('MarkingPage: импортёр, у которого коды заказ
     noActions()
   })
 
+  // Заказ импортёра-автора (id 11) передали ему от отключённого: ведёт его автор, а накладные клиенту остались за прежним (id 8).
+  it('заказ ведёт другой импортёр — его автор: у прежнего вкладка «Передачи» со своей накладной клиенту и её отзывом', async () => {
+    vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { clientWaiting: 10 })])
+    vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([bill()])
+    const { user } = await openFile({ ...order(10, 10), createdBy: 11, importerId: 11, importerName: 'ТОО Другой' }, importer)
+    await loaded()
+    const panel = sidePanel('Передачи')
+    expect(panel.querySelectorAll('li.mk-transfer')).toHaveLength(1)
+    expect(within(panel).getByText('Накладная № 5')).toBeTruthy()
+    await user.click(recallButton())
+    await waitFor(() => expect(clientShipmentsApi.recall).toHaveBeenCalledWith(5))
+    noActions()
+  })
+
+  it.each<[string, Partial<MarkingFile>, number]>([
+    ['заказ клиента ведёт он сам', { createdBy: 3, importerId: 8 }, 12],
+    ['заказ клиента ведёт другой импортёр', { createdBy: 3, importerId: 11, importerName: 'ТОО Другой' }, 12],
+    ['заказ клиента никто не ведёт', { createdBy: 3, importerId: null, importerName: '' }, 12],
+    ['заказ другого импортёра-автора, но его кодов в нём нет', { createdBy: 11, importerId: 11, importerName: 'ТОО Другой' }, 99],
+  ])('%s — вкладки «Передачи» нет', async (_, extra, fileId) => {
+    vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { fileId, clientWaiting: 10 })])
+    vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([bill()])
+    await openFile({ ...order(10, 10), ...extra }, importer)
+    await loadedCodes()
+    expect(screen.queryByRole('tab', { name: /^Передачи/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Отозвать накладную/ })).toBeNull()
+  })
+
   it.each<[string, User, number]>([
     ['клиент, смотрит импортёр', importer, 3], ['поставщик, смотрит импортёр', importer, 9], ['клиент, смотрит администратор', admin, 3], ['поставщик, смотрит администратор', admin, 9],
   ])('заказ создал %s — кнопок «за клиента» нет, даже если клиент без входа', async (_, actor, createdBy) => {

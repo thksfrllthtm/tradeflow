@@ -106,6 +106,19 @@ func (r *Repository) MarkingImporterStock(ctx context.Context, importerID int64)
 	return rows, err
 }
 
+// MarkingImporterHeld — сколько кодов на складе импортёра importerID ещё не передано клиенту: с ними осталось работать
+// (ввести в оборот, передать). Коды в накладной, которая ждёт клиента, не в счёт: вернутся — об этом скажет его отказ.
+// Сотрудник сейчас не импортёр — 0: администратору его склад не открыть (marking.ActingImporter).
+func (r *Repository) MarkingImporterHeld(ctx context.Context, importerID int64) (int64, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Raw(`SELECT count(*) FROM marking_codes c
+		JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
+		JOIN users u ON u.id = i.importer_id AND u.role = ?
+		WHERE i.importer_id = ? AND i.importer_deleted_name IS NULL AND i.status = ? AND c.handover_id IS NULL`,
+		RoleImporter, importerID, MarkingShipmentAccepted).Scan(&count).Error
+	return count, err
+}
+
 // markingOperationStep — что помечает операция kind: колонка кода и условие «доступен для этого шага» (в оборот — ещё
 // не введённые, клиенту — введённые и ещё не переданные).
 func markingOperationStep(kind string) (column, available string, err error) {

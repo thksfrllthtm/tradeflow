@@ -23,6 +23,7 @@ type NotificationRepository interface {
 	MarkingImporterOrders(ctx context.Context, userID int64) ([]int64, error)
 	MarkingImporterOwnOrders(ctx context.Context, userID int64) (int64, error)
 	MarkingWaitingBills(ctx context.Context, userID int64) (repository.MarkingWaitingBills, error)
+	MarkingImporterHeld(ctx context.Context, importerID int64) (int64, error)
 	SetMarkingShipmentSender(ctx context.Context, id, userID int64) error
 	JoinMarkingNotification(ctx context.Context, roles []string, kind string, among []string, within time.Duration, n repository.MarkingNotification) (bool, error)
 	MarkingNotifications(ctx context.Context, userID, before int64, limit int) ([]repository.MarkingNotification, error)
@@ -74,6 +75,8 @@ const (
 
 	// Администраторам: за отключённым импортёром остались заказы.
 	NoticeImporterGone = "importer_gone"
+	// Администраторам: коды лежат на складе отключённого импортёра (BillID — его id, notifyImporterStock).
+	NoticeImporterStock = "importer_stock"
 )
 
 // Кому положено событие: уведомление записывается, только если получатель сейчас действующий сотрудник одной из этих ролей
@@ -201,12 +204,16 @@ func (s *Service) notifyAdmins(ctx context.Context, actorID int64, n repository.
 // заказы открывает сам — они не в счёт; у отключённого не импортёра (клиент, поставщик; импортёр, которого одной правкой
 // отключили и сменили ему роль) собственных заказов импортёра нет: его заказы закрепляют как обычно.
 // Узнают все действующие администраторы — и тот, кто отключил: это не эхо его действия, а дело, которое после него осталось.
+// О кодах на складе отключённого — отдельное уведомление (notifyImporterHeld), и без единого заказа.
 //
 // ponytail: повторная правка такого сотрудника со сменой роли или отключением напомнит ещё раз; запоминать, что уже
 // напоминали, — если станет мешать.
 func (s *Service) NotifyImporterGone(ctx context.Context, userID int64, name string, disabled bool) {
 	if s.Notifications == nil {
 		return
+	}
+	if disabled {
+		s.notifyImporterHeld(ctx, userID, name)
 	}
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
 	defer cancel()

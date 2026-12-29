@@ -75,6 +75,9 @@ func (s *Service) AcceptClientShipment(ctx context.Context, id, clientID int64, 
 		}
 		s.notify(ctx, clientID, toImporter, repository.MarkingNotification{Kind: NoticeClientBillAccepted, Title: title,
 			Detail: shipment.ClientName, FileID: s.billOrder(ctx, shipment), BillID: &id}, shipment.ImporterID)
+		if len(missing) > 0 {
+			s.notifyStockReturned(ctx, shipment, note)
+		}
 	}
 	return shipment, err
 }
@@ -94,12 +97,14 @@ func (s *Service) RejectClientShipment(ctx context.Context, id, clientID int64, 
 	if err == nil {
 		s.notify(ctx, clientID, toImporter, repository.MarkingNotification{Kind: NoticeClientBillRejected, FileID: s.billOrder(ctx, shipment), BillID: &id,
 			Title: fmt.Sprintf("Клиент отклонил накладную № %d", id), Detail: shipment.ClientName + " · " + note}, shipment.ImporterID)
+		s.notifyStockReturned(ctx, shipment, note)
 	}
 	return shipment, err
 }
 
-// billOrder — заказ накладной shipment для ссылки уведомления, если её импортёр создал этот заказ сам: такую накладную он видит
-// на странице заказа («Передачи»). Заказ клиента, который он лишь ведёт, — nil: накладной там нет, сайт поведёт в «Приёмку»,
+// billOrder — заказ накладной shipment для ссылки уведомления, если этот заказ создал её импортёр или другой импортёр (заказ
+// передали, RecallClientShipment): такую накладную он видит на странице заказа («Передачи»). Заказ клиента, который он лишь
+// ведёт, — nil: накладной там нет, сайт поведёт в «Приёмку»,
 // где её коды — в накладной от логистики. Заказов несколько — решает заказ первой позиции; состав или доступ не прочитан —
 // тоже nil: действие уже выполнено и от этого не падает.
 func (s *Service) billOrder(ctx context.Context, shipment repository.MarkingClientShipment) *int64 {
@@ -117,7 +122,7 @@ func (s *Service) billOrder(ctx context.Context, shipment repository.MarkingClie
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		log.Printf("marking file %d: access not read for notification: %v", id, err)
 	}
-	if err != nil || access.Owner != shipment.ImporterID {
+	if err != nil || access.Owner != shipment.ImporterID && access.OwnerRole != repository.RoleImporter {
 		return nil
 	}
 	return &id
@@ -161,8 +166,9 @@ func (s *Service) ClientShipmentPhoto(ctx context.Context, id, clientID, fileID 
 
 // RecallClientShipment — импортёр importerID отзывает свою ждущую накладную id целиком: она удаляется, коды снова у него
 // в обороте. Нет или чужая — repository.ErrNotFound, клиент уже решил — ConflictError. Отзывает он только накладную
-// заказов, которые создал сам: заказ, который он лишь обрабатывает (или автор которого неизвестен), — ForbiddenError,
-// такую передачу исправляет клиент, отклонив её.
+// заказов, автор которых — он сам или другой импортёр: заказы передают между импортёрами (Assign), и прежний автор
+// отзывает то, что успел отправить. Заказ клиента, поставщика или сотрудника, который он лишь обрабатывает (или автор
+// которого неизвестен), — ForbiddenError, такую передачу исправляет клиент, отклонив её.
 func (s *Service) RecallClientShipment(ctx context.Context, id, importerID int64) error {
 	shipment, err := s.files.MarkingClientShipment(ctx, id)
 	if err != nil {
@@ -180,8 +186,8 @@ func (s *Service) RecallClientShipment(ctx context.Context, id, importerID int64
 		if err != nil && !errors.Is(err, repository.ErrNotFound) {
 			return err
 		}
-		if err != nil || access.Owner != importerID {
-			return &ForbiddenError{Message: "В накладной есть заказ, который создали не вы: отозвать её нельзя, её может отклонить клиент"}
+		if err != nil || access.Owner != importerID && access.OwnerRole != repository.RoleImporter {
+			return &ForbiddenError{Message: "В накладной есть заказ, который создал не импортёр: отозвать её нельзя, её может отклонить клиент"}
 		}
 	}
 	err = s.files.RecallMarkingClientShipment(ctx, id, importerID)

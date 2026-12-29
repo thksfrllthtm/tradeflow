@@ -240,6 +240,9 @@ describe('NotificationsBell: щелчок по уведомлению', () => {
     ['marks_ready', 12, null, '/marking/12'],
     ['edit_decided', 12, null, '/marking/12'],
     ['importer_gone', null, null, '/marking'],
+    // Коды отключённого импортёра — администратору; вместо накладной — номер импортёра.
+    ['importer_stock', null, 9, '/marking/importer-shipments?importer=9'],
+    ['importer_stock', null, null, '/marking'],
     ['order_assigned', null, null, '/marking'],
   ])('%s (заказ %s, накладная %s) ведёт на %s', async (kind, fileId, billId, url) => {
     await showOpen({ items: [note({ kind, fileId, billId })], unread: 1 })

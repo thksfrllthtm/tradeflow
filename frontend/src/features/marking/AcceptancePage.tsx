@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { employeesApi } from '@/features/employees/employeesApi'
 import { Alert } from '@/shared/components/Alert/Alert'
 import { AppHeader } from '@/shared/components/AppHeader/AppHeader'
 import { BackLink } from '@/shared/components/BackLink/BackLink'
@@ -11,8 +12,8 @@ import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { Link } from '@/shared/router/Link'
-import { navigate, pageOf, pageParam, parseRoute, paths, useQueryParams, useRefresh } from '@/shared/router/router'
-import { Role, User } from '@/shared/types/user'
+import { idOf, navigate, pageOf, pageParam, parseRoute, paths, useQueryParams, useRefresh } from '@/shared/router/router'
+import { Role, User, isAdmin } from '@/shared/types/user'
 import { Act, Acting, Action, BillPage, DONE, DecisionBill, DecisionSide } from './BillPage'
 import { clientShipmentsApi } from './clientShipmentsApi'
 import { STAGES, TURNS, billMatches, billStages, stageDetails } from './importerBill'
@@ -34,9 +35,6 @@ const STATUSES: ShipmentStatus[] = ['sent', 'accepted', 'rejected']
 // К чему приходит накладная после действия — итог диктору (DONE).
 const AFTER: Record<Action, keyof typeof DONE> = { sent: 'accepted', missing: 'accepted', reject: 'rejected', undo: 'sent', circulate: 'handover', handover: 'done' }
 
-// Адрес: ?id=<накладная> — её подробности; неверное значение — как без него.
-const billId = (query: URLSearchParams) => /^\d+$/.test(query.get('id') ?? '') ? Number(query.get('id')) : null
-
 // Чья «Приёмка»: пункт шапки, адрес, отправитель (столбец), загрузка.
 // decision — решение по накладной; нет (логист) — решают в «Маркировках» (CargoOrders), здесь только подробности для просмотра.
 type Side = {
@@ -46,16 +44,26 @@ type Side = {
   load: () => Promise<SideBill[]>
   decision?: DecisionSide
 }
+// importerId — администратор действует за этого отключённого импортёра: запросы — с его id, решения по накладной
+// (принять, отклонить, отменить приёмку) администратору закрыты.
+const importerSide = (importerId?: number): Side => ({
+  section: importerId ? 'marking' : 'importerShipments', address: paths.importerShipments, column: 'Логистика',
+  load: () => importerShipmentsApi.shipments(importerId).then((bills) => bills.map((bill) => ({ ...bill, who: cargoLabel(bill) }))),
+  decision: {
+    api: importerId ? {
+      ...importerShipmentsApi, undo: undefined,
+      rows: (id) => importerShipmentsApi.rows(id, importerId),
+      photoUrl: (id, fileId, sourceRow) => importerShipmentsApi.photoUrl(id, fileId, sourceRow, importerId),
+    } : importerShipmentsApi,
+    back: 'логистике', importer: true, importerId,
+  },
+})
 const SIDES: Partial<Record<Role, Side>> = {
   cargo: {
     section: 'marking', address: paths.acceptance, column: 'Клиент',
     load: () => shipmentsApi.shipments().then((bills) => bills.map((bill) => ({ ...bill, who: bill.clientName }))),
   },
-  importer: {
-    section: 'importerShipments', address: paths.importerShipments, column: 'Логистика',
-    load: () => importerShipmentsApi.shipments().then((bills) => bills.map((bill) => ({ ...bill, who: cargoLabel(bill) }))),
-    decision: { api: importerShipmentsApi, back: 'логистике', importer: true },
-  },
+  importer: importerSide(),
   client: {
     section: 'acceptance', address: paths.acceptance, column: 'Импортёр',
     load: () => clientShipmentsApi.shipments().then((bills) => bills.map((bill) => ({ ...bill, who: importerLabel(bill) }))),
@@ -67,21 +75,25 @@ const SIDES: Partial<Record<Role, Side>> = {
 // что «Маркировки» (MarkingListPage): этап накладной ячейкой «число, полоска, процент», с шагом получателя — жёлтый. Кнопок в
 // строках нет: шаг делают в накладной — строка открывает её подробности (?id=) на этой же странице; там же решают по частям, а
 // импортёр вводит коды в оборот и передаёт клиенту.
-// Логисту — только подробности накладной, без ?id= — его «Маркировки». Другим ролям страница не открывается (App).
+// Логисту — только подробности накладной, без ?id= — его «Маркировки». Администратору — «Приёмка»
+// отключённого импортёра (?importer=). Другим ролям страница не открывается (App).
 export function AcceptancePage({ user, onLogout }: { user: User; onLogout: () => void }) {
-  const side = SIDES[user.role]
-  const id = billId(useQueryParams()[0])
+  const [params] = useQueryParams()
+  const id = idOf(params, 'id')
+  const importerId = isAdmin(user) ? idOf(params, 'importer') : null
+  const side = useMemo(() => importerId ? importerSide(importerId) : SIDES[user.role], [importerId, user.role])
   const toOrders = user.role === 'cargo' && id === null
   useEffect(() => {
     // Адрес уже другой — страницу закрывают, переходить незачем.
     if (toOrders && parseRoute(window.location.pathname)?.page === 'acceptance') navigate(paths.marking(), { replace: true })
   }, [toOrders])
-  return side && !toOrders ? <SidePage side={side} user={user} onLogout={onLogout} /> : null
+  return side && !toOrders ? <SidePage key={importerId} side={side} user={user} onLogout={onLogout} /> : null
 }
 
 function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: () => void }) {
   const { address, decision, column } = side
   const importer = Boolean(decision?.importer)
+  const importerId = decision?.importerId
   // null — ещё не пришли.
   const [items, setItems] = useState<SideBill[] | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -96,11 +108,11 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
   // Плашка клиента (?status=) или место импортёра (?place=), поиск (?q=) и страница (?page=) — в адресе: переживают обновление
   // страницы и возврат из накладной (here).
   const [params, setParams] = useQueryParams()
-  const id = billId(params)
+  const id = idOf(params, 'id')
   const status = importer ? undefined : STATUSES.find((value) => value === params.get('status'))
   const query = params.get('q') ?? ''
   const page = pageOf(params)
-  const here = { status, place: importer ? params.get('place') ?? '' : '', q: query, page }
+  const here = { importer: importerId, status, place: importer ? params.get('place') ?? '' : '', q: query, page }
 
   // Показывается ответ только последнего запроса; прежний список, пока идёт новый, остаётся.
   const request = useRef(0)
@@ -118,6 +130,15 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
     void load()
     return () => { alive.current = false; request.current++ }
   }, [])
+  // За кого действует администратор: компания или имя; не нашлось — номер. Пусто — ещё не известно.
+  const [actingFor, setActingFor] = useState('')
+  useEffect(() => {
+    if (!importerId) return
+    employeesApi.list().catch(() => []).then((employees) => {
+      const found = employees.find((one) => one.id === importerId), name = found?.company || found?.name
+      if (alive.current) setActingFor(name ? `«${name}»` : `№ ${importerId}`)
+    })
+  }, [importerId])
   // Уведомление ведёт на уже открытую «Приёмку» (navigate с refresh): накладные перечитываются, как при открытии, — новой
   // накладной в прежнем списке нет («Накладная не найдена»). Идущее действие и его ошибка остаются.
   useRefresh(() => { setItems(null); void load() })
@@ -161,7 +182,11 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
   const now = new Date()
 
   const header = <AppHeader user={user} section={side.section} onLogout={onLogout} />
-  const failed = loadError && <Alert action={<Button variant="secondary" size="sm" icon={<RestoreIcon size={14} />} onClick={() => void load()}>Повторить</Button>}>{loadError}</Alert>
+  // Что импортёр отключён, известно, когда сервер отдал его накладные: действующего он администратору не открывает.
+  const messages = <>
+    {actingFor && items && <Alert tone="info">Приёмка импортёра {actingFor}: он отключён, вы действуете за него</Alert>}
+    {loadError && <Alert action={<Button variant="secondary" size="sm" icon={<RestoreIcon size={14} />} onClick={() => void load()}>Повторить</Button>}>{loadError}</Alert>}
+  </>
   const toast = error && <Toast onClose={() => setError('')}>{error}</Toast>
   const search = (className: string) => <SearchField className={className} value={query} onChange={(value) => setParams({ q: value, page: '' })} label="Поиск накладных" placeholder={`${column}${importer ? ', клиент' : ''} или номер накладной`} />
 
@@ -171,10 +196,10 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
     return <main className="app-shell directory-shell">
       {header}
       {bill ? <BillPage key={id} bill={bill} kind={bill.direct ? bill.who : [column, bill.who].filter(Boolean).join(' · ')} back={back} decision={decision}
-        acting={acting} act={act} error={error} setError={setError}>{failed}</BillPage>
+        acting={acting} act={act} error={error} setError={setError}>{messages}</BillPage>
         : <section className="directory-page">
-          <PageHead title="Накладная не найдена" subtitle="Её нет среди ваших накладных" back={<BackLink href={back} search>{decision ? 'Приёмка' : 'Все заказы'}</BackLink>} />
-          {failed}
+          <PageHead title="Накладная не найдена" subtitle={actingFor ? 'Её нет среди накладных этого импортёра' : 'Её нет среди ваших накладных'} back={<BackLink href={back} search>{decision ? 'Приёмка' : 'Все заказы'}</BackLink>} />
+          {messages}
         </section>}
       {!bill && toast}
     </main>
@@ -184,10 +209,10 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
     {header}
     <section className="directory-page mkl-page">
       <PageHead title={decision ? 'Приёмка' : 'Маркировки'} actions={importer && items && search('mkl-head-search')} />
-      {failed}
+      {messages}
       <p className="sr-only" role="status">{done}</p>
       {!items ? !loadError && <p className="loading-text">Загружаем…</p>
-        : importer ? <ImporterBills bills={items} view={view} onView={setView} /> : <section className="card mkl-card" aria-label="Накладные">
+        : importer ? <ImporterBills bills={items} view={view} onView={setView} importerId={importerId} /> : <section className="card mkl-card" aria-label="Накладные">
           <div className="mkl-card-head">
             {/* Какие накладные в таблице: все, ждущие приёмки («Ваш ход» — слова и цвет те же, что у плашек строк и жёлтых ячеек
                 этапа) или уже решённые. */}

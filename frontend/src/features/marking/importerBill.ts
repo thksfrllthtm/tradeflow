@@ -113,19 +113,19 @@ export function handOverText(rows: BillProgress[], sure = false) {
 
 // «Ввести в оборот» и «Передать клиенту»: запрос — все коды накладной, доступные для шага, или только коды отмеченных строк
 // (keys). Перед шагом — окно (CirculateDialog, HandoverDialog), его данные — details. Ответ потерян (нет связи, 5xx) — действие
-// могло пройти: нашлось по ключу — это успех.
-export function stepAction(bill: SteppedBill, step: Move, keys?: Set<string>): { run: (details?: CirculationDetails | HandoverDetails) => Promise<void> } {
+// могло пройти: нашлось по ключу — это успех. importer — за какого импортёра действует администратор.
+export function stepAction(bill: SteppedBill, step: Move, keys?: Set<string>, importer?: number): { run: (details?: CirculationDetails | HandoverDetails) => Promise<void> } {
   const circulate = step === 'circulate'
   const items = stepItems(bill, step, keys)
   return {
     run: async (details) => {
       const key = newKey()
       try {
-        await (circulate ? importerStockApi.circulate : importerStockApi.handOver)(bill.id, items, key, details)
+        await (circulate ? importerStockApi.circulate : importerStockApi.handOver)(bill.id, items, key, details, importer)
       } catch (reason) {
         const { status } = reason as SendError
         const lost = !status || status >= 500
-        if (!lost || !(await (circulate ? importerStockApi.circulateByKey(key) : importerStockApi.handOverByKey(key)).catch(() => null))) throw reason
+        if (!lost || !(await (circulate ? importerStockApi.circulateByKey(key, importer) : importerStockApi.handOverByKey(key, importer)).catch(() => null))) throw reason
       }
     },
   }

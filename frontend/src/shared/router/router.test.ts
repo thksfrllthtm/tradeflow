@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BeforeNavigate, beforeNavigateEvent, isOldImporterPath, navigate, parseRoute, paths, usePathname, useRefresh, useRefreshKey, useSearch } from './router'
+import { BeforeNavigate, beforeNavigateEvent, idOf, isOldImporterPath, navigate, parseRoute, paths, usePathname, useRefresh, useRefreshKey, useSearch } from './router'
 
 describe('router: склада клиента нет', () => {
   it('старые адреса склада и передач клиента — неизвестные (приложение перенаправит в список заказов)', () => {
@@ -18,6 +18,20 @@ describe('router: приёмка', () => {
     expect(paths.importerShipments()).toBe('/marking/importer-shipments')
     expect(paths.importerShipments({ id: 5, place: 'take', q: '7', page: 2 })).toBe('/marking/importer-shipments?id=5&place=take&q=7&page=2')
     expect(paths.importerShipments({ place: '', page: 1 })).toBe('/marking/importer-shipments')
+  })
+
+  it('«Приёмка» отключённого импортёра для администратора — ?importer= первым, вместе с накладной, местом, поиском и страницей', () => {
+    expect(paths.importerShipments({ importer: 5 })).toBe('/marking/importer-shipments?importer=5')
+    expect(paths.importerShipments({ importer: 5, id: 7 })).toBe('/marking/importer-shipments?importer=5&id=7')
+    expect(paths.importerShipments({ importer: 5, id: 7, place: 'take', q: '7', page: 2 })).toBe('/marking/importer-shipments?importer=5&id=7&place=take&q=7&page=2')
+    expect(paths.importerShipments({ importer: undefined, id: 7 })).toBe('/marking/importer-shipments?id=7')
+  })
+
+  it.each([
+    ['?importer=5', 5], ['?id=7&importer=12', 12], ['?importer=0', 0],
+    ['', null], ['?id=5', null], ['?importer=', null], ['?importer=abc', null], ['?importer=5a', null], ['?importer=-5', null], ['?importer=1.5', null], ['?importer=%205', null],
+  ])('idOf: importer из «%s» — %s', (search, value) => {
+    expect(idOf(new URLSearchParams(search), 'importer')).toBe(value)
   })
 
   it('разбор; старые страницы логиста — неизвестные адреса', () => {

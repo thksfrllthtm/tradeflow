@@ -1,5 +1,5 @@
 import { request } from '@/shared/api/client'
-import type { ReturnedCodes } from './importerShipmentsApi'
+import { type ReturnedCodes, forImporter } from './importerShipmentsApi'
 import type { SendError, ShipmentInput, ShipmentItem, StockShort } from './shipmentsApi'
 
 // Строка склада импортёра — одна строка заказа (fileId, sourceRow) клиента clientName с кодами, которые импортёр
@@ -30,15 +30,15 @@ const operationOf = (item: ImporterOperation): ImporterOperation => ({ ...item, 
 // Как shipmentsApi.send: ошибка проверки — 400; кодов для действия меньше — 409 (short — сколько кодов доступно,
 // поле stock); requestKey — ключ повтора. shipmentId — накладная импортёру: берутся только её коды. details — данные
 // окна: у ввода в оборот — декларация, у передачи — акт.
-const run = (path: string) => (shipmentId: number, items: ShipmentInput[], requestKey?: string, details?: CirculationDetails | HandoverDetails) =>
-  request<ImporterOperation>(path, { method: 'POST', body: JSON.stringify({ shipmentId, items, requestKey, details }) })
+const run = (path: string) => (shipmentId: number, items: ShipmentInput[], requestKey?: string, details?: CirculationDetails | HandoverDetails, importer?: number) =>
+  request<ImporterOperation>(path + forImporter(importer), { method: 'POST', body: JSON.stringify({ shipmentId, items, requestKey, details }) })
     .then(operationOf, (reason: SendError & { error?: { short?: StockShort[] } }) => {
       if (Array.isArray(reason.error?.short)) reason.short = reason.error.short
       throw reason
     })
 
 // Как shipmentsApi.byKey: 404 — не создана (null); 404 с кодом not_found (старый сервер) и прочие ошибки — бросает.
-const byKey = (path: string) => (requestKey: string) => request<ImporterOperation>(`${path}/by-key/${encodeURIComponent(requestKey)}`)
+const byKey = (path: string) => (requestKey: string, importer?: number) => request<ImporterOperation>(`${path}/by-key/${encodeURIComponent(requestKey)}${forImporter(importer)}`)
   .then(operationOf, (reason: Error & { status?: number; error?: { code?: string } }) => {
     if (reason.status === 404 && reason.error?.code !== 'not_found') return null
     throw reason
@@ -47,9 +47,10 @@ const byKey = (path: string) => (requestKey: string) => request<ImporterOperatio
 const CIRCULATE = '/api/marking/importer-stock/circulate'
 const HAND_OVER = '/api/marking/importer-stock/hand-over'
 
-// Склад импортёра (коды, принятые от карго), ввод их в оборот и передача введённых клиенту — только импортёру.
+// Склад импортёра (коды, принятые от карго), ввод их в оборот и передача введённых клиенту — импортёру; за отключённого
+// импортёра importer — администратору.
 export const importerStockApi = {
-  stock: () => request<{ rows?: ImporterStockRow[] }>('/api/marking/importer-stock').then((body) => body.rows ?? []),
+  stock: (importer?: number) => request<{ rows?: ImporterStockRow[] }>(`/api/marking/importer-stock${forImporter(importer)}`).then((body) => body.rows ?? []),
   circulate: run(CIRCULATE),
   circulateByKey: byKey(CIRCULATE),
   handOver: run(HAND_OVER),

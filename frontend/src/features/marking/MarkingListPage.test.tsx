@@ -1387,7 +1387,7 @@ describe('MarkingListPage: закрепление заказов за импор
       await vi.waitFor(() => expect(pick('новый.xlsx')?.disabled).toBe(true))
     })
 
-    it('по умолчанию «Все»; выбор импортера — у свободных и принятых заказов, у своего заказа импортера и черновика — текст', async () => {
+    it('по умолчанию «Все»; выбор импортера — у свободных, принятых и собственных заказов импортёра (у них без «Свободен»), у черновика — текст', async () => {
       await openList(admin, 'свой.xlsx')
 
       expect(scopeSelect()?.value).toBe('all')
@@ -1395,8 +1395,9 @@ describe('MarkingListPage: закрепление заказов за импор
       expect(chips()).toEqual(['Ждут ответа: 2', 'Свободные заказы: 1'])
       expect(employees).toHaveBeenCalledTimes(1)
       await picksShown()
-      expect(pick('свой.xlsx')).toBeNull()
-      expect(importerCell('свой.xlsx').textContent).toBe('Пётр')
+      // Собственный заказ импортёра не освобождают, а передают: «Свободен» нет.
+      expect(optionsOf(pick('свой.xlsx') as HTMLSelectElement)).toEqual(['Пётр', 'Иван'])
+      expect((pick('свой.xlsx') as HTMLSelectElement).value).toBe('8')
       expect(pick('черновик.xlsx')).toBeNull()
       expect(importerCell('черновик.xlsx').textContent).toBe('—')
       // Варианты: «Свободен» и активные импортеры.
@@ -1454,8 +1455,8 @@ describe('MarkingListPage: закрепление заказов за импор
       expect(within(importerCell('свободен.xlsx')).queryByRole('button', { name: 'Взять в работу' })).toBeNull()
     })
 
-    // Заказ создал импортёр (11, Олег), которого отключили: администратор передаёт заказ другому.
-    describe('собственный заказ отключённого импортёра', () => {
+    // Заказ создал сам импортёр (11, Олег, отключён; 8, Пётр, действует): администратор передаёт заказ другому импортёру.
+    describe('собственный заказ импортёра — передача', () => {
       const TITLE = 'Передать заказ другому импортёру?'
       const orphan = summary({ id: 6, name: 'олега.xlsx', createdBy: 11, createdByName: 'Олег', importerId: 11, importerName: 'Олег' })
       beforeEach(() => {
@@ -1463,7 +1464,7 @@ describe('MarkingListPage: закрепление заказов за импор
         files.mockResolvedValue([orphan, ...team()])
       })
 
-      it('выбор есть: стоит отключённый автор, в вариантах — действующие импортёры, «Свободен» нет; у заказа действующего импортёра — текст', async () => {
+      it('выбор есть: стоит автор (и отключённый), в вариантах — действующие импортёры, «Свободен» нет', async () => {
         await openList(admin, 'олега.xlsx')
         await picksShown()
 
@@ -1471,8 +1472,24 @@ describe('MarkingListPage: закрепление заказов за импор
         expect(optionsOf(select)).toEqual(['Восток', 'Иван', 'Олег'])
         expect(select.value).toBe('11')
         expect(select.disabled).toBe(false)
-        expect(pick('свой.xlsx')).toBeNull()
-        expect(importerCell('свой.xlsx').textContent).toBe('Пётр')
+        expect(optionsOf(pick('свой.xlsx') as HTMLSelectElement)).toEqual(['Восток', 'Иван'])
+        expect((pick('свой.xlsx') as HTMLSelectElement).value).toBe('8')
+      })
+
+      it('заказ действующего импортёра — то же окно; «Передать заказ» — assignFile', async () => {
+        const { user } = await openList(admin, 'свой.xlsx')
+        await picksShown()
+
+        await user.selectOptions(pick('свой.xlsx') as HTMLSelectElement, 'Иван')
+
+        const dialog = within(await screen.findByRole('dialog', { name: TITLE }))
+        expect(dialog.getByText('Заказ «свой.xlsx» станет заказом импортёра «Иван»: он сможет править и удалить его и отправлять коды за клиента.')).toBeTruthy()
+        expect(assignFile).not.toHaveBeenCalled()
+        await user.click(dialog.getByRole('button', { name: 'Передать заказ' }))
+
+        await vi.waitFor(() => expect(files).toHaveBeenCalledTimes(2))
+        expect(assignFile.mock.calls).toEqual([[5, 9]])
+        expect(releaseFile).not.toHaveBeenCalled()
       })
 
       it.each([
@@ -1492,10 +1509,11 @@ describe('MarkingListPage: закрепление заказов за импор
         files.mockResolvedValue([{ ...orphan, createdBy: id, importerId: id, importerName: option }, ...team()])
         await user.click(dialog.getByRole('button', { name: 'Передать заказ' }))
 
-        await vi.waitFor(() => expect(importerCell('олега.xlsx').textContent).toBe(option))
+        // Заказ и дальше можно передать: выбор остаётся, отключённого прежнего автора в вариантах уже нет.
+        await vi.waitFor(() => expect(pick('олега.xlsx')?.value).toBe(String(id)))
+        expect(optionsOf(pick('олега.xlsx') as HTMLSelectElement)).toEqual(['Восток', 'Иван'])
         expect(assignFile.mock.calls).toEqual([[6, id]])
         expect(files).toHaveBeenCalledTimes(2)
-        expect(pick('олега.xlsx')).toBeNull()
         expect(screen.queryByRole('dialog')).toBeNull()
         expect(releaseFile).not.toHaveBeenCalled()
         expect(window.location.pathname).toBe('/marking')

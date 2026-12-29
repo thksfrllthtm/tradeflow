@@ -28,6 +28,7 @@ type noticeMemory struct {
 	orders int64               // заказов на модерации за импортёром (id — work)
 	work   []int64             // id этих заказов; nil — 1..orders
 	own    int64               // заказов в работе, которые импортёр создал сам
+	held   int64               // кодов на складе импортёра, ещё не у клиента
 	bills  repository.MarkingWaitingBills
 	sender func(id, userID int64) // запись того, кто отправил накладную за клиента; nil — не пишется
 	seen   int                    // сколько уже проверил expect
@@ -50,6 +51,7 @@ func (n *noticeMemory) MarkingImporterOrders(context.Context, int64) ([]int64, e
 func (n *noticeMemory) MarkingImporterOwnOrders(context.Context, int64) (int64, error) {
 	return n.own, nil
 }
+func (n *noticeMemory) MarkingImporterHeld(context.Context, int64) (int64, error) { return n.held, nil }
 func (n *noticeMemory) MarkingWaitingBills(context.Context, int64) (repository.MarkingWaitingBills, error) {
 	return n.bills, nil
 }
@@ -463,7 +465,7 @@ func TestMarkingNoticesAssign(t *testing.T) {
 		{"не администратор", ivan, o.taken, 2, http.StatusForbidden, nil},
 		{"отключённый", admin, o.free, 8, http.StatusBadRequest, nil},
 		{"не импортёр", admin, o.free, 4, http.StatusBadRequest, nil},
-		{"заказ импортёра", admin, o.other, 2, http.StatusBadRequest, nil},
+		{"заказ импортёра — за ним же", admin, o.other, 3, http.StatusBadRequest, nil},
 		{"нет заказа", admin, 99, 2, http.StatusNotFound, nil},
 		{"свободный", admin, o.free, 3, 0, []notice{assigned(3, o.free, "заказ.xlsx · Клиент заказа"), owner(o.free, "заказ.xlsx · Клиент заказа")}},
 		{"за тем же", admin, o.free, 3, 0, nil},

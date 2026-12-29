@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -90,6 +91,64 @@ func TestParseXLSXWithLogo(t *testing.T) {
 	entry := parsed.Entries[0]
 	if entry.Logo == "" || strings.Join(entry.Codes, ",") != "851830,851810" || entry.ProtectedUntil.Format("2006-01-02") != "2028-07-19" || entry.Representatives != "ТОО «Пример»" {
 		t.Fatalf("%+v", entry)
+	}
+}
+
+// troiss_sample3.xlsx — настоящие строки реестра 2026-12 (КГД выложил .xlsx): АРАРАТ (текст), три записи с
+// логотипом, 00938 (обрезка отрицательная — поле вокруг), BIC (в ячейке ещё сплющенная в линию копия), PST
+// (в Excel видны 43 % ширины и 26 % высоты картинки) и 300 пустых скрытых фигур, которых в реестре 71 139.
+func TestParseRealXLSXSampleWithJunkShapes(t *testing.T) {
+	data, err := os.ReadFile("testdata/troiss_sample3.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet, err := readXLSX(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Картинки — только из колонки знака, в порядке файла; пустые фигуры не картинки.
+	cells := ""
+	for _, picture := range sheet.Pictures {
+		cells += fmt.Sprintf("%d:%d%s ", picture.Row+1, picture.Col+1, picture.Ext)
+	}
+	if cells != "1734:2.png 1217:2.emf 1217:2.png 944:2.jpeg 181:2.png 182:2.jpeg 124:2.png " {
+		t.Fatalf("pictures %q", cells)
+	}
+	parsed, err := Parse(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Entries) != 7 || parsed.LogoEntries != 6 || len(parsed.BadLogos) != 0 || len(parsed.Skipped) != 0 || parsed.Excluded != 0 {
+		t.Fatalf("%+v", parsed)
+	}
+	// BIC: из двух картинок — логотип 250×78, а не линия (она в файле первая). PST: обрезана как в Excel.
+	want := map[string]string{
+		"00001/ТЗ-260905": "АРАРАТ", "00118/ТЗ-031210": "png 82x232", "00175/ТЗ-260911": "png 97x45", "00176/ТЗ-260911": "jpeg 94x44",
+		"00938/ТЗ-241017": "jpeg 105x72", "01211/ТЗ-041019": "png 250x78", "01727/ТЗ-050923": "png 177x42",
+	}
+	for _, entry := range parsed.Entries {
+		got := entry.Name
+		if entry.Logo != "" {
+			raw, _ := base64.StdEncoding.DecodeString(entry.Logo[strings.Index(entry.Logo, ",")+1:])
+			config, format, err := image.DecodeConfig(bytes.NewReader(raw))
+			if err != nil {
+				t.Fatalf("%s: %v", entry.RegNo, err)
+			}
+			got = fmt.Sprintf("%s %dx%d", format, config.Width, config.Height)
+		}
+		if got != want[entry.RegNo] {
+			t.Fatalf("%s: %q, want %q", entry.RegNo, got, want[entry.RegNo])
+		}
+	}
+	// Рисунки листа не разбираются — ошибка, а не реестр без логотипов.
+	book, err := excelize.OpenReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	book.Pkg.Store("xl/drawings/drawing1.xml", []byte("<wsDr><twoCellAnchor>"))
+	if _, err := xlsxPictures(book); err == nil {
+		t.Fatal("broken drawing: expected error")
 	}
 }
 

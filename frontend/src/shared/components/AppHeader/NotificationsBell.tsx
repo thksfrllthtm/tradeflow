@@ -70,11 +70,13 @@ const acceptanceKinds = ['client_bill_sent', 'client_bill_recalled', 'cargo_bill
 // Куда ведёт щелчок: накладная от логистики — в неё («Приёмка» импортёра); ответ клиента по накладной — в заказ, если сервер
 // его назвал (импортёр создал заказ сам и видит свою накладную клиенту там), иначе — в «Приёмку»: коды — в накладной от
 // логистики; накладная клиенту от импортёра и логисту от клиента — в «Приёмку» получателя (накладной уже нет — в её список);
+// коды отключённого импортёра (администратору; billId — id импортёра) — в «Приёмку» этого импортёра;
 // остальное, в том числе решение по своей накладной, — в заказ (нет его — в список заказов).
 function noteHref({ kind, fileId, billId }: AppNotification) {
   if (kind === 'importer_bill' || kind === 'importer_bill_recalled') return paths.importerShipments({ id: billId ?? undefined })
   if ((kind === 'client_bill_accepted' || kind === 'client_bill_rejected') && !fileId) return paths.importerShipments()
   if (acceptanceKinds.includes(kind)) return paths.acceptance({ id: billId ?? undefined })
+  if (kind === 'importer_stock' && billId) return paths.importerShipments({ importer: billId })
   return paths.marking(fileId)
 }
 

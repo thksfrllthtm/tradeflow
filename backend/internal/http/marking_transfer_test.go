@@ -26,21 +26,24 @@ func transferTo(server *Server, id, user int64) *httptest.ResponseRecorder {
 	return markingSend(server, http.MethodPut, markingPath(id)+"/assignee", fmt.Sprintf(`{"userId":%d}`, user))
 }
 
-// Собственный заказ отключённого импортёра 2 администратор передаёт импортёру 3: тот становится автором, остальное в
-// заказе прежнее, уведомление — только ему. Отказ — не администратору (403), пока автор действующий, неподходящему
-// получателю и пока заказ закреплён (400, userId): заказ прежний, уведомлений нет. Второй раз не передать: автор уже
-// действующий.
+// Собственный заказ импортёра 2 (действующего или отключённого) администратор передаёт импортёру 3: тот становится автором,
+// остальное в заказе прежнее; уведомления — новому автору и прежнему, если тот действует. Отказ — не администратору (403),
+// неподходящему получателю, самому автору и пока заказ закреплён (400, userId): заказ прежний, уведомлений нет. Возврат
+// прежнему автору — такая же передача, отключённому — отказ.
 func TestMarkingTransfer(t *testing.T) {
-	const own = "Свой заказ импортер ведёт сам"
+	const own, off = "Свой заказ импортер ведёт сам", "Сотрудник отключён"
 	for _, tc := range []struct {
 		name     string
 		sent     int
 		assignee *int64
-	}{{"не отправлен", 0, nil}, {"на модерации", 1, nil}, {"с закреплением", 1, new(orderImporter)}} {
+		disabled bool // автор отключён
+	}{{"не отправлен, автор действует", 0, nil, false}, {"на модерации, автор отключён", 1, nil, true},
+		{"с закреплением, автор отключён", 1, new(orderImporter), true}, {"с закреплением, автор действует", 1, new(orderImporter), false}} {
 		repo, o := assigneeSetup(t)
 		notices := ordNotices(repo)
 		file := repo.files[o.own]
 		file.ClientID, file.SentCount, file.AssigneeID = new(orderClient), tc.sent, tc.assignee
+		setDisabled(repo, 2, tc.disabled)
 		admin := notices.on(as(repo, 5, repository.RoleAdmin))
 		refused := func(name string, server *Server, user int64, code int, message string) {
 			t.Helper()
@@ -54,33 +57,47 @@ func TestMarkingTransfer(t *testing.T) {
 			}
 			notices.expect(t, tc.name+", "+name)
 		}
+		passed := func(name string, to, from int64, told bool) {
+			t.Helper()
+			want := *file
+			want.CreatedBy = &to
+			if response := transferTo(admin, o.own, to); !markingDone(response) || !reflectEqualFile(want, *file) {
+				t.Fatalf("%s, %s: %d %s, заказ %+v", tc.name, name, response.Code, response.Body.String(), *file)
+			}
+			sent := []notice{{to, "order_assigned", "Администратор передал вам заказ", "заказ.xlsx · Клиент заказа", o.own, 0}}
+			if told {
+				sent = append(sent, notice{from, "order_unassigned", "Администратор передал ваш заказ другому импортёру", "заказ.xlsx · Клиент заказа", o.own, 0})
+			}
+			notices.expect(t, tc.name+", "+name, sent...)
+		}
 
-		refused("автор действующий", admin, 3, http.StatusBadRequest, own)
-		setDisabled(repo, 2, true)
 		for user, role := range map[int64]string{1: repository.RoleClient, 2: repository.RoleImporter, 3: repository.RoleImporter, 4: repository.RoleModerator,
 			11: repository.RoleSupplier, 12: repository.RoleCargo} {
 			refused("не администратор: "+role, notices.on(as(repo, user, role)), 3, http.StatusForbidden, "")
 		}
 		refused("получатель — модератор", admin, 4, http.StatusBadRequest, "Закрепить заказ можно только за импортером")
 		refused("получатель — клиент", admin, 1, http.StatusBadRequest, "Закрепить заказ можно только за импортером")
-		refused("получатель отключён", admin, 8, http.StatusBadRequest, "Сотрудник отключён")
-		refused("получатель — сам отключённый автор", admin, 2, http.StatusBadRequest, "Сотрудник отключён")
+		refused("получатель отключён", admin, 8, http.StatusBadRequest, off)
+		if tc.disabled {
+			refused("получатель — сам отключённый автор", admin, 2, http.StatusBadRequest, off)
+		}
 		refused("получателя нет", admin, 99, http.StatusBadRequest, "Сотрудник не найден")
 		if tc.assignee != nil {
 			// Заказ ведёт закреплённый импортёр: молча его не лишают — сначала закрепление снимают.
 			refused("закреплён", admin, 3, http.StatusBadRequest, "Заказ закреплён за импортёром: сначала снимите закрепление")
 			file.AssigneeID = nil
 		}
-
-		want := *file
-		want.CreatedBy = new(int64(3))
-		if response := transferTo(admin, o.own, 3); !markingDone(response) || !reflectEqualFile(want, *file) {
-			t.Fatalf("%s, передать: %d %s, заказ %+v", tc.name, response.Code, response.Body.String(), *file)
+		if !tc.disabled {
+			refused("получатель — сам автор", admin, 2, http.StatusBadRequest, own)
 		}
-		notices.expect(t, tc.name+", передать", notice{3, "order_assigned", "Администратор передал вам заказ", "заказ.xlsx · Клиент заказа", o.own, 0})
 
-		refused("передать ещё раз", admin, orderImporter, http.StatusBadRequest, own)
+		passed("передать", 3, 2, !tc.disabled)
 		refused("передать ему же", admin, 3, http.StatusBadRequest, own)
+		if tc.disabled {
+			refused("вернуть отключённому", admin, 2, http.StatusBadRequest, off)
+			setDisabled(repo, 2, false)
+		}
+		passed("вернуть прежнему автору", 2, 3, true)
 	}
 }
 

@@ -8,11 +8,13 @@ package trademarks
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/xml"
 	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
 	"io"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -114,19 +116,133 @@ func readXLSX(data []byte) (sheetData, error) {
 	if len(rows) > maxRows {
 		rows = rows[:maxRows]
 	}
-	sheet := sheetData{Rows: rows}
-	cells, _ := book.GetPictureCells(name)
-	for _, cell := range cells {
-		col, row, err := excelize.CellNameToCoordinates(cell)
-		if err != nil {
-			continue
-		}
-		pictures, _ := book.GetPictures(name, cell)
-		for _, picture := range pictures {
-			sheet.Pictures = append(sheet.Pictures, sheetPicture{Row: row - 1, Col: col - 1, Ext: picture.Extension, Data: picture.File})
+	pictures, err := xlsxPictures(book)
+	return sheetData{Rows: rows, Pictures: pictures}, err
+}
+
+// xlsxLink — связь части книги с другой частью (файл _rels).
+type xlsxLink struct {
+	ID     string `xml:"Id,attr"`
+	Type   string `xml:"Type,attr"`
+	Target string `xml:"Target,attr"`
+}
+
+// xlsxAnchor — фигура листа: ячейка привязки и, если это картинка, номер связи с её файлом, обрезка
+// (тысячные доли процента от края) и размер на листе. Числа — строками: нечисловое значение — это «нет
+// обрезки» или «размер неизвестен», а не ошибка файла.
+type xlsxAnchor struct {
+	Col int `xml:"from>col"`
+	Row int `xml:"from>row"`
+	Pic *struct {
+		Blip struct {
+			Embed string `xml:"embed,attr"`
+		} `xml:"blipFill>blip"`
+		Crop struct {
+			Top    string `xml:"t,attr"`
+			Bottom string `xml:"b,attr"`
+			Left   string `xml:"l,attr"`
+			Right  string `xml:"r,attr"`
+		} `xml:"blipFill>srcRect"`
+		Size struct {
+			Width  string `xml:"cx,attr"`
+			Height string `xml:"cy,attr"`
+		} `xml:"spPr>xfrm>ext"`
+	} `xml:"pic"`
+}
+
+// xlsxPictures — картинки первого листа за один проход по его рисункам. Библиотека отдаёт картинки по
+// одной ячейке и каждый раз заново разбирает все фигуры листа: реестр 2026-12 (573 логотипа среди 71 139
+// пустых фигур) читался 52 минуты. Картинки «в ячейке» (Excel 365, WPS) не читаются: в реестре КГД их нет.
+// Обрезка и размер на листе — как у .xls; поворот и отражение не применяются (см. sheetPictures).
+func xlsxPictures(book *excelize.File) ([]sheetPicture, error) {
+	part := func(name string) []byte {
+		raw, _ := book.Pkg.Load(name)
+		data, _ := raw.([]byte)
+		return data
+	}
+	// Части нет — пусто; часть не разбирается — ошибка всего файла: иначе реестр молча загрузится без логотипов.
+	var failure error
+	decode := func(name string, into any) {
+		if data := part(name); len(data) > 0 && failure == nil {
+			failure = xml.Unmarshal(data, into)
 		}
 	}
-	return sheet, nil
+	// links — связи части ("" — сама книга); адреса — от корня книги.
+	links := func(name string) []xlsxLink {
+		file := "_rels/.rels"
+		if name != "" {
+			file = path.Join(path.Dir(name), "_rels", path.Base(name)+".rels")
+		}
+		var list struct {
+			Links []xlsxLink `xml:"Relationship"`
+		}
+		decode(file, &list)
+		for index, link := range list.Links {
+			if strings.HasPrefix(link.Target, "/") {
+				list.Links[index].Target = link.Target[1:]
+			} else {
+				list.Links[index].Target = path.Join(path.Dir(name), link.Target)
+			}
+		}
+		return list.Links
+	}
+	// target — куда ведёт первая подходящая связь части; "" — такой нет.
+	target := func(name string, match func(xlsxLink) bool) string {
+		for _, link := range links(name) {
+			if match(link) {
+				return link.Target
+			}
+		}
+		return ""
+	}
+	ofType := func(kind string) func(xlsxLink) bool {
+		return func(link xlsxLink) bool { return strings.HasSuffix(link.Type, "/"+kind) }
+	}
+	workbook := target("", ofType("officeDocument"))
+	var sheets struct {
+		Items []struct {
+			ID string `xml:"id,attr"`
+		} `xml:"sheets>sheet"`
+	}
+	decode(workbook, &sheets)
+	if len(sheets.Items) == 0 || failure != nil {
+		return nil, failure
+	}
+	sheet := target(workbook, func(link xlsxLink) bool { return link.ID == sheets.Items[0].ID })
+	drawingPart := target(sheet, ofType("drawing"))
+	if sheet == "" || drawingPart == "" {
+		return nil, failure
+	}
+	var drawing struct {
+		TwoCell []xlsxAnchor `xml:"twoCellAnchor"`
+		OneCell []xlsxAnchor `xml:"oneCellAnchor"`
+	}
+	decode(drawingPart, &drawing)
+	files := map[string]string{}
+	for _, link := range links(drawingPart) {
+		files[link.ID] = link.Target
+	}
+	number := func(value string) int {
+		parsed, _ := strconv.Atoi(value)
+		return max(parsed, 0)
+	}
+	// Как в .xls: отрицательная обрезка (поле вокруг) не обрезает, больше 95 % с края не срезается.
+	share := func(value string) float64 { return min(float64(number(value))/100000, 0.95) }
+	var pictures []sheetPicture
+	for _, anchor := range append(drawing.TwoCell, drawing.OneCell...) {
+		if anchor.Pic == nil {
+			continue
+		}
+		file, crop, size := files[anchor.Pic.Blip.Embed], anchor.Pic.Crop, anchor.Pic.Size
+		if data := part(file); len(data) > 0 {
+			pictures = append(pictures, sheetPicture{
+				Row: anchor.Row, Col: anchor.Col, Ext: path.Ext(file), Data: data,
+				Crop: [4]float64{share(crop.Top), share(crop.Bottom), share(crop.Left), share(crop.Right)},
+				Area: number(size.Width) * number(size.Height),
+			})
+		}
+	}
+	return pictures, failure
 }
 
 func parseSheet(sheet sheetData) (Parsed, error) {

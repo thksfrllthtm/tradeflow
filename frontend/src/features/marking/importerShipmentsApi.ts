@@ -58,6 +58,9 @@ export type ImporterShipment = {
   items: ShipmentItem[]
 }
 
+// Чьи данные: администратор действует за отключённого импортёра (importer — его id); сам импортёр — без параметра.
+export const forImporter = (importer?: number) => importer ? `?importer=${importer}` : ''
+
 const shipmentPath = (id: number) => `/api/marking/importer-shipments/${id}`
 
 // Передача из ответа сервера: нет состава (null) или признаков — пустой состав и false.
@@ -66,7 +69,8 @@ const shipmentOf = (item: ImporterShipment): ImporterShipment => ({
 })
 
 // Склад карго и передачи его кодов импортёру. Склад, список импортёров и отправка — только карго; приёмка и отказ —
-// только импортёру; список передач — каждому свои (карго — отправленные им, импортёру — адресованные ему).
+// только импортёру; список передач — каждому свои (карго — отправленные им, импортёру — адресованные ему). Администратору —
+// список, строки и фото отключённого импортёра importer.
 export const importerShipmentsApi = {
   stock: () => request<{ rows?: CargoStockRow[] }>('/api/marking/cargo-stock').then((body) => body.rows ?? []),
   importers: () => request<{ importers?: Importer[] }>('/api/marking/importers').then((body) => body.importers ?? []),
@@ -85,14 +89,14 @@ export const importerShipmentsApi = {
       throw reason
     }),
   // Новые сверху.
-  shipments: () => request<{ shipments?: ImporterShipment[] }>('/api/marking/importer-shipments').then((body) => (body.shipments ?? []).map(shipmentOf)),
+  shipments: (importer?: number) => request<{ shipments?: ImporterShipment[] }>(`/api/marking/importer-shipments${forImporter(importer)}`).then((body) => (body.shipments ?? []).map(shipmentOf)),
   // Карго возвращает себе коды строк, которые ещё ждут импортёра; импортёр уже решил — 409.
   recall: (rows: ShipmentRowRef[]) => request<undefined>('/api/marking/importer-shipments/recall', { method: 'POST', body: JSON.stringify({ rows }) }),
   // Коробки строк ждущей передачи — для «Приехало не всё».
   boxes: (id: number) => request<{ rows?: RowBoxes[] }>(`${shipmentPath(id)}/boxes`).then((body) => body.rows ?? []),
   // Строки передачи с полями заказа, кодами коробок и превью фото; photoUrl — фото строки целиком, адрес для <img>.
-  rows: (id: number) => request<Partial<BillRows>>(`${shipmentPath(id)}/rows`).then((body): BillRows => ({ fields: body.fields ?? [], rows: body.rows ?? [] })),
-  photoUrl: (id: number, fileId: number, sourceRow: number) => `${shipmentPath(id)}/photos/${fileId}/${sourceRow}`,
+  rows: (id: number, importer?: number) => request<Partial<BillRows>>(`${shipmentPath(id)}/rows${forImporter(importer)}`).then((body): BillRows => ({ fields: body.fields ?? [], rows: body.rows ?? [] })),
+  photoUrl: (id: number, fileId: number, sourceRow: number, importer?: number) => `${shipmentPath(id)}/photos/${fileId}/${sourceRow}${forImporter(importer)}`,
   // count — сколько кодов в передаче видит импортёр (codeCount): карго успел изменить её или она уже решена — 409.
   // missing — что не приехало, тогда причина note обязательна.
   accept: (id: number, count: number, missing?: MissingRow[], note?: string) =>

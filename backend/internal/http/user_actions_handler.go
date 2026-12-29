@@ -202,11 +202,18 @@ func (s *Server) recordAction(c *gin.Context) {
 	s.writeAction(c, &user.ID, user.Email)
 }
 
+// actionNoteKey — пометка к записи журнала (c.Set), которой нет в адресе запроса: она дописывается к номерам записи.
+const actionNoteKey = "action_note"
+
 // writeAction пишет действие текущего запроса; ошибка записи не ломает ответ сотруднику.
 func (s *Server) writeAction(c *gin.Context, userID *int64, email string) {
 	values := make([]string, len(c.Params))
 	for i, param := range c.Params {
 		values[i] = param.Value
+	}
+	// Пометка обработчика: за кого действовали, кому и от кого передали.
+	if note := c.GetString(actionNoteKey); note != "" {
+		values = append(values, note)
 	}
 	// Запрос мог оборваться (сотрудник закрыл вкладку), а запись всё равно нужна.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)

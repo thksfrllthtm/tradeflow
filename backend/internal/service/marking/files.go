@@ -1823,45 +1823,53 @@ func (s *Service) Release(ctx context.Context, id, userID int64) error {
 	return nil
 }
 
-// Assign — администратор закрепляет заказ за импортером userID в любом состоянии заказа. Сотрудника нет, он не импортер
-// или заказ загрузил действующий импортер — ошибка проверки (userId); нет заказа — repository.ErrNotFound. Заказ загрузил
-// импортёр, которого отключили, — заказ передаётся: становится собственным заказом импортёра userID
-// (repository.TransferMarkingFile), и тот получает в нём все права автора — правка, удаление, действия с кодами за клиента.
-// Такой заказ с закреплением не передаётся (ошибка проверки): закрепление сначала снимают.
-func (s *Service) Assign(ctx context.Context, id, userID int64) error {
+// Assign — администратор закрепляет заказ за импортером userID в любом состоянии заказа. Сотрудника нет или он не
+// импортер — ошибка проверки (userId); нет заказа — repository.ErrNotFound. Заказ загрузил импортёр (действующий или
+// отключённый) — заказ не закрепляется, а передаётся: становится собственным заказом импортёра userID
+// (repository.TransferMarkingFile), и тот получает в нём все права автора — правка, удаление, действия с кодами за клиента;
+// прежний автор дальше только смотрит заказ и, если действует, получает уведомление. Возврат прежнему автору — такая же
+// передача. Заказ импортёра с закреплением и передача самому автору — ошибка проверки. Возвращает прежнего автора, если
+// заказ передан (закреплён или автор не прочитан — 0): его пишут в журнал действий.
+func (s *Service) Assign(ctx context.Context, id, userID int64) (int64, error) {
 	user, err := s.files.UserByID(ctx, userID)
 	if errors.Is(err, repository.ErrNotFound) {
-		return &service.ValidationError{Field: "userId", Message: "Сотрудник не найден"}
+		return 0, &service.ValidationError{Field: "userId", Message: "Сотрудник не найден"}
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if user.Role != repository.RoleImporter {
-		return &service.ValidationError{Field: "userId", Message: "Закрепить заказ можно только за импортером"}
+		return 0, &service.ValidationError{Field: "userId", Message: "Закрепить заказ можно только за импортером"}
 	}
 	// Отключённый не войдёт и заказ не освободит: он завис бы «взятым».
 	if user.DisabledAt != nil {
-		return &service.ValidationError{Field: "userId", Message: "Сотрудник отключён"}
+		return 0, &service.ValidationError{Field: "userId", Message: "Сотрудник отключён"}
 	}
 	before, known := s.noticeOrder(ctx, id) // до записи: после неё прежнего импортёра уже не узнать
 	err = s.files.AssignMarkingFile(ctx, id, userID)
 	if errors.Is(err, repository.ErrMarkingOwnerImporter) {
-		// Заказ импортёра не закрепляют; автора отключили — передают новому целиком.
+		// Заказ импортёра не закрепляют — передают новому целиком.
 		switch err = s.files.TransferMarkingFile(ctx, id, userID); {
 		case errors.Is(err, repository.ErrMarkingOwnerImporter):
-			return &service.ValidationError{Field: "userId", Message: "Свой заказ импортер ведёт сам"}
+			return 0, &service.ValidationError{Field: "userId", Message: "Свой заказ импортер ведёт сам"}
 		case errors.Is(err, repository.ErrMarkingAssigned):
-			return &service.ValidationError{Field: "userId", Message: "Заказ закреплён за импортёром: сначала снимите закрепление"}
+			return 0, &service.ValidationError{Field: "userId", Message: "Заказ закреплён за импортёром: сначала снимите закрепление"}
 		case errors.Is(err, repository.ErrMarkingImporterGone):
 			// Получателя отключили или сменили ему роль после проверки выше.
-			return &service.ValidationError{Field: "userId", Message: "Сотрудник отключён или уже не импортёр"}
+			return 0, &service.ValidationError{Field: "userId", Message: "Сотрудник отключён или уже не импортёр"}
 		case err == nil && known:
 			s.notify(ctx, 0, toImporter, orderNotice(NoticeOrderAssigned, "Администратор передал вам заказ", before), userID)
+			// Прежний автор заказ ещё видит (чужой заказ импортёра — только просмотр), поэтому ссылка остаётся; отключённому
+			// уведомление не уйдёт.
+			s.notify(ctx, 0, toImporter, orderNotice(NoticeOrderUnassigned, "Администратор передал ваш заказ другому импортёру", before), idOrZero(before.CreatedBy))
 		}
-		return err
+		if err != nil {
+			return 0, err
+		}
+		return idOrZero(before.CreatedBy), nil
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if known {
 		s.notifyAssigned(ctx, before, userID)
@@ -1869,7 +1877,7 @@ func (s *Service) Assign(ctx context.Context, id, userID int64) error {
 			s.notifyOwner(ctx, ownerNotice(NoticeOrderImporter, "Администратор закрепил заказ за импортёром", before), before)
 		}
 	}
-	return nil
+	return 0, nil
 }
 
 // DeleteFile — удалить файл и его исходник; сбой удаления исходника — только в журнал.

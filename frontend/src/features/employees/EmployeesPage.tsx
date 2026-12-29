@@ -13,6 +13,8 @@ import { EmployeeEstimatesPanel } from './EmployeeEstimatesPanel'
 import { Employee, employeesApi, EmployeeUpdate } from './employeesApi'
 import { Drawer } from '@/shared/components/Drawer/Drawer'
 import { PageHead } from '@/shared/components/PageHead/PageHead'
+import { Link } from '@/shared/router/Link'
+import { paths } from '@/shared/router/router'
 import '@/shared/styles/list-page.css'
 import './employees.css'
 
@@ -199,6 +201,7 @@ export function EmployeesPage({ user, onLogout }: { user: User; onLogout: () => 
                         {canChangeAccess(employee.role) && <button type="button" className="secondary sm" onClick={() => setAccessOf(employee)}>Доступ</button>}
                         <button type="button" className="secondary sm" onClick={() => { setPasswordFor(employee.id); setNewPassword(''); setEditing(null) }}>Сменить пароль</button>
                         {!self && <button type="button" className="secondary sm" onClick={() => void toggleBlocked(employee)}>{employee.disabled ? 'Разблокировать' : 'Заблокировать'}</button>}
+                        {employee.disabled && employee.role === 'importer' && <Link className="secondary sm" href={paths.importerShipments({ importer: employee.id })} title="Ввести коды в оборот и передать клиенту за отключённого импортёра">Приёмка</Link>}
                         {!self && <button type="button" className="danger sm" onClick={() => void remove(employee)}>Удалить</button>}
                       </div>}
                   </td>

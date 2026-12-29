@@ -38,6 +38,8 @@ export type DecisionSide = {
   back: string
   // Получатель — импортёр: после приёмки вводит коды накладной в оборот и передаёт их клиенту (importerBill).
   importer?: boolean
+  // Администратор действует за этого отключённого импортёра: только «Ввести в оборот» и «Передать клиенту».
+  importerId?: number
 }
 // direct — импортёр передал коды себе сам, без логистики; undoable — приёмку ещё можно отменить, progress — где принятые коды,
 // importerName и importerBin — продавец в акте передачи клиенту (накладная импортёру).
@@ -80,7 +82,7 @@ const Count = ({ codes }: { codes: number }) => <span className="mk-bill-count">
 // в «Приёмке» (act): получатель мог уйти в список, а отправитель — забрать накладную.
 // Окна закрываются только после ответа «готово»: при ошибке введённое остаётся в них.
 // Накладная решилась или продвинулась на глазах — итог (DONE) диктору; нажатой кнопки больше нет — фокус на страницу накладной.
-function BillDecision({ side: { api, importer }, bill, back, step, picked, stepLines, unpick, acting, act, error, setError }: {
+function BillDecision({ side: { api, importer, importerId }, bill, back, step, picked, stepLines, unpick, acting, act, error, setError }: {
   side: DecisionSide; bill: DecisionBill; back: string; step: ImporterStep | null; picked: Set<string>; stepLines: Record<Move, CirculationLine[]>; unpick: () => void
   acting: Acting; act: Act; error: string; setError: (text: string) => void
 }) {
@@ -100,7 +102,7 @@ function BillDecision({ side: { api, importer }, bill, back, step, picked, stepL
   const made = useRef<Move | null>(null)
   const result = useRef<HTMLParagraphElement>(null)
   const page = () => result.current?.closest<HTMLElement>('.mk-bill')
-  const waiting = bill.status === 'sent'
+  const waiting = bill.status === 'sent' && !importerId
   // Накладную решили, пока окно открыто (409), — окна больше нет, ошибка — тостом.
   const missingOpen = missing && waiting
   // Шаги импортёра, для которых есть коды (у отмеченных строк, если они есть): последний в списке — самый ранний, его кнопка зелёная.
@@ -158,7 +160,7 @@ function BillDecision({ side: { api, importer }, bill, back, step, picked, stepL
     ;(here?.querySelector<HTMLElement>('thead .mk-pick-box') ?? here)?.focus()
   }
   // Шаг сделан — отметки сняты: следующий шаг с теми же строками — только если отметить их снова.
-  const make = (kind: Move, details: CirculationDetails | HandoverDetails) => decide(kind, async () => { await stepAction(bill, kind, picked).run(details); made.current = kind; unpick() })
+  const make = (kind: Move, details: CirculationDetails | HandoverDetails) => decide(kind, async () => { await stepAction(bill, kind, picked, importerId).run(details); made.current = kind; unpick() })
   // Общее у окон обоих шагов; key — накладная и строки окна.
   const stepDialog = (kind: Move) => ({ open: opened === kind, id: bill.id, lines: stepLines[kind], busy: locked, error, onClose: () => { setOpened(null); setError('') } })
   const dialogKey = (kind: Move) => `${bill.id} ${stepLines[kind].map(stockKey).join(' ')}`

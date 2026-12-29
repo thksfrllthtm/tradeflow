@@ -20,6 +20,7 @@ type noticeLog struct {
 	opened      bool                           // маркировки заказа открыты
 	orders      int64                          // заказов на модерации за импортёром (id — 1..orders)
 	own         int64                          // заказов в работе, которые импортёр создал сам
+	held        int64                          // кодов на складе импортёра, ещё не у клиента
 	bills       repository.MarkingWaitingBills // накладные, ждущие сотрудника
 	senders     map[int64]int64                // кто отправил накладную за клиента: записанное SetMarkingShipmentSender
 	joinKind    string                         // вид уведомления, с которым объединяет JoinMarkingNotification; "" — не с чем
@@ -45,6 +46,7 @@ func (r *noticeLog) MarkingImporterOwnOrders(context.Context, int64) (int64, err
 	r.ownReads++
 	return r.own, r.err
 }
+func (r *noticeLog) MarkingImporterHeld(context.Context, int64) (int64, error) { return r.held, r.err }
 func (r *noticeLog) MarkingWaitingBills(context.Context, int64) (repository.MarkingWaitingBills, error) {
 	if r.billsErr != nil {
 		return repository.MarkingWaitingBills{}, r.billsErr

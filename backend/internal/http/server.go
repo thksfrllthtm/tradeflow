@@ -588,10 +588,13 @@ func (s *Server) Router() *gin.Engine {
 	// Склад логиста и передачи кодов импортёру (миграция 000090): склад (коды принятых им строк передач клиентов — для
 	// отправки импортёру с экрана заказа), список импортёров, отправка, возврат строк, которые импортёр ещё не решил, и
 	// передача по ключу — логист; принять (с недостачей коробок), отклонить, отменить ошибочную приёмку (пока коды не в
-	// обороте), строки с фото, коробки и список передач — импортёр (только адресованные ему, чужая — 404). Остальным (клиенту, модератору, администратору) —
+	// обороте), строки с фото, коробки и список передач — импортёр (только адресованные ему, чужая — 404); список и строки с
+	// фото отключённого импортёра — ещё администратору (?importer=<id>, actingImporter). Остальным (клиенту, модератору) —
 	// 403; у списка импортёров роли свои — ниже.
 	cargoSender := requireRoles("Отправка импортёру доступна только логистике", repository.RoleCargo)
-	importerOnly := requireRoles("Принять, отклонить передачу логистики или отменить приёмку может только импортёр", repository.RoleImporter)
+	const importerOnlyMessage = "Принять, отклонить передачу логистики или отменить приёмку может только импортёр"
+	importerOnly := requireRoles(importerOnlyMessage, repository.RoleImporter)
+	importerBill := s.actingImporter(importerOnlyMessage)
 	shipmentRoutes.GET("/cargo-stock", cargoSender, s.markingCargoStock)
 	// Список импортёров — ещё и поставщику с клиентом: они выбирают импортёра, загружая заказ.
 	shipmentRoutes.GET("/importers", requireRoles("Список импортёров доступен логистике, поставщику и клиенту", repository.RoleCargo, repository.RoleSupplier, repository.RoleClient),
@@ -599,18 +602,18 @@ func (s *Server) Router() *gin.Engine {
 	shipmentRoutes.POST("/importer-shipments", cargoSender, s.createMarkingImporterShipment)
 	shipmentRoutes.POST("/importer-shipments/recall", cargoSender, s.recallMarkingImporterShipmentRows)
 	shipmentRoutes.GET("/importer-shipments/by-key/:key", cargoSender, s.markingImporterShipmentByKey)
-	shipmentRoutes.GET("/importer-shipments", requireRoles("Передачи кодов от логистики доступны только импортёру", repository.RoleImporter),
-		s.listMarkingImporterShipments)
+	shipmentRoutes.GET("/importer-shipments", s.actingImporter("Передачи кодов от логистики доступны только импортёру"), s.listMarkingImporterShipments)
 	shipmentRoutes.GET("/importer-shipments/:id/boxes", importerOnly, s.markingImporterShipmentBoxes)
-	shipmentRoutes.GET("/importer-shipments/:id/rows", importerOnly, s.markingImporterShipmentRows)
-	shipmentRoutes.GET("/importer-shipments/:id/photos/:file/:row", importerOnly, s.markingImporterShipmentPhoto)
+	shipmentRoutes.GET("/importer-shipments/:id/rows", importerBill, s.markingImporterShipmentRows)
+	shipmentRoutes.GET("/importer-shipments/:id/photos/:file/:row", importerBill, s.markingImporterShipmentPhoto)
 	shipmentRoutes.POST("/importer-shipments/:id/accept", importerOnly, s.acceptMarkingImporterShipment)
 	shipmentRoutes.POST("/importer-shipments/:id/reject", importerOnly, s.rejectMarkingImporterShipment)
 	shipmentRoutes.POST("/importer-shipments/:id/undo", importerOnly, s.undoMarkingImporterShipment)
 	// Склад импортёра (миграция 000092): коды принятых им передач, ввод в оборот (имитация) и передача введённых
-	// клиенту — по накладной от логиста (shipmentId) или из всех принятых, по ключу запроса — только импортёру,
-	// каждому свои. Остальным — 403 (карго закрыт и sectionPrefixes).
-	importerStock := requireRoles("Склад импортёра доступен только импортёру", repository.RoleImporter)
+	// клиенту — по накладной от логиста (shipmentId) или из всех принятых, по ключу запроса — импортёру,
+	// каждому свои, и администратору за отключённого импортёра (?importer=<id>, actingImporter). Остальным — 403 (карго
+	// закрыт и sectionPrefixes).
+	importerStock := s.actingImporter("Склад импортёра доступен только импортёру")
 	shipmentRoutes.GET("/importer-stock", importerStock, s.markingImporterStock)
 	shipmentRoutes.POST("/importer-stock/circulate", importerStock, s.createMarkingImporterOperation(repository.MarkingOperationCirculate))
 	shipmentRoutes.GET("/importer-stock/circulate/by-key/:key", importerStock, s.markingImporterOperationByKey(repository.MarkingOperationCirculate))
