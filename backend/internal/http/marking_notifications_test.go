@@ -17,15 +17,75 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/marking"
 )
 
-// noticeMemory — уведомления в памяти (marking.NotificationRepository), общие для серверов сценария (on); роль получателя не
-// проверяет — это дело базы (repository.TestMarkingNotificationsActiveRole).
+// noticeMemory — уведомления в памяти (marking.NotificationRepository), общие для серверов сценария (on).
 type noticeMemory struct {
 	items []repository.MarkingNotification
-	seen  int // сколько уже проверил expect
+	// users — сотрудники сценария (repo.users): задан — запись, как в базе, только действующим сотрудникам одной из ролей
+	// события (repository.CreateMarkingNotifications, TestMarkingNotificationsActiveRole); nil — всем подряд.
+	users  map[int64]repository.User
+	admins []int64             // действующие администраторы
+	opened func(id int64) bool // открыты ли маркировки заказа; nil — нет
+	orders int64               // заказов на модерации за импортёром (id — work)
+	work   []int64             // id этих заказов; nil — 1..orders
+	own    int64               // заказов в работе, которые импортёр создал сам
+	bills  repository.MarkingWaitingBills
+	sender func(id, userID int64) // запись того, кто отправил накладную за клиента; nil — не пишется
+	seen   int                    // сколько уже проверил expect
 }
 
-func (n *noticeMemory) CreateMarkingNotifications(_ context.Context, _ string, items []repository.MarkingNotification) error {
+func (n *noticeMemory) MarkingAdmins(context.Context) ([]int64, error) { return n.admins, nil }
+func (n *noticeMemory) MarkingMarksOpened(_ context.Context, id int64) (bool, error) {
+	return n.opened != nil && n.opened(id), nil
+}
+func (n *noticeMemory) MarkingImporterOrders(context.Context, int64) ([]int64, error) {
+	if n.work != nil {
+		return n.work, nil
+	}
+	ids := make([]int64, n.orders)
+	for i := range ids {
+		ids[i] = int64(i + 1)
+	}
+	return ids, nil
+}
+func (n *noticeMemory) MarkingImporterOwnOrders(context.Context, int64) (int64, error) {
+	return n.own, nil
+}
+func (n *noticeMemory) MarkingWaitingBills(context.Context, int64) (repository.MarkingWaitingBills, error) {
+	return n.bills, nil
+}
+func (n *noticeMemory) SetMarkingShipmentSender(_ context.Context, id, userID int64) error {
+	if n.sender != nil {
+		n.sender(id, userID)
+	}
+	return nil
+}
+
+// JoinMarkingNotification — как в базе: последнее уведомление видов among того же получателя о той же накладной, если оно вида
+// kind, не прочитано и записано не раньше чем within назад, получает вид и текст with; получатель — как в
+// CreateMarkingNotifications, только действующий сотрудник одной из ролей roles.
+func (n *noticeMemory) JoinMarkingNotification(_ context.Context, roles []string, kind string, among []string, within time.Duration, with repository.MarkingNotification) (bool, error) {
+	if user, known := n.users[with.UserID]; n.users != nil && (!known || user.DisabledAt != nil || !slices.Contains(roles, user.Role)) {
+		return false, nil
+	}
+	for i := len(n.items) - 1; i >= 0; i-- {
+		item := &n.items[i]
+		if item.UserID != with.UserID || item.BillID == nil || with.BillID == nil || *item.BillID != *with.BillID || !slices.Contains(among, item.Kind) {
+			continue
+		}
+		if item.Kind != kind || item.ReadAt != nil || time.Since(item.CreatedAt) > within {
+			return false, nil
+		}
+		item.Kind, item.Title, item.Detail = with.Kind, with.Title, with.Detail
+		return true, nil
+	}
+	return false, nil
+}
+
+func (n *noticeMemory) CreateMarkingNotifications(_ context.Context, roles []string, items []repository.MarkingNotification) error {
 	for _, item := range items {
+		if user, known := n.users[item.UserID]; n.users != nil && (!known || user.DisabledAt != nil || !slices.Contains(roles, user.Role)) {
+			continue
+		}
 		item.ID, item.CreatedAt = int64(len(n.items)+1), time.Now()
 		n.items = append(n.items, item)
 	}
@@ -73,22 +133,29 @@ type notice struct {
 	file, bill          int64
 }
 
+// noticeOf — записанное уведомление для сравнения.
+func noticeOf(item repository.MarkingNotification) notice {
+	one := notice{user: item.UserID, kind: item.Kind, title: item.Title, detail: item.Detail}
+	if item.FileID != nil {
+		one.file = *item.FileID
+	}
+	if item.BillID != nil {
+		one.bill = *item.BillID
+	}
+	return one
+}
+
 // expect — с прошлой проверки записаны ровно want (порядок не важен); без want — ничего.
 func (n *noticeMemory) expect(t *testing.T, name string, want ...notice) {
 	t.Helper()
 	var got []notice
 	for _, item := range n.items[n.seen:] {
-		one := notice{user: item.UserID, kind: item.Kind, title: item.Title, detail: item.Detail}
-		if item.FileID != nil {
-			one.file = *item.FileID
-		}
-		if item.BillID != nil {
-			one.bill = *item.BillID
-		}
-		got = append(got, one)
+		got = append(got, noticeOf(item))
 	}
 	n.seen = len(n.items)
-	order := func(a, b notice) int { return cmp.Or(cmp.Compare(a.user, b.user), cmp.Compare(a.kind, b.kind)) }
+	order := func(a, b notice) int {
+		return cmp.Or(cmp.Compare(a.user, b.user), cmp.Compare(a.kind, b.kind), cmp.Compare(a.file, b.file))
+	}
 	slices.SortFunc(got, order)
 	slices.SortFunc(want, order)
 	if !slices.Equal(got, want) {
@@ -114,7 +181,7 @@ func TestMarkingNotificationRoutesAccess(t *testing.T) {
 		server, _ := markingServer(tc.role)
 		notices := &noticeMemory{}
 		notices.on(server)
-		notices.CreateMarkingNotifications(context.Background(), repository.RoleImporter, []repository.MarkingNotification{{UserID: 1, Kind: "order_sent"}})
+		notices.CreateMarkingNotifications(context.Background(), nil, []repository.MarkingNotification{{UserID: 1, Kind: "order_sent"}})
 		list, read := http.StatusOK, http.StatusNoContent
 		if !tc.allowed {
 			list, read = http.StatusForbidden, http.StatusForbidden
@@ -183,7 +250,7 @@ func TestMarkingNotificationsOwnOnly(t *testing.T) {
 		if i == 1 {
 			user = 3
 		}
-		notices.CreateMarkingNotifications(context.Background(), repository.RoleImporter, []repository.MarkingNotification{{UserID: user, Kind: "order_sent", Title: "т"}})
+		notices.CreateMarkingNotifications(context.Background(), nil, []repository.MarkingNotification{{UserID: user, Kind: "order_sent", Title: "т"}})
 	}
 	first, unread := noticeList(t, ivan, "")
 	if len(first) != 30 || first[0] != 32 || first[29] != 3 || unread != 31 {
@@ -313,7 +380,8 @@ func TestMarkingNoticesSubmit(t *testing.T) {
 }
 
 // Снять закрепление: администратор — прежнему импортёру (на неотправленный — без ссылки) и, если заказ отправлен, остальным
-// действующим; импортёр сам — только остальным. Не закреплён, не виден импортёру, отказ — никому.
+// действующим; импортёр сам — только остальным. Владельцу заказа — всегда, если закрепление было: кто его снял; импортёру,
+// который заказ ещё не видел, — ничего. Не закреплён, отказ — никому.
 func TestMarkingNoticesRelease(t *testing.T) {
 	repo, o := assigneeSetup(t)
 	repo.users[8] = repository.User{ID: 8, Name: "Бывший", Role: repository.RoleImporter, DisabledAt: new(time.Now())}
@@ -329,7 +397,11 @@ func TestMarkingNoticesRelease(t *testing.T) {
 	unassigned := func(user int64, detail string, link int64) notice {
 		return notice{user, "order_unassigned", "Администратор снял с вас заказ", detail, link, 0}
 	}
-	notices := &noticeMemory{}
+	const refused, dropped = "Импортёр отказался от заказа", "Администратор снял импортёра с заказа"
+	released := func(owner int64, title, detail string, id int64) notice {
+		return notice{owner, "order_released", title, detail, id, 0}
+	}
+	notices := &noticeMemory{users: repo.users}
 	ivan, petr, admin := notices.on(as(repo, 2, repository.RoleImporter)), notices.on(as(repo, 3, repository.RoleImporter)), notices.on(as(repo, 5, repository.RoleAdmin))
 	for _, tc := range []struct {
 		name   string
@@ -342,12 +414,13 @@ func TestMarkingNoticesRelease(t *testing.T) {
 		{"не отправлен, импортёр", ivan, o.draft, http.StatusNotFound, nil},
 		{"нет заказа", admin, 99, http.StatusNotFound, nil},
 		{"не закреплён", admin, o.free, 0, nil},
-		{"импортёр сам", petr, o.taken, 0, []notice{free(2, o.taken), free(orderImporter, o.taken)}},
+		{"импортёр сам", petr, o.taken, 0, []notice{free(2, o.taken), free(orderImporter, o.taken), released(1, refused, detail, o.taken)}},
 		{"уже снят", admin, o.taken, 0, nil},
-		{"администратор, отправлен", admin, o.mine, 0, []notice{unassigned(2, detail, o.mine), free(3, o.mine), free(orderImporter, o.mine)}},
-		{"администратор, возвращён", admin, o.returned, 0, []notice{unassigned(2, detail, 0)}},
-		{"администратор, импортёр ещё не видел", admin, o.draft, 0, nil},
-		{"администратор, автор — импортёр", admin, o.other, 0, []notice{unassigned(2, "заказ.xlsx", o.other)}},
+		{"администратор, отправлен", admin, o.mine, 0, []notice{unassigned(2, detail, o.mine), free(3, o.mine), free(orderImporter, o.mine),
+			released(1, dropped, detail, o.mine)}},
+		{"администратор, возвращён", admin, o.returned, 0, []notice{unassigned(2, detail, 0), released(1, dropped, detail, o.returned)}},
+		{"администратор, импортёр ещё не видел", admin, o.draft, 0, []notice{released(1, dropped, "заказ.xlsx", o.draft)}},
+		{"администратор, автор — импортёр", admin, o.other, 0, []notice{unassigned(2, "заказ.xlsx", o.other), released(3, dropped, "заказ.xlsx", o.other)}},
 	} {
 		response := markingSend(tc.server, http.MethodPost, markingPath(tc.id)+"/release", "")
 		if tc.code == 0 && (!markingDone(response) || repo.files[tc.id].AssigneeID != nil) || tc.code != 0 && response.Code != tc.code {
@@ -355,16 +428,16 @@ func TestMarkingNoticesRelease(t *testing.T) {
 		}
 		notices.expect(t, tc.name, tc.want...)
 	}
-	// Импортёр сам отказался от возвращённого: заказ не на модерации — брать нечего.
+	// Импортёр сам отказался от возвращённого: заказ не на модерации — брать нечего, узнаёт только владелец.
 	repo.files[o.returned].AssigneeID = new(int64(2))
 	if response := markingSend(ivan, http.MethodPost, markingPath(o.returned)+"/release", ""); !markingDone(response) {
 		t.Errorf("отказ от возвращённого: %d %s", response.Code, response.Body.String())
 	}
-	notices.expect(t, "отказ от возвращённого")
+	notices.expect(t, "отказ от возвращённого", released(1, refused, detail, o.returned))
 }
 
-// Закрепить: новому импортёру — «закрепил», прежнему — «снял» (на неотправленный — без ссылки); за тем же, ещё не виден
-// импортёру, отказ — никому.
+// Закрепить: новому импортёру — «закрепил», прежнему — «снял» (на неотправленный — без ссылки), владельцу заказа — «закрепил
+// за импортёром»; ещё не виден импортёрам — только владельцу; за тем же, отказ — никому.
 func TestMarkingNoticesAssign(t *testing.T) {
 	repo, o := assigneeSetup(t)
 	repo.users[8] = repository.User{ID: 8, Name: "Бывший", Role: repository.RoleImporter, DisabledAt: new(time.Now())}
@@ -375,7 +448,10 @@ func TestMarkingNoticesAssign(t *testing.T) {
 	unassigned := func(user, link int64) notice {
 		return notice{user, "order_unassigned", "Администратор снял с вас заказ", "заказ.xlsx", link, 0}
 	}
-	notices := &noticeMemory{}
+	owner := func(id int64, detail string) notice {
+		return notice{1, "order_importer", "Администратор закрепил заказ за импортёром", detail, id, 0}
+	}
+	notices := &noticeMemory{users: repo.users}
 	admin, ivan := notices.on(as(repo, 5, repository.RoleAdmin)), notices.on(as(repo, 2, repository.RoleImporter))
 	for _, tc := range []struct {
 		name     string
@@ -389,12 +465,12 @@ func TestMarkingNoticesAssign(t *testing.T) {
 		{"не импортёр", admin, o.free, 4, http.StatusBadRequest, nil},
 		{"заказ импортёра", admin, o.other, 2, http.StatusBadRequest, nil},
 		{"нет заказа", admin, 99, 2, http.StatusNotFound, nil},
-		{"свободный", admin, o.free, 3, 0, []notice{assigned(3, o.free, "заказ.xlsx · Клиент заказа")}},
+		{"свободный", admin, o.free, 3, 0, []notice{assigned(3, o.free, "заказ.xlsx · Клиент заказа"), owner(o.free, "заказ.xlsx · Клиент заказа")}},
 		{"за тем же", admin, o.free, 3, 0, nil},
-		{"перезакрепил отправленный", admin, o.taken, 2, 0, []notice{assigned(2, o.taken, "заказ.xlsx"), unassigned(3, o.taken)}},
-		{"перезакрепил возвращённый", admin, o.returned, 3, 0, []notice{assigned(3, o.returned, "заказ.xlsx"), unassigned(2, 0)}},
-		{"не отправлен", admin, o.draft, 2, 0, nil},
-		{"не отправлен, перезакрепил", admin, o.draft, 3, 0, nil},
+		{"перезакрепил отправленный", admin, o.taken, 2, 0, []notice{assigned(2, o.taken, "заказ.xlsx"), unassigned(3, o.taken), owner(o.taken, "заказ.xlsx")}},
+		{"перезакрепил возвращённый", admin, o.returned, 3, 0, []notice{assigned(3, o.returned, "заказ.xlsx"), unassigned(2, 0), owner(o.returned, "заказ.xlsx")}},
+		{"не отправлен", admin, o.draft, 2, 0, []notice{owner(o.draft, "заказ.xlsx")}},
+		{"не отправлен, перезакрепил", admin, o.draft, 3, 0, []notice{owner(o.draft, "заказ.xlsx")}},
 	} {
 		response := markingSend(tc.server, http.MethodPut, markingPath(tc.id)+"/assignee", fmt.Sprintf(`{"userId":%d}`, tc.user))
 		if tc.code == 0 && (!markingDone(response) || !sameID(repo.files[tc.id].AssigneeID, &tc.user)) || tc.code != 0 && response.Code != tc.code {
@@ -405,12 +481,14 @@ func TestMarkingNoticesAssign(t *testing.T) {
 }
 
 // Просьбы автора об изменении строки и о новых строках — закреплённому импортёру; отказ, повтор и отзыв просьбы — никому;
-// импортёра нет — никому.
+// вести заказ некому (импортёра нет, он отключён или сменил роль) — всем действующим администраторам, а не ему.
 func TestMarkingNoticesAsk(t *testing.T) {
 	repo, id := markedOrder(t)
 	repo.files[id].ClientID = new(orderClient)
+	repo.users[5] = repository.User{ID: 5, Name: "Админ", Role: repository.RoleAdmin}
+	repo.users[6] = repository.User{ID: 6, Name: "Второй админ", Role: repository.RoleAdmin}
 	o := newEditOrder(t, repo, id)
-	notices := &noticeMemory{}
+	notices := &noticeMemory{users: repo.users, admins: []int64{5, 6}}
 	notices.on(o.client)
 	notices.on(o.importer)
 	const detail = "заказ.xlsx · Клиент заказа"
@@ -430,24 +508,53 @@ func TestMarkingNoticesAsk(t *testing.T) {
 	o.send("отзыв о строках", o.client, http.MethodDelete, rows, "", http.StatusOK, "")
 	notices.expect(t, "повтор и отзыв")
 
-	repo.files[id].AssigneeID = nil
-	o.send("без импортёра", o.client, http.MethodPost, edit, "", http.StatusOK, "")
-	o.send("без импортёра, строки", o.client, http.MethodPost, rows, `{"count":1}`, http.StatusOK, "")
-	notices.expect(t, "без импортёра")
+	ivan := repo.users[2]
+	disabled, demoted := ivan, ivan
+	disabled.DisabledAt, demoted.Role = new(time.Now()), repository.RoleInvoicer
+	for _, tc := range []struct {
+		name     string
+		assignee *int64
+		importer repository.User // импортёр 2 сейчас
+		want     []int64
+	}{
+		{"без импортёра", nil, ivan, []int64{5, 6}},
+		{"импортёр отключён", new(int64(2)), disabled, []int64{5, 6}},
+		{"импортёр сменил роль", new(int64(2)), demoted, []int64{5, 6}},
+		{"импортёр снова действующий", new(int64(2)), ivan, []int64{2}},
+	} {
+		repo.files[id].AssigneeID, repo.users[2] = tc.assignee, tc.importer
+		o.send(tc.name, o.client, http.MethodPost, edit, "", http.StatusOK, "")
+		o.send(tc.name+", строки", o.client, http.MethodPost, rows, `{"count":1}`, http.StatusOK, "")
+		var want []notice
+		for _, user := range tc.want {
+			want = append(want, notice{user, "edit_asked", "Просят изменить строку", detail, id, 0}, notice{user, "rows_asked", "Просят добавить строки: 1", detail, id, 0})
+		}
+		notices.expect(t, tc.name, want...)
+		o.send(tc.name+", отзыв", o.client, http.MethodDelete, edit, "", http.StatusOK, "")
+		o.send(tc.name+", отзыв строк", o.client, http.MethodDelete, rows, "", http.StatusOK, "")
+	}
 }
 
 // Исправленные строки отправленного заказа снова на модерации — закреплённому импортёру, кто бы их ни отправил (автор или
-// администратор); импортёра нет, отправить нельзя или нечего — никому.
+// администратор); импортёра нет — администраторам, кроме отправившего; отправить нельзя или нечего — никому.
 func TestMarkingNoticesRowsResent(t *testing.T) {
-	resent := []notice{{2, "rows_resent", "Исправленные строки снова на модерации", "заказ.xlsx", 1, 0}}
+	resent := func(users ...int64) (list []notice) {
+		for _, user := range users {
+			list = append(list, notice{user, "rows_resent", "Исправленные строки снова на модерации", "заказ.xlsx", 1, 0})
+		}
+		return list
+	}
 	for _, tc := range []struct {
 		name       string
 		admin      bool
 		unassigned bool
 		want       []notice
-	}{{"автор", false, false, resent}, {"администратор", true, false, resent}, {"без импортёра", false, true, nil}} {
+	}{{"автор", false, false, resent(2)}, {"администратор", true, false, resent(2)}, {"без импортёра", false, true, resent(5, 6)},
+		{"без импортёра, администратор", true, true, resent(6)}} {
 		o := addedRowOrder(t)
-		notices := &noticeMemory{}
+		o.repo.users[5] = repository.User{ID: 5, Name: "Админ", Role: repository.RoleAdmin}
+		o.repo.users[6] = repository.User{ID: 6, Name: "Второй админ", Role: repository.RoleAdmin}
+		notices := &noticeMemory{users: o.repo.users, admins: []int64{5, 6}}
 		notices.on(o.client)
 		notices.on(o.importer)
 		o.fillAdded()

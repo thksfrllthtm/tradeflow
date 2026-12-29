@@ -62,7 +62,7 @@ func (s *Service) AskRowEdit(ctx context.Context, id, userID int64, sourceRow in
 	row.Edit, row.EditNote = EditAsked, ""
 	view, err := s.saveRowEdit(ctx, file, table, nil)
 	if err == nil {
-		s.notify(ctx, userID, orderNotice(NoticeEditAsked, "Просят изменить строку", file), idOrZero(file.AssigneeID))
+		s.notifyLead(ctx, userID, orderNotice(NoticeEditAsked, "Просят изменить строку", file), file)
 	}
 	return view, err
 }
@@ -103,13 +103,23 @@ func (s *Service) DecideRowEdit(ctx context.Context, id int64, sourceRow int, al
 		}
 		row.Stage, row.StageNote, row.Marks, row.Applied = "", "", 0, false
 		row.Edit, row.EditNote = EditOpen, ""
-		return s.saveRowEdit(ctx, file, table, []int{sourceRow})
+		view, err := s.saveRowEdit(ctx, file, table, []int{sourceRow})
+		if err == nil {
+			s.notifyOwner(ctx, ownerNotice(NoticeEditDecided, "Вам разрешили изменить строку", file), file)
+		}
+		return view, err
 	}
 	if note, err = refusalNote(note); err != nil {
 		return nil, err
 	}
 	row.Edit, row.EditNote = EditRefused, note
-	return s.saveRowEdit(ctx, file, table, nil)
+	view, err := s.saveRowEdit(ctx, file, table, nil)
+	if err == nil {
+		n := ownerNotice(NoticeEditDecided, "В изменении строки отказано", file)
+		n.Detail = file.Name + " · " + note
+		s.notifyOwner(ctx, n, file)
+	}
+	return view, err
 }
 
 // CloseRowEdit — забрать разрешение на правку строки sourceRow заказа id (владелец её бросил); кто забирает, проверяет
@@ -186,7 +196,7 @@ func (s *Service) AskRows(ctx context.Context, id, userID int64, count int) (*Fi
 	file.RowsAsked, file.RowsNote = count, ""
 	view, err := s.savedRows(ctx, id, s.files.SaveMarkingRowsRequest(ctx, &file, false))
 	if err == nil {
-		s.notify(ctx, userID, orderNotice(NoticeRowsAsked, fmt.Sprintf("Просят добавить строки: %d", count), file), idOrZero(file.AssigneeID))
+		s.notifyLead(ctx, userID, orderNotice(NoticeRowsAsked, fmt.Sprintf("Просят добавить строки: %d", count), file), file)
 	}
 	return view, err
 }
@@ -228,7 +238,15 @@ func (s *Service) DecideRows(ctx context.Context, id int64, allow bool, note str
 		return nil, err
 	}
 	file.RowsAsked, file.RowsNote = 0, note
-	return s.savedRows(ctx, id, s.files.SaveMarkingRowsRequest(ctx, &file, allow))
+	view, err := s.savedRows(ctx, id, s.files.SaveMarkingRowsRequest(ctx, &file, allow))
+	if err == nil {
+		n := ownerNotice(NoticeRowsDecided, "Вам разрешили добавить строки", file)
+		if !allow {
+			n.Title, n.Detail = "В добавлении строк отказано", file.Name+" · "+note
+		}
+		s.notifyOwner(ctx, n, file)
+	}
+	return view, err
 }
 
 // savedRows — заказ id после записи с итогом err; изменился с чтения — ConflictError.

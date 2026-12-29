@@ -312,9 +312,14 @@ func (s *Service) SetClient(ctx context.Context, id, clientID int64) error {
 	if err := s.checkUser(ctx, clientID, repository.RoleClient, errChooseClient); err != nil {
 		return err
 	}
+	before, known := s.noticeOrder(ctx, id) // до записи: после неё не узнать, были ли маркировки уже открыты
 	err := s.files.SetMarkingClient(ctx, id, clientID)
 	if errors.Is(err, repository.ErrMarkingClientFixed) {
 		return &ConflictError{Message: "Клиента не сменить: заказ создал он сам, маркировки ему уже открыты или коды отправлены"}
+	}
+	if err == nil && known {
+		before.ClientID = &clientID // маркировки открылись новому клиенту, а не прежнему
+		s.notifyMarksReady(ctx, before)
 	}
 	return err
 }
@@ -1239,6 +1244,7 @@ func (s *Service) saveFile(ctx context.Context, id int64, sheet string, rows []R
 	case err != nil:
 		return nil, false, err
 	}
+	s.notifyMarksReady(ctx, saved)
 	lockRows(rows)
 	checked := rows
 	switch {
@@ -1595,7 +1601,7 @@ func (s *Service) Submit(ctx context.Context, id, userID int64, admin bool) erro
 		if err := s.submitOpen(ctx, file, admin || file.CreatedBy != nil && *file.CreatedBy == userID); err != nil {
 			return err
 		}
-		s.notify(ctx, userID, orderNotice(NoticeRowsResent, "Исправленные строки снова на модерации", file), idOrZero(file.AssigneeID))
+		s.notifyLead(ctx, userID, orderNotice(NoticeRowsResent, "Исправленные строки снова на модерации", file), file)
 		return nil
 	}
 	rows, err := fileRows(file)
@@ -1663,6 +1669,7 @@ func (s *Service) Submit(ctx context.Context, id, userID int64, admin bool) erro
 		return err
 	}
 	s.notifySubmitted(ctx, userID, id, file.ReturnedAt != nil)
+	s.notifyMarksReady(ctx, file)
 	return nil
 }
 
@@ -1746,8 +1753,16 @@ func (s *Service) Return(ctx context.Context, id int64) error {
 		return &ConflictError{Message: "Заказ не на модерации"}
 	case errors.Is(err, repository.ErrMarkingCodesShipped):
 		return &ConflictError{Message: "Коды заказа уже отправлены: вернуть на доработку нельзя"}
+	case err != nil:
+		return err
 	}
-	return err
+	if file, ok := s.noticeOrder(ctx, id); ok {
+		const title = "Заказ вернули на доработку"
+		s.notifyOwner(ctx, ownerNotice(NoticeOrderReturned, title, file), file)
+		// Импортёру — если вернул администратор: сам себя notify пропустит.
+		s.notify(ctx, 0, toImporter, orderNotice(NoticeOrderReturned, title, file), idOrZero(file.AssigneeID))
+	}
+	return nil
 }
 
 // Take — импортер userID берёт свободный заказ в работу (одним условным UPDATE: из двух одновременных — один); заказ не
@@ -1757,7 +1772,13 @@ func (s *Service) Take(ctx context.Context, id, userID int64) error {
 	if errors.Is(err, repository.ErrMarkingNotFree) {
 		return &ConflictError{Message: "Заказ уже взят или не на модерации"}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if file, ok := s.noticeOrder(ctx, id); ok {
+		s.notifyOwner(ctx, ownerNotice(NoticeOrderTaken, "Импортёр взял заказ в работу", file), file)
+	}
+	return nil
 }
 
 // Withdraw — владелец userID возвращает свой отправленный заказ себе на правку, пока его никто не взял (одним условным
@@ -1788,7 +1809,15 @@ func (s *Service) Release(ctx context.Context, id, userID int64) error {
 		return err
 	}
 	if known {
-		s.notifyReleased(ctx, before, userID == repository.AllUsers)
+		byAdmin := userID == repository.AllUsers
+		s.notifyReleased(ctx, before, byAdmin)
+		if before.AssigneeID != nil {
+			title := "Импортёр отказался от заказа"
+			if byAdmin {
+				title = "Администратор снял импортёра с заказа"
+			}
+			s.notifyOwner(ctx, ownerNotice(NoticeOrderReleased, title, before), before)
+		}
 	}
 	return nil
 }
@@ -1820,6 +1849,9 @@ func (s *Service) Assign(ctx context.Context, id, userID int64) error {
 	}
 	if known {
 		s.notifyAssigned(ctx, before, userID)
+		if idOrZero(before.AssigneeID) != userID {
+			s.notifyOwner(ctx, ownerNotice(NoticeOrderImporter, "Администратор закрепил заказ за импортёром", before), before)
+		}
 	}
 	return nil
 }

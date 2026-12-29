@@ -124,7 +124,7 @@ func (s *Service) CreateImporterShipment(ctx context.Context, cargoID, importerI
 	if shipment, err = s.files.MarkingImporterShipment(ctx, id); err != nil {
 		return shipment, false, err
 	}
-	s.notify(ctx, cargoID, repository.MarkingNotification{Kind: NoticeImporterBill, BillID: &id,
+	s.notify(ctx, cargoID, toImporter, repository.MarkingNotification{Kind: NoticeImporterBill, BillID: &id,
 		Title:  fmt.Sprintf("Логистика отправила накладную № %d", id),
 		Detail: fmt.Sprintf("%s · кодов: %d", shipment.CargoName, shipment.CodeCount)}, importerID)
 	return shipment, true, nil
@@ -212,7 +212,15 @@ func (s *Service) AcceptImporterShipment(ctx context.Context, id, importerID int
 		return repository.MarkingImporterShipment{}, importerDecisionError(err)
 	}
 	shipment, err := s.files.MarkingImporterShipment(ctx, id)
-	return importerShipmentView(shipment), err
+	shipment = importerShipmentView(shipment)
+	if err == nil {
+		title := "Импортёр принял накладную № %d"
+		if len(missing) > 0 {
+			title += " — с недостачей"
+		}
+		s.notifyImporterDecision(ctx, importerID, NoticeImporterBillAccepted, title, "", shipment)
+	}
+	return shipment, err
 }
 
 // importerShipmentMissing — недостача missing передачи id импортёру importerID (wholeShipmentMissing); нет или чужая —
@@ -449,7 +457,11 @@ func (s *Service) UndoImporterShipment(ctx context.Context, id, importerID int64
 		return repository.MarkingImporterShipment{}, true, nil
 	}
 	shipment, err = s.files.MarkingImporterShipment(ctx, id)
-	return importerShipmentView(shipment), false, err
+	shipment = importerShipmentView(shipment)
+	if err == nil {
+		s.notifyImporterDecision(ctx, importerID, NoticeImporterBillUndone, "Импортёр отменил приёмку накладной № %d", "", shipment)
+	}
+	return shipment, false, err
 }
 
 // RecallImporterRows — карго cargoID возвращает себе строки rows из всех своих передач импортёрам, ещё ждущих приёмки
@@ -481,5 +493,9 @@ func (s *Service) RejectImporterShipment(ctx context.Context, id, importerID int
 		return repository.MarkingImporterShipment{}, importerDecisionError(err)
 	}
 	shipment, err := s.files.MarkingImporterShipment(ctx, id)
-	return importerShipmentView(shipment), err
+	shipment = importerShipmentView(shipment)
+	if err == nil {
+		s.notifyImporterDecision(ctx, importerID, NoticeImporterBillRejected, "Импортёр отклонил накладную № %d", note, shipment)
+	}
+	return shipment, err
 }

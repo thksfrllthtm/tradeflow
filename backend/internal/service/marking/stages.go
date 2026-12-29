@@ -127,9 +127,13 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 	var codes []repository.MarkingCode
 	var boxless []int // индексы строк table, получающих коды без номера коробки
 	issued := map[string]bool{}
+	rejected := 0 // строк, отклонённых сейчас: у отклонённых раньше сменилась только причина
 	for _, i := range targets {
 		row := &table[i]
 		if stage != StageReceived {
+			if stage == StageRejected && row.Stage != StageRejected {
+				rejected++
+			}
 			removed = append(removed, row.SourceRow)
 			row.Stage, row.StageNote, row.Marks, row.Applied = stage, note, 0, false
 			row.Edit, row.EditNote = "", ""
@@ -204,6 +208,12 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 	if err != nil {
 		return nil, err
 	}
+	if rejected > 0 {
+		n := ownerNotice(NoticeRowsRejected, fmt.Sprintf("Отклонены строки: %d", rejected), file)
+		n.Detail = file.Name + " · " + note
+		s.notifyOwner(ctx, n, file)
+	}
+	s.notifyMarksReady(ctx, file)
 	return s.File(ctx, id)
 }
 

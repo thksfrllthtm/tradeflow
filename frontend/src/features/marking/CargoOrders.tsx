@@ -10,7 +10,7 @@ import { Toast } from '@/shared/components/Toast/Toast'
 import { errorMessage } from '@/shared/lib/errorMessage'
 import { formatRuNumber } from '@/shared/lib/formatDisplayNumber'
 import { Link } from '@/shared/router/Link'
-import { navigate, pageOf, pageParam, paths, useQueryParams } from '@/shared/router/router'
+import { navigate, pageOf, pageParam, paths, useQueryParams, useRefresh } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { AcceptBillDialog } from './AcceptBillDialog'
 import { importerShipmentsApi } from './importerShipmentsApi'
@@ -74,6 +74,8 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
     void load()
     return () => { request.current++ }
   }, [])
+  // Уведомление ведёт на уже открытый список (navigate с refresh) — он перечитывается.
+  useRefresh(() => void load())
 
   function openAccept(fileId: number) { setToast(null); setAccepting(fileId) }
   function openSend({ fileId, toSend, file }: CargoOrder) { setToast(null); setSending({ fileId, toSend, file }) }

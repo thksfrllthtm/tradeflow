@@ -12,6 +12,7 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/auth"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/employees"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/marking"
 	"github.com/gin-gonic/gin"
 )
 
@@ -50,11 +51,31 @@ func (s *Server) updateEmployee(c *gin.Context) {
 		badRequest(c, "Некорректные данные сотрудника", "")
 		return
 	}
+	// До правки: после отключения или смены роли уже не узнать, какие накладные его ждали (система их отклонит).
+	var work marking.StaffWork
+	if update.Disabled != nil || update.Role != nil {
+		work = s.marking.StaffWork(c.Request.Context(), id)
+	}
 	employee, err := s.employees.Update(c.Request.Context(), currentUser(c), id, update)
+	// И при ошибке: правка могла записаться, а упасть — сброс сессий после неё. Уведомляется только то, что изменилось.
+	s.marking.NotifyStaffLeft(c.Request.Context(), work)
 	if !handleEmployeeError(c, err) {
 		return
 	}
+	// Импортёра отключили или сменили ему роль, а заказы на модерации за ним остались: вести их некому — администраторам
+	// уходит уведомление (заказов нет — ничего). Правка уже сделана, уведомление её не отменяет.
+	if leavesOrders(update, employee) {
+		s.marking.NotifyImporterGone(c.Request.Context(), employee.ID, employee.Name, employee.Disabled)
+	}
 	c.JSON(http.StatusOK, gin.H{"item": employee})
+}
+
+// leavesOrders — правка update оставила сотрудника employee (каким он стал) без права вести заказы маркировок: его отключили
+// или прислали роль, и она не импортёр. Был ли он импортёром, здесь не видно: у того, кто заказов не вёл, закреплённых за
+// ним нет, а собственные заказы считаются только у импортёра (repository.MarkingImporterOwnOrders).
+// Другие правки (имя, пароль, включение обратно) — нет: иначе об оставшихся заказах напоминала бы каждая.
+func leavesOrders(update employees.EmployeeUpdate, employee employees.Employee) bool {
+	return update.Disabled != nil && *update.Disabled || update.Role != nil && employee.Role != repository.RoleImporter
 }
 
 // deleteEmployee removes an employee; their estimates and directory entries pass to the
@@ -65,7 +86,10 @@ func (s *Server) deleteEmployee(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": "Сотрудник не найден"}})
 		return
 	}
+	// До удаления: закрепление за ним снимется, а ждавшие его накладные система отклонит — потом их не найти.
+	work := s.marking.StaffWork(c.Request.Context(), id)
 	moved, err := s.employees.Delete(c.Request.Context(), currentUser(c), id)
+	s.marking.NotifyStaffLeft(c.Request.Context(), work) // и при ошибке — как в updateEmployee
 	if !handleEmployeeError(c, err) {
 		return
 	}

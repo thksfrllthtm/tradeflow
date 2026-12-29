@@ -73,7 +73,7 @@ func (s *Service) AcceptClientShipment(ctx context.Context, id, clientID int64, 
 		if len(missing) > 0 {
 			title += " с недостачей"
 		}
-		s.notify(ctx, clientID, repository.MarkingNotification{Kind: NoticeClientBillAccepted, Title: title,
+		s.notify(ctx, clientID, toImporter, repository.MarkingNotification{Kind: NoticeClientBillAccepted, Title: title,
 			Detail: shipment.ClientName, FileID: s.billOrder(ctx, shipment), BillID: &id}, shipment.ImporterID)
 	}
 	return shipment, err
@@ -92,7 +92,7 @@ func (s *Service) RejectClientShipment(ctx context.Context, id, clientID int64, 
 	shipment, err := s.files.MarkingClientShipment(ctx, id)
 	shipment = clientShipmentView(shipment)
 	if err == nil {
-		s.notify(ctx, clientID, repository.MarkingNotification{Kind: NoticeClientBillRejected, FileID: s.billOrder(ctx, shipment), BillID: &id,
+		s.notify(ctx, clientID, toImporter, repository.MarkingNotification{Kind: NoticeClientBillRejected, FileID: s.billOrder(ctx, shipment), BillID: &id,
 			Title: fmt.Sprintf("Клиент отклонил накладную № %d", id), Detail: shipment.ClientName + " · " + note}, shipment.ImporterID)
 	}
 	return shipment, err
@@ -188,5 +188,11 @@ func (s *Service) RecallClientShipment(ctx context.Context, id, importerID int64
 	if errors.Is(err, repository.ErrMarkingShipmentDecided) {
 		return &ConflictError{Message: "Клиент уже принял или отклонил эту передачу: обновите страницу"}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// Накладной больше нет — ссылки на неё тоже.
+	s.notify(ctx, importerID, toClient, repository.MarkingNotification{Kind: NoticeClientBillRecalled,
+		Title: fmt.Sprintf("Импортёр отозвал накладную № %d", id)}, shipment.ClientID)
+	return nil
 }

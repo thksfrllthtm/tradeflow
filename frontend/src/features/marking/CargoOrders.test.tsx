@@ -2,6 +2,7 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { navigate } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
 import { CargoOrders } from './CargoOrders'
 import { CargoStockRow, ImporterShipment, importerShipmentsApi } from './importerShipmentsApi'
@@ -719,5 +720,21 @@ describe('CargoOrders: приёмка и отправка', () => {
     await act(async () => late(fileList()))
     expect(files).toHaveBeenCalledTimes(3)
     expect(cell('№ 85', 'client').textContent).toBe('Новый клиент')
+  })
+})
+
+// Уведомление из колокольчика ведёт на уже открытый список (navigate с refresh): решения импортёра в прежнем списке ещё нет.
+describe('CargoOrders: открыть заново', () => {
+  it('переход с refresh на тот же адрес — список перечитывается без «Загружаем…»; без refresh — нет', async () => {
+    await open()
+    expect(files).toHaveBeenCalledTimes(1)
+
+    act(() => navigate('/marking', { search: true }))
+    expect(files).toHaveBeenCalledTimes(1)
+
+    act(() => navigate('/marking', { search: true, refresh: true }))
+    expect(screen.queryByText('Загружаем…')).toBeNull()
+    await waitFor(() => expect(files).toHaveBeenCalledTimes(2))
+    for (const api of [shipments, stock]) expect(api).toHaveBeenCalledTimes(2)
   })
 })

@@ -94,6 +94,9 @@ type MarkingShipment struct {
 	Items            JSON       `json:"items" gorm:"type:jsonb"`
 	DirectID         *int64     `json:"directId"`
 	RequestKey       *string    `json:"-"`
+	// SentBy — сотрудник, отправивший накладную за клиента (миграция 000109); nil — сам клиент или поставщик. Только для
+	// уведомлений (SetMarkingShipmentSender): решение логиста получает тот, кто отправил.
+	SentBy *int64 `json:"-"`
 }
 
 func (MarkingShipment) TableName() string { return "marking_shipments" }

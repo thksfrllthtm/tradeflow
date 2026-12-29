@@ -5,21 +5,76 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 )
 
-// noticeLog — записанные уведомления в памяти; role — роль получателей последней записи, err — ошибка любого обращения, ctxErr — состояние контекста записи.
+// noticeLog — записанные уведомления в памяти; roles — роли получателей последней записи, admins — действующие администраторы,
+// err — ошибка любого обращения, ctxErr — состояние контекста записи.
 type noticeLog struct {
 	items       []repository.MarkingNotification
 	writes      int
-	role        string
+	roles       []string
+	admins      []int64
+	opened      bool                           // маркировки заказа открыты
+	orders      int64                          // заказов на модерации за импортёром (id — 1..orders)
+	own         int64                          // заказов в работе, которые импортёр создал сам
+	bills       repository.MarkingWaitingBills // накладные, ждущие сотрудника
+	senders     map[int64]int64                // кто отправил накладную за клиента: записанное SetMarkingShipmentSender
+	joinKind    string                         // вид уведомления, с которым объединяет JoinMarkingNotification; "" — не с чем
+	joined      []repository.MarkingNotification
+	joins       int      // обращений JoinMarkingNotification
+	among       []string // виды и срок последнего из них
+	within      time.Duration
+	ownReads    int   // обращений MarkingImporterOwnOrders
+	billsErr    error // ошибка только MarkingWaitingBills
 	err, ctxErr error
 }
 
-func (r *noticeLog) CreateMarkingNotifications(ctx context.Context, role string, items []repository.MarkingNotification) error {
+func (r *noticeLog) MarkingAdmins(context.Context) ([]int64, error)          { return r.admins, r.err }
+func (r *noticeLog) MarkingMarksOpened(context.Context, int64) (bool, error) { return r.opened, r.err }
+func (r *noticeLog) MarkingImporterOrders(context.Context, int64) ([]int64, error) {
+	ids := make([]int64, r.orders)
+	for i := range ids {
+		ids[i] = int64(i + 1)
+	}
+	return ids, r.err
+}
+func (r *noticeLog) MarkingImporterOwnOrders(context.Context, int64) (int64, error) {
+	r.ownReads++
+	return r.own, r.err
+}
+func (r *noticeLog) MarkingWaitingBills(context.Context, int64) (repository.MarkingWaitingBills, error) {
+	if r.billsErr != nil {
+		return repository.MarkingWaitingBills{}, r.billsErr
+	}
+	return r.bills, r.err
+}
+func (r *noticeLog) SetMarkingShipmentSender(ctx context.Context, id, userID int64) error {
 	r.writes++
-	r.role, r.ctxErr = role, ctx.Err()
+	r.ctxErr = ctx.Err()
+	if r.err == nil {
+		if r.senders == nil {
+			r.senders = map[int64]int64{}
+		}
+		r.senders[id] = userID
+	}
+	return r.err
+}
+func (r *noticeLog) JoinMarkingNotification(ctx context.Context, roles []string, kind string, among []string, within time.Duration, n repository.MarkingNotification) (bool, error) {
+	r.joins++
+	r.roles, r.among, r.within, r.ctxErr = roles, among, within, ctx.Err()
+	if r.err != nil || kind != r.joinKind {
+		return false, r.err
+	}
+	r.joined = append(r.joined, n)
+	return true, nil
+}
+
+func (r *noticeLog) CreateMarkingNotifications(ctx context.Context, roles []string, items []repository.MarkingNotification) error {
+	r.writes++
+	r.roles, r.ctxErr = roles, ctx.Err()
 	r.items = append(r.items, items...)
 	return r.err
 }
@@ -34,8 +89,8 @@ func (r *noticeLog) MarkingNotificationsUnread(context.Context, int64) (int, err
 
 func (r *noticeLog) ReadMarkingNotifications(context.Context, int64, []int64) error { return r.err }
 
-// Получатели notify: без нулевых id, повторов и самого автора действия; некому — запроса к БД нет; остальные поля — как в
-// событии. Запись — только импортёрам.
+// Получатели notify: без нулевых id, повторов и самого автора действия — названного явно или запомненного в запросе
+// (WithActor); некому — запроса к БД нет; остальные поля — как в событии; роли получателей уходят в запись как заданы.
 func TestNotifyRecipients(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -45,6 +100,8 @@ func TestNotifyRecipients(t *testing.T) {
 	}{
 		{"один", 1, []int64{2}, []int64{2}},
 		{"кроме автора", 2, []int64{3, 2, 4}, []int64{3, 4}},
+		{"кроме автора из запроса", 0, []int64{3, 9, 4}, []int64{3, 4}},
+		{"автор и автор из запроса", 3, []int64{3, 9, 4}, []int64{4}},
 		{"нулевые и повторы", 1, []int64{0, 2, 2, 0, 3, 2}, []int64{2, 3}},
 		{"автор неизвестен", 0, []int64{0, 2}, []int64{2}},
 		{"только автор", 2, []int64{2, 2}, nil},
@@ -52,7 +109,7 @@ func TestNotifyRecipients(t *testing.T) {
 		{"никого", 1, nil, nil},
 	} {
 		notices := &noticeLog{}
-		(&Service{Notifications: notices}).notify(context.Background(), tc.actor,
+		(&Service{Notifications: notices}).notify(WithActor(context.Background(), 9), tc.actor, toSender,
 			repository.MarkingNotification{Kind: NoticeOrderSent, Title: "текст", Detail: "вторая", FileID: new(int64(7))}, tc.recipients...)
 		var got []int64
 		for _, item := range notices.items {
@@ -61,12 +118,12 @@ func TestNotifyRecipients(t *testing.T) {
 				t.Errorf("%s: %+v", tc.name, item)
 			}
 		}
-		writes, role := 0, ""
+		writes, roles := 0, []string(nil)
 		if len(tc.want) > 0 {
-			writes, role = 1, repository.RoleImporter // всем — одним запросом
+			writes, roles = 1, []string{repository.RoleClient, repository.RoleSupplier} // всем — одним запросом
 		}
-		if !slices.Equal(got, tc.want) || notices.writes != writes || notices.role != role {
-			t.Errorf("%s: получили %v (запросов %d, роль %q), ждали %v", tc.name, got, notices.writes, notices.role, tc.want)
+		if !slices.Equal(got, tc.want) || notices.writes != writes || !slices.Equal(notices.roles, roles) {
+			t.Errorf("%s: получили %v (запросов %d, роли %q), ждали %v", tc.name, got, notices.writes, notices.roles, tc.want)
 		}
 	}
 }
@@ -77,7 +134,7 @@ func TestNotificationsDisabledAndCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	off := &Service{}
-	off.notify(ctx, 0, repository.MarkingNotification{}, 2)
+	off.notify(ctx, 0, toImporter, repository.MarkingNotification{}, 2)
 	if items, unread, err := off.NotificationList(ctx, 2, 0); items == nil || len(items) != 0 || unread != 0 || err != nil {
 		t.Errorf("выключены, список: %#v %d %v", items, unread, err)
 	}
@@ -85,7 +142,7 @@ func TestNotificationsDisabledAndCancelled(t *testing.T) {
 		t.Errorf("выключены, прочитано: %v", err)
 	}
 	notices := &noticeLog{}
-	(&Service{Notifications: notices}).notify(ctx, 0, repository.MarkingNotification{}, 2)
+	(&Service{Notifications: notices}).notify(ctx, 0, toImporter, repository.MarkingNotification{}, 2)
 	if len(notices.items) != 1 || notices.ctxErr != nil {
 		t.Errorf("запрос оборван: %+v, контекст записи %v", notices.items, notices.ctxErr)
 	}
@@ -174,10 +231,10 @@ func TestNotificationsDoNotBreakAction(t *testing.T) {
 		want  error
 		kinds []string
 	}{
-		{"всё прошло", releaseFiles{}, nil, nil, []string{"order_unassigned", "order_free"}},
+		{"всё прошло", releaseFiles{}, nil, nil, []string{"order_unassigned", "order_free", "order_released"}},
 		{"заказ не прочитан", releaseFiles{readErr: broken}, nil, nil, nil},
-		{"импортёры не прочитаны", releaseFiles{listErr: broken}, nil, nil, []string{"order_unassigned"}},
-		{"запись не удалась", releaseFiles{}, broken, nil, []string{"order_unassigned", "order_free"}},
+		{"импортёры не прочитаны", releaseFiles{listErr: broken}, nil, nil, []string{"order_unassigned", "order_released"}},
+		{"запись не удалась", releaseFiles{}, broken, nil, []string{"order_unassigned", "order_free", "order_released"}},
 		{"действие не удалось", releaseFiles{releaseErr: repository.ErrNotFound}, nil, repository.ErrNotFound, nil},
 	} {
 		files, notices := tc.files, &noticeLog{err: tc.write}

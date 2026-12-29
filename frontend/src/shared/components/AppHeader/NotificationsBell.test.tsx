@@ -220,6 +220,26 @@ describe('NotificationsBell: щелчок по уведомлению', () => {
     ['order_free', 12, null, '/marking/12'],
     ['order_unassigned', 12, null, '/marking/12'],
     ['order_assigned', 12, 7, '/marking/12'],
+    // Клиенту — накладная от импортёра, логисту — от клиента: в «Приёмку» получателя; отозванной накладной уже нет — в список.
+    ['client_bill_sent', null, 7, '/marking/acceptance?id=7'],
+    ['client_bill_recalled', null, null, '/marking/acceptance'],
+    ['cargo_bill_sent', null, 7, '/marking/acceptance?id=7'],
+    ['cargo_bill_added', null, 7, '/marking/acceptance?id=7'],
+    ['cargo_bill_recalled', null, 7, '/marking/acceptance?id=7'],
+    ['cargo_bill_recalled', null, null, '/marking/acceptance'],
+    // Решение по своей накладной отправитель и логист смотрят на странице заказа; заказа нет — в списке.
+    ['cargo_bill_accepted', 12, 7, '/marking/12'],
+    ['cargo_bill_rejected', 12, 7, '/marking/12'],
+    ['cargo_bill_undone', 12, 7, '/marking/12'],
+    ['importer_bill_accepted', 12, 7, '/marking/12'],
+    ['importer_bill_rejected', 12, 7, '/marking/12'],
+    ['importer_bill_undone', null, 7, '/marking'],
+    ['order_taken', 12, null, '/marking/12'],
+    ['order_returned', 12, null, '/marking/12'],
+    ['rows_rejected', 12, null, '/marking/12'],
+    ['marks_ready', 12, null, '/marking/12'],
+    ['edit_decided', 12, null, '/marking/12'],
+    ['importer_gone', null, null, '/marking'],
     ['order_assigned', null, null, '/marking'],
   ])('%s (заказ %s, накладная %s) ведёт на %s', async (kind, fileId, billId, url) => {
     await showOpen({ items: [note({ kind, fileId, billId })], unread: 1 })

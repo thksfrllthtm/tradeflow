@@ -1,7 +1,8 @@
 package marking
 
 // Уведомления участникам маркировок (колокольчик в шапке сайта): событие записывается каждому адресату, кроме того, кто сам
-// его совершил. Сейчас — события для импортёра; вызовы — в функциях самих действий, после успешной записи.
+// его совершил, и только пока он действующий сотрудник той роли, которой событие положено. Вызовы — в функциях самих
+// действий, после успешной записи; события заказа — notifications_orders.go, накладных — notifications_bills.go.
 
 import (
 	"context"
@@ -16,7 +17,14 @@ import (
 
 // NotificationRepository — уведомления в БД; список и отметка «прочитано» — только своих.
 type NotificationRepository interface {
-	CreateMarkingNotifications(ctx context.Context, role string, items []repository.MarkingNotification) error
+	CreateMarkingNotifications(ctx context.Context, roles []string, items []repository.MarkingNotification) error
+	MarkingAdmins(ctx context.Context) ([]int64, error)
+	MarkingMarksOpened(ctx context.Context, id int64) (bool, error)
+	MarkingImporterOrders(ctx context.Context, userID int64) ([]int64, error)
+	MarkingImporterOwnOrders(ctx context.Context, userID int64) (int64, error)
+	MarkingWaitingBills(ctx context.Context, userID int64) (repository.MarkingWaitingBills, error)
+	SetMarkingShipmentSender(ctx context.Context, id, userID int64) error
+	JoinMarkingNotification(ctx context.Context, roles []string, kind string, among []string, within time.Duration, n repository.MarkingNotification) (bool, error)
 	MarkingNotifications(ctx context.Context, userID, before int64, limit int) ([]repository.MarkingNotification, error)
 	MarkingNotificationsUnread(ctx context.Context, userID int64) (int, error)
 	ReadMarkingNotifications(ctx context.Context, userID int64, ids []int64) error
@@ -36,12 +44,73 @@ const (
 	NoticeImporterBillRecalled = "importer_bill_recalled"
 	NoticeClientBillAccepted   = "client_bill_accepted"
 	NoticeClientBillRejected   = "client_bill_rejected"
+
+	// Владельцу заказа (клиент, поставщик или сотрудник, создавший заказ) и клиенту заказа сотрудника.
+	NoticeOrderTaken    = "order_taken"    // импортёр взял заказ в работу
+	NoticeOrderReleased = "order_released" // импортёр отказался, администратор снял импортёра
+	NoticeOrderImporter = "order_importer" // администратор закрепил заказ за импортёром
+	NoticeOrderReturned = "order_returned" // заказ вернули на доработку (и импортёру, если вернул администратор)
+	NoticeRowsRejected  = "rows_rejected"
+	NoticeMarksReady    = "marks_ready"
+	NoticeEditDecided   = "edit_decided" // ответ на просьбу изменить строку
+	NoticeRowsDecided   = "rows_decided" // ответ на просьбу добавить строки
+
+	// Накладная клиента (поставщика) логистике: логисту — что с ней сделал отправитель, отправителю — решение логиста.
+	NoticeCargoBillSent     = "cargo_bill_sent"
+	NoticeCargoBillAdded    = "cargo_bill_added"
+	NoticeCargoBillRecalled = "cargo_bill_recalled"
+	NoticeCargoBillAccepted = "cargo_bill_accepted"
+	NoticeCargoBillRejected = "cargo_bill_rejected"
+	NoticeCargoBillUndone   = "cargo_bill_undone"
+
+	// Логисту — решение импортёра по его накладной.
+	NoticeImporterBillAccepted = "importer_bill_accepted"
+	NoticeImporterBillRejected = "importer_bill_rejected"
+	NoticeImporterBillUndone   = "importer_bill_undone"
+
+	// Клиенту — накладная от импортёра.
+	NoticeClientBillSent     = "client_bill_sent"
+	NoticeClientBillRecalled = "client_bill_recalled"
+
+	// Администраторам: за отключённым импортёром остались заказы.
+	NoticeImporterGone = "importer_gone"
 )
+
+// Кому положено событие: уведомление записывается, только если получатель сейчас действующий сотрудник одной из этих ролей
+// (repository.CreateMarkingNotifications).
+var (
+	toImporter = []string{repository.RoleImporter}
+	toClient   = []string{repository.RoleClient}
+	toCargo    = []string{repository.RoleCargo}
+	toAdmin    = []string{repository.RoleAdmin}
+	// toSender — отправитель накладной логистике: клиент или поставщик.
+	toSender = []string{repository.RoleClient, repository.RoleSupplier}
+	// toOwner — владелец заказа: роли, которые создают заказы и видят свои. Роль автора в заказе не хранится
+	// (MarkingFile.CreatedByRole — его нынешняя роль): автору, который стал логистом или ушёл из маркировок, события его
+	// прежних заказов не пишутся.
+	toOwner = []string{repository.RoleClient, repository.RoleSupplier, repository.RoleAdmin, repository.RoleImporter, repository.RoleModerator}
+)
+
+type actorKey struct{}
+
+// WithActor — запомнить в запросе, кто действует. Нужен только затем, чтобы не уведомлять его самого: у части действий
+// (возврат, статусы строк, ответы на просьбы) исполнителя в подписи нет.
+func WithActor(ctx context.Context, userID int64) context.Context {
+	return context.WithValue(ctx, actorKey{}, userID)
+}
+
+// actorOf — кто действует в запросе (WithActor); 0 — неизвестен.
+func actorOf(ctx context.Context) int64 {
+	id, _ := ctx.Value(actorKey{}).(int64)
+	return id
+}
 
 const (
 	notificationsPage = 30
 	// noticeTimeout — срок чтения и записи ради уведомления: действие уже выполнено, ответ их ждёт.
 	noticeTimeout = 5 * time.Second
+	// noticeJoin — сколько уведомление ждёт второго шага того же действия, чтобы стать с ним одним (joinNotice).
+	noticeJoin = 2 * time.Minute
 )
 
 // NotificationList — страница уведомлений сотрудника userID (новые сверху; before > 0 — старше уведомления before) и сколько
@@ -65,20 +134,19 @@ func (s *Service) ReadNotifications(ctx context.Context, userID int64, ids []int
 	return s.Notifications.ReadMarkingNotifications(ctx, userID, ids)
 }
 
-// notify — записать уведомление n получателям recipients, кроме actorID — того, кто сам это сделал (0 — неизвестен);
-// нулевые id и повторы пропускаются. Действие уже выполнено: ошибка — только в журнал, обрыв запроса запись не отменяет.
-// Записывается только действующим импортёрам: закрепить заказ и получить накладную может лишь импортёр; на следующих этапах
-// роль получателя придёт параметром.
+// notify — записать уведомление n получателям recipients, кроме того, кто сам это сделал: actorID (0 — неизвестен) и
+// действующего лица запроса (WithActor); нулевые id и повторы пропускаются. Записывается только тем, кто сейчас действующий
+// сотрудник одной из ролей roles. Действие уже выполнено: ошибка — только в журнал, обрыв запроса запись не отменяет.
 //
 // ponytail: запись — после действия, отдельно от него: сервер упал между ними или БД отказала — уведомление потеряно; в
 // транзакцию самого действия, если потери станут заметны.
-func (s *Service) notify(ctx context.Context, actorID int64, n repository.MarkingNotification, recipients ...int64) {
+func (s *Service) notify(ctx context.Context, actorID int64, roles []string, n repository.MarkingNotification, recipients ...int64) {
 	if s.Notifications == nil {
 		return
 	}
 	var items []repository.MarkingNotification
 	for _, id := range recipients {
-		if id != 0 && id != actorID && !slices.ContainsFunc(items, func(item repository.MarkingNotification) bool { return item.UserID == id }) {
+		if id != 0 && id != actorID && id != actorOf(ctx) && !slices.ContainsFunc(items, func(item repository.MarkingNotification) bool { return item.UserID == id }) {
 			n.UserID = id
 			items = append(items, n)
 		}
@@ -88,9 +156,85 @@ func (s *Service) notify(ctx context.Context, actorID int64, n repository.Markin
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
 	defer cancel()
-	if err := s.Notifications.CreateMarkingNotifications(ctx, repository.RoleImporter, items); err != nil {
+	if err := s.Notifications.CreateMarkingNotifications(ctx, roles, items); err != nil {
 		log.Printf("marking notification %s: %v", n.Kind, err)
 	}
+}
+
+// joinNotice — последнее уведомление получателя id о той же накладной, что в n (среди видов among — событий этой накладной),
+// — свежее (noticeJoin) непрочитанное вида kind: оно становится уведомлением n — два шага одного действия не дают двух
+// уведомлений. Получатель — сам автор действия (как в notify) или уже не действующий сотрудник одной из ролей roles,
+// объединять не с чем или запись не удалась (причина — в журнал) — false: уведомление пишется как обычно.
+func (s *Service) joinNotice(ctx context.Context, actorID int64, roles []string, kind string, among []string, n repository.MarkingNotification, id int64) bool {
+	if s.Notifications == nil || id == 0 || id == actorID || id == actorOf(ctx) {
+		return false
+	}
+	n.UserID = id
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+	defer cancel()
+	joined, err := s.Notifications.JoinMarkingNotification(ctx, roles, kind, among, noticeJoin, n)
+	if err != nil {
+		log.Printf("marking notification %s: not joined: %v", n.Kind, err)
+	}
+	return joined
+}
+
+// notifyAdmins — уведомление n всем действующим администраторам, кроме того, кто сам это сделал (actorID и WithActor).
+func (s *Service) notifyAdmins(ctx context.Context, actorID int64, n repository.MarkingNotification) {
+	if s.Notifications == nil {
+		return
+	}
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+	defer cancel()
+	admins, err := s.Notifications.MarkingAdmins(readCtx)
+	if err != nil {
+		log.Printf("marking notification %s: admins not read: %v", n.Kind, err)
+		return
+	}
+	s.notify(ctx, actorID, toAdmin, n, admins...)
+}
+
+// NotifyImporterGone — сотрудник userID (name) перестал быть действующим импортёром (disabled — отключён, иначе сменил
+// роль), а за ним закреплены заказы в работе (repository.MarkingImporterOrders): вести их некому, пока администратор не
+// закрепит за другим. У отключённого импортёра в счёт идут и заказы, которые он создал сам (MarkingImporterOwnOrders): за
+// другим их не закрепить (repository.AssignMarkingFile), вести их теперь администратору. Сменивший роль действует и свои
+// заказы открывает сам — они не в счёт; у отключённого не импортёра (клиент, поставщик; импортёр, которого одной правкой
+// отключили и сменили ему роль) собственных заказов импортёра нет: его заказы закрепляют как обычно.
+// Узнают все действующие администраторы — и тот, кто отключил: это не эхо его действия, а дело, которое после него осталось.
+//
+// ponytail: повторная правка такого сотрудника со сменой роли или отключением напомнит ещё раз; запоминать, что уже
+// напоминали, — если станет мешать.
+func (s *Service) NotifyImporterGone(ctx context.Context, userID int64, name string, disabled bool) {
+	if s.Notifications == nil {
+		return
+	}
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+	defer cancel()
+	orders, err := s.Notifications.MarkingImporterOrders(readCtx, userID)
+	var own int64
+	if err == nil && disabled {
+		own, err = s.Notifications.MarkingImporterOwnOrders(readCtx, userID)
+	}
+	if err != nil {
+		log.Printf("marking notification %s: orders of %d not counted: %v", NoticeImporterGone, userID, err)
+		return
+	}
+	count := int64(len(orders)) + own
+	if count == 0 {
+		return
+	}
+	detail := name + " больше не импортёр — закрепите заказы за другим"
+	switch {
+	case !disabled:
+	case own == 0:
+		detail = "Импортёр " + name + " отключён — закрепите заказы за другим"
+	case len(orders) == 0:
+		detail = "Импортёр " + name + " отключён — его собственные заказы за другим не закрепить, ведите их сами"
+	default:
+		detail = fmt.Sprintf("Импортёр %s отключён — закрепите заказы за другим; его собственные (%d) ведите сами", name, own)
+	}
+	s.notifyAdmins(WithActor(ctx, 0), 0, repository.MarkingNotification{Kind: NoticeImporterGone,
+		Title: fmt.Sprintf("Заказы без импортёра: %d", count), Detail: detail})
 }
 
 // orderNotice — уведомление kind о заказе file: вторая строка — имя файла и клиент заказа, если указан.
@@ -149,9 +293,9 @@ func (s *Service) notifySubmitted(ctx context.Context, userID, id int64, again b
 	case free:
 		s.notifyFree(ctx, userID, file)
 	case again:
-		s.notify(ctx, userID, orderNotice(NoticeOrderResent, "Заказ снова на модерации", file), importer)
+		s.notify(ctx, userID, toImporter, orderNotice(NoticeOrderResent, "Заказ снова на модерации", file), importer)
 	default:
-		s.notify(ctx, userID, orderNotice(NoticeOrderSent, "Новый заказ на модерацию", file), importer)
+		s.notify(ctx, userID, toImporter, orderNotice(NoticeOrderSent, "Новый заказ на модерацию", file), importer)
 	}
 }
 
@@ -167,6 +311,11 @@ func unassignedNotice(before repository.MarkingFile) repository.MarkingNotificat
 
 // notifyFree — заказ file свободен: узнают все действующие импортёры, кроме except.
 func (s *Service) notifyFree(ctx context.Context, except int64, file repository.MarkingFile) {
+	s.notifyImporters(ctx, except, orderNotice(NoticeOrderFree, "Свободный заказ на модерации", file))
+}
+
+// notifyImporters — уведомление n всем действующим импортёрам, кроме except.
+func (s *Service) notifyImporters(ctx context.Context, except int64, n repository.MarkingNotification) {
 	if s.Notifications == nil {
 		return
 	}
@@ -174,14 +323,14 @@ func (s *Service) notifyFree(ctx context.Context, except int64, file repository.
 	defer cancel()
 	importers, err := s.files.MarkingImporters(readCtx)
 	if err != nil {
-		log.Printf("marking file %d: importers not read for notification: %v", file.ID, err)
+		log.Printf("marking notification %s: importers not read: %v", n.Kind, err)
 		return
 	}
 	ids := make([]int64, len(importers))
 	for i, importer := range importers {
 		ids[i] = importer.ID
 	}
-	s.notify(ctx, except, orderNotice(NoticeOrderFree, "Свободный заказ на модерации", file), ids...)
+	s.notify(ctx, except, toImporter, n, ids...)
 }
 
 // notifyReleased — с заказа before (каким он был до записи) снято закрепление: прежний импортёр узнаёт, если снял
@@ -192,7 +341,7 @@ func (s *Service) notifyReleased(ctx context.Context, before repository.MarkingF
 		return
 	}
 	if byAdmin && noticeVisible(before) {
-		s.notify(ctx, 0, unassignedNotice(before), previous)
+		s.notify(ctx, 0, toImporter, unassignedNotice(before), previous)
 	}
 	before.AssigneeID = nil
 	if _, free := orderImporter(before); free {
@@ -207,8 +356,8 @@ func (s *Service) notifyAssigned(ctx context.Context, before repository.MarkingF
 	if previous == userID || !noticeVisible(before) {
 		return
 	}
-	s.notify(ctx, 0, orderNotice(NoticeOrderAssigned, "Администратор закрепил за вами заказ", before), userID)
-	s.notify(ctx, 0, unassignedNotice(before), previous)
+	s.notify(ctx, 0, toImporter, orderNotice(NoticeOrderAssigned, "Администратор закрепил за вами заказ", before), userID)
+	s.notify(ctx, 0, toImporter, unassignedNotice(before), previous)
 }
 
 // notifyRecalled — карго cargoID отозвало строки накладных recalled: импортёру каждой — своё; накладной без строк больше нет,
@@ -220,6 +369,6 @@ func (s *Service) notifyRecalled(ctx context.Context, cargoID int64, recalled []
 		if shipment.Deleted {
 			n.Title, n.BillID = fmt.Sprintf("Логистика отозвала накладную № %d", shipment.ID), nil
 		}
-		s.notify(ctx, cargoID, n, shipment.ImporterID)
+		s.notify(ctx, cargoID, toImporter, n, shipment.ImporterID)
 	}
 }

@@ -1,0 +1,171 @@
+package marking
+
+// Уведомления по накладным (основа — notifications.go): логисту — что отправитель сделал с накладной ему и что решил импортёр по
+// накладной логиста, отправителю — решение логиста, клиенту — накладные импортёра. Решения по накладной клиенту и отзыв строк у
+// импортёра — рядом с самими действиями (client_shipments.go, notifyRecalled).
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"time"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
+)
+
+// notifyCargo — отправитель накладной shipment что-то с ней сделал: узнаёт её логист, во второй строке — чья она. title — с
+// местом для номера; ссылка на накладную — BillID.
+func (s *Service) notifyCargo(ctx context.Context, kind, title string, shipment repository.MarkingShipment) {
+	s.notify(ctx, shipment.ClientID, toCargo, repository.MarkingNotification{Kind: kind, Title: fmt.Sprintf(title, shipment.ID),
+		Detail: shipment.ClientName, BillID: &shipment.ID}, shipment.CargoID)
+}
+
+// noticeShipment — накладная логистике id, прочитанная до отзыва строк только ради уведомления: отозванную целиком потом не
+// прочитать. Уведомления выключены или она не прочитана (причина — в журнал) — пустая: уведомлять некого.
+func (s *Service) noticeShipment(ctx context.Context, id int64) repository.MarkingShipment {
+	if s.Notifications == nil {
+		return repository.MarkingShipment{}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+	defer cancel()
+	shipment, err := s.files.MarkingShipment(ctx, id)
+	if err != nil {
+		if !errors.Is(err, repository.ErrNotFound) {
+			log.Printf("marking shipment %d: not read for notification: %v", id, err)
+		}
+		return repository.MarkingShipment{}
+	}
+	return shipment
+}
+
+// notifySender — логист cargoID (0 — система: логиста отключили или удалили) решил строки rows накладной shipment (она — уже
+// после решения; rows пуст — все, что ждали): узнаёт её отправитель. Заказ создал сотрудник — и он, но только если накладные
+// этого заказа ему и так открыты (как в ActingClient): клиент заказа сам не входит и коды за него отправляет сотрудник, либо
+// автор — импортёр. Автору заказа, чей клиент ведёт коды сам, номер накладной и причина отказа не положены. Накладную за
+// клиента отправил не автор заказа, а другой сотрудник (shipment.SentBy; за чужого клиента отправляет только администратор —
+// ActingClient) — узнаёт и он. title — с местом для номера; ссылка — на заказ первой решённой строки.
+//
+// mixed — заголовок на случай, когда это вторая половина одного действия: логист в окне приёмки часть строк принял (сайт
+// шлёт приёмку первой), часть отклонил. Свежее непрочитанное «принято» по этой накладной тогда не дополняется вторым
+// уведомлением, а становится этим — с заголовком mixed (joinNotice); приёмку успели отменить — она уже не последнее событие
+// накладной, и отказ пишется отдельно. Пусто — не объединять.
+//
+// ponytail: накладная с кодами нескольких заказов уведомляет владельца только первого заказа; всех — если сотрудники станут
+// отправлять заказы разных авторов одной накладной.
+func (s *Service) notifySender(ctx context.Context, cargoID int64, kind, title, mixed, detail string, shipment repository.MarkingShipment, rows []repository.MarkingShipmentRow) {
+	n := repository.MarkingNotification{Kind: kind, Title: fmt.Sprintf(title, shipment.ID), Detail: detail, BillID: &shipment.ID}
+	if len(rows) > 0 {
+		n.FileID = &rows[0].FileID
+	} else if last := lastDecided(shipment); last != nil {
+		n.FileID = &last.FileID
+	}
+	send := func(roles []string, id int64) {
+		if mixed != "" {
+			joined := n
+			joined.Title = fmt.Sprintf(mixed, shipment.ID)
+			if s.joinNotice(ctx, cargoID, roles, NoticeCargoBillAccepted, cargoDecisions, joined, id) {
+				return
+			}
+		}
+		s.notify(ctx, cargoID, roles, n, id)
+	}
+	send(toSender, shipment.ClientID)
+	owner := s.billOwner(ctx, n.FileID)
+	send(toOwner, owner)
+	if sentBy := idOrZero(shipment.SentBy); sentBy != owner {
+		send(toAdmin, sentBy)
+	}
+}
+
+// cargoDecisions — виды уведомлений о решениях логиста по накладной: события одной накладной для её отправителя.
+var cargoDecisions = []string{NoticeCargoBillAccepted, NoticeCargoBillRejected, NoticeCargoBillUndone}
+
+// billOwner — автор заказа fileID, которому накладные этого заказа открыты (условие — в notifySender); такого нет, заказ не
+// назван или доступ не прочитан (причина — в журнал) — 0.
+func (s *Service) billOwner(ctx context.Context, fileID *int64) int64 {
+	if s.Notifications == nil || fileID == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+	defer cancel()
+	access, err := s.files.MarkingFileAccess(ctx, *fileID)
+	if err != nil {
+		if !errors.Is(err, repository.ErrNotFound) {
+			log.Printf("marking file %d: access not read for notification: %v", *fileID, err)
+		}
+		return 0
+	}
+	if !repository.OrderAuthorRole(access.OwnerRole) && (access.ClientNoLogin || access.OwnerRole == repository.RoleImporter) {
+		return access.Owner
+	}
+	return 0
+}
+
+// markSender — накладную id клиента clientID отправил за него сотрудник (действующее лицо запроса — не сам клиент): запомнить
+// его, чтобы решение логиста пришло и ему (notifySender). Не записалось — причина в журнал: накладная уже создана.
+func (s *Service) markSender(ctx context.Context, id, clientID int64) {
+	actor := actorOf(ctx)
+	if s.Notifications == nil || actor == 0 || actor == clientID {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+	defer cancel()
+	if err := s.Notifications.SetMarkingShipmentSender(ctx, id, actor); err != nil {
+		log.Printf("marking shipment %d: sender not saved: %v", id, err)
+	}
+}
+
+// lastDecided — первая из строк накладной shipment, решённых последними: «все ждущие» решаются одним временем, а решённые
+// раньше — не те. Состав пуст или не прочитан — nil.
+func lastDecided(shipment repository.MarkingShipment) *repository.MarkingShipmentItem {
+	items, err := shipmentItems(shipment)
+	if err != nil || len(items) == 0 {
+		return nil
+	}
+	decided := func(item repository.MarkingShipmentItem) time.Time {
+		if item.DecidedAt == nil {
+			return time.Time{}
+		}
+		return *item.DecidedAt
+	}
+	last := slices.MaxFunc(items, func(a, b repository.MarkingShipmentItem) int { return decided(a).Compare(decided(b)) })
+	return &last
+}
+
+// notifyImporterDecision — импортёр importerID решил накладную логиста shipment (в виде для ответа: у удалённого логиста id — 0,
+// наследнику-администратору уведомление не идёт): узнаёт логист. title — с местом для номера; ссылка — на заказ первой позиции.
+func (s *Service) notifyImporterDecision(ctx context.Context, importerID int64, kind, title, detail string, shipment repository.MarkingImporterShipment) {
+	n := repository.MarkingNotification{Kind: kind, Title: fmt.Sprintf(title, shipment.ID), Detail: detail, BillID: &shipment.ID}
+	var items []repository.MarkingShipmentItem
+	if json.Unmarshal(shipment.Items, &items) == nil && len(items) > 0 {
+		n.FileID = &items[0].FileID
+	}
+	s.notify(ctx, importerID, toCargo, n, shipment.CargoID)
+}
+
+// notifyHandover — импортёр importerID передал коды клиентам операцией operationID: узнаёт клиент каждой её накладной. Накладные
+// не прочитаны — причина в журнал; клиенту, которому принимать некому, накладной нет — нет и уведомления.
+//
+// ponytail: ради одной операции читаются все накладные импортёра клиентам (до предела списка); отдельный запрос по операции —
+// когда накладных у импортёра станут сотни.
+func (s *Service) notifyHandover(ctx context.Context, importerID, operationID int64) {
+	if s.Notifications == nil {
+		return
+	}
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+	defer cancel()
+	shipments, err := s.files.MarkingClientShipments(readCtx, importerID, true)
+	if err != nil {
+		log.Printf("marking operation %d: client shipments not read for notification: %v", operationID, err)
+		return
+	}
+	for _, shipment := range shipments {
+		if shipment.OperationID == operationID {
+			s.notify(ctx, importerID, toClient, repository.MarkingNotification{Kind: NoticeClientBillSent, BillID: &shipment.ID,
+				Title: fmt.Sprintf("Импортёр передал коды — примите накладную № %d", shipment.ID)}, shipment.ClientID)
+		}
+	}
+}

@@ -153,6 +153,9 @@ func (s *Service) CreateImporterOperation(ctx context.Context, importerID int64,
 	case err != nil:
 		return repository.MarkingImporterOperation{}, false, err
 	}
+	if kind == repository.MarkingOperationHandover {
+		s.notifyHandover(ctx, importerID, id)
+	}
 	operation, err = s.files.MarkingImporterOperation(ctx, id)
 	return operation, err == nil, err
 }

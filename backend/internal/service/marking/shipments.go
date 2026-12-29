@@ -254,7 +254,11 @@ func (s *Service) CreateShipment(ctx context.Context, clientID, cargoID int64, d
 	case err != nil:
 		return repository.MarkingShipment{}, false, err
 	}
+	s.markSender(ctx, id, clientID)
 	shipment, err = s.files.MarkingShipment(ctx, id)
+	if err == nil && !direct {
+		s.notifyCargo(ctx, NoticeCargoBillSent, "Вам отправили накладную № %d", shipment)
+	}
 	return shipment, err == nil, err
 }
 
@@ -334,6 +338,9 @@ func (s *Service) AddShipmentItems(ctx context.Context, id, clientID int64, item
 		return repository.MarkingShipment{}, err
 	}
 	shipment, err := s.files.MarkingShipment(ctx, id)
+	if err == nil {
+		s.notifyCargo(ctx, NoticeCargoBillAdded, "В накладную № %d дослали строки", shipment)
+	}
 	return clientShipment(shipment), err
 }
 
@@ -345,6 +352,7 @@ func (s *Service) RecallShipmentRows(ctx context.Context, id, clientID int64, ro
 	if len(rows) == 0 {
 		return repository.MarkingShipment{}, false, &service.ValidationError{Field: "rows", Message: "Выберите строки накладной"}
 	}
+	before := s.noticeShipment(ctx, id)
 	deleted, err = s.files.RecallMarkingShipmentRows(ctx, id, clientID, rows)
 	switch {
 	case errors.Is(err, repository.ErrMarkingShipmentRowMissing):
@@ -356,8 +364,12 @@ func (s *Service) RecallShipmentRows(ctx context.Context, id, clientID int64, ro
 	case err != nil:
 		return repository.MarkingShipment{}, false, err
 	case deleted:
+		// Накладной больше нет — ссылки на неё тоже.
+		s.notify(ctx, clientID, toCargo, repository.MarkingNotification{Kind: NoticeCargoBillRecalled,
+			Title: fmt.Sprintf("Накладную № %d отозвали", id), Detail: before.ClientName}, before.CargoID)
 		return repository.MarkingShipment{}, true, nil
 	}
+	s.notifyCargo(ctx, NoticeCargoBillRecalled, "Из накладной № %d отозвали строки", before)
 	shipment, err = s.files.MarkingShipment(ctx, id)
 	return clientShipment(shipment), false, err
 }
@@ -632,7 +644,11 @@ func (s *Service) AcceptShipment(ctx context.Context, id, cargoID int64, rows []
 	if err != nil {
 		return repository.MarkingShipment{}, shipmentDecisionError(err)
 	}
-	return s.files.MarkingShipment(ctx, id)
+	shipment, err := s.files.MarkingShipment(ctx, id)
+	if err == nil {
+		s.notifySender(ctx, cargoID, NoticeCargoBillAccepted, "Логистика приняла коды по накладной № %d — с недостачей", "", "", shipment, keys)
+	}
+	return shipment, err
 }
 
 // shipmentMissing — недостача missing строк rows передачи id карго cargoID: коробки — в коды (missingCodes, на месте),
@@ -713,7 +729,22 @@ func (s *Service) decideShipment(ctx context.Context, id, cargoID int64, rows []
 	if err := s.files.DecideMarkingShipmentRows(ctx, id, cargoID, rows, accept, note); err != nil {
 		return repository.MarkingShipment{}, shipmentDecisionError(err)
 	}
-	return s.files.MarkingShipment(ctx, id)
+	shipment, err := s.files.MarkingShipment(ctx, id)
+	if err == nil {
+		kind, title, mixed := NoticeCargoBillAccepted, "Логистика приняла коды по накладной № %d", ""
+		if !accept {
+			kind, title = NoticeCargoBillRejected, "Логистика отклонила коды по накладной № %d"
+			mixed = "Логистика приняла часть кодов по накладной № %d, часть отклонила"
+			// Недостача в принятой строке — в объединённом заголовке: он заменит «приняла коды — с недостачей».
+			if items, err := shipmentItems(shipment); err == nil && slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool {
+				return item.Status == repository.MarkingShipmentAccepted && item.Missing > 0
+			}) {
+				mixed = "Логистика приняла часть кодов по накладной № %d с недостачей, часть отклонила"
+			}
+		}
+		s.notifySender(ctx, cargoID, kind, title, mixed, note, shipment, rows)
+	}
+	return shipment, err
 }
 
 // shipmentDecisionError — ошибка решения карго по передаче (repository) для ответа; остальные — как есть.
@@ -746,7 +777,11 @@ func (s *Service) UndoShipmentRows(ctx context.Context, id, cargoID int64, rows 
 	if err := s.files.UndoMarkingShipmentRows(ctx, id, cargoID, rows); err != nil {
 		return repository.MarkingShipment{}, shipmentDecisionError(err)
 	}
-	return s.files.MarkingShipment(ctx, id)
+	shipment, err := s.files.MarkingShipment(ctx, id)
+	if err == nil {
+		s.notifySender(ctx, cargoID, NoticeCargoBillUndone, "Логистика отменила приёмку по накладной № %d", "", "", shipment, rows)
+	}
+	return shipment, err
 }
 
 // checkShipmentRows — строки в запросе карго (отмена приёмки, возврат от импортёра): нет или больше maxShipmentItems —

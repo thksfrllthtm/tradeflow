@@ -64,12 +64,17 @@ function switchUser(userId: number) {
   update(empty(userId))
 }
 
+// Накладные, которые получатель видит в своей «Приёмке»: клиент — от импортёра, логист — от клиента или поставщика.
+const acceptanceKinds = ['client_bill_sent', 'client_bill_recalled', 'cargo_bill_sent', 'cargo_bill_added', 'cargo_bill_recalled']
+
 // Куда ведёт щелчок: накладная от логистики — в неё («Приёмка» импортёра); ответ клиента по накладной — в заказ, если сервер
 // его назвал (импортёр создал заказ сам и видит свою накладную клиенту там), иначе — в «Приёмку»: коды — в накладной от
-// логистики; остальное — в заказ (нет его — в список заказов).
+// логистики; накладная клиенту от импортёра и логисту от клиента — в «Приёмку» получателя (накладной уже нет — в её список);
+// остальное, в том числе решение по своей накладной, — в заказ (нет его — в список заказов).
 function noteHref({ kind, fileId, billId }: AppNotification) {
   if (kind === 'importer_bill' || kind === 'importer_bill_recalled') return paths.importerShipments({ id: billId ?? undefined })
   if ((kind === 'client_bill_accepted' || kind === 'client_bill_rejected') && !fileId) return paths.importerShipments()
+  if (acceptanceKinds.includes(kind)) return paths.acceptance({ id: billId ?? undefined })
   return paths.marking(fileId)
 }
 
