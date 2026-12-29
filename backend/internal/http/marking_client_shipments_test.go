@@ -102,6 +102,13 @@ func (r *markingRepository) MarkingClientShipment(_ context.Context, id int64) (
 	}
 	out := r.clientShipments[id-1]
 	out.ImporterName, out.ClientName = r.userName(&out.ImporterID), r.userName(&out.ClientID)
+	if out.OperationID != 0 { // накладная логистики — из операции передачи
+		var items []repository.MarkingOperationItem
+		if err := json.Unmarshal(r.importerOperations[out.OperationID-1].Items, &items); err != nil {
+			return out, err
+		}
+		out.ImporterShipmentID = items[0].ImporterShipmentID
+	}
 	return out, nil
 }
 
@@ -369,6 +376,61 @@ func TestMarkingClientShipmentRoutesAccess(t *testing.T) {
 			t.Errorf("без входа %s %s: %d", route.method, route.path, response.Code)
 		}
 	}
+}
+
+// Накладная логистики, из которой переданы коды, — только отправителю: импортёру и администратору за отключённого; передана без
+// накладной — поля нет. Клиенту её нет ни в списке, ни в ответах на приёмку и отказ (decodeClientShipment — точные ключи).
+func TestMarkingClientShipmentFromImporterShipment(t *testing.T) {
+	repo, id, _ := supplierOrder(t) // накладная логистики 1 — у импортёра 2
+	const arrived = 1
+	importer, client := as(repo, shipImporter, repository.RoleImporter), as(repo, shipStranger, repository.RoleClient)
+	for _, shipment := range []string{`{"shipmentId":1,`, `{`, `{"shipmentId":1,`} {
+		extra := []string{"importerShipmentId"}
+		if shipment == "{" {
+			extra = nil
+		}
+		body := strings.Replace(withAct(repo, operationBody(id, "", bilJoin(bilItem(id, 5, 1)))), "{", shipment, 1)
+		decodeOperation(t, markingSend(importer, http.MethodPost, handOverPath, body), http.StatusCreated, extra...)
+	}
+	// from — накладная клиенту → importerShipmentId в ответе (-1 — поля нет).
+	from := func(server *Server, query string) map[int64]int64 {
+		t.Helper()
+		response := markingGet(server, clientShipmentsPath+query)
+		var body struct {
+			Shipments []struct {
+				ID   int64  `json:"id"`
+				From *int64 `json:"importerShipmentId"`
+			} `json:"shipments"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); response.Code != http.StatusOK || err != nil {
+			t.Fatalf("список: %d %s %v", response.Code, response.Body.String(), err)
+		}
+		out := map[int64]int64{}
+		for _, shipment := range body.Shipments {
+			out[shipment.ID] = -1
+			if shipment.From != nil {
+				out[shipment.ID] = *shipment.From
+			}
+		}
+		return out
+	}
+	check := func(name string, got, want map[int64]int64) {
+		t.Helper()
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: %v, ждали %v", name, got, want)
+		}
+	}
+	sender, hidden := map[int64]int64{1: arrived, 2: -1, 3: arrived}, map[int64]int64{1: -1, 2: -1, 3: -1}
+	check("импортёр", from(importer, ""), sender)
+	check("клиент", from(client, ""), hidden)
+	check("клиент с параметром", from(client, "?importer=2"), hidden)
+	setDisabled(repo, shipImporter, true)
+	check("администратор за отключённого", from(as(repo, 5, repository.RoleAdmin), "?importer=2"), sender)
+
+	decodeClientShipment(t, markingSend(client, http.MethodPost, clientShipmentPath(1, "accept"), ""))
+	decodeClientShipment(t, markingSend(client, http.MethodPost, clientShipmentPath(3, "reject"), `{"note":"брак"}`))
+	check("клиент после решений", from(client, ""), hidden)
+	check("импортёр после решений", from(importer, ""), sender)
 }
 
 // Заказ создал поставщик: накладная и коробки доступны клиенту заказа, сам заказ — нет (404, в списке его нет). Передача

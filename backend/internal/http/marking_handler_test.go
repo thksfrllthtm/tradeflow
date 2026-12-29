@@ -56,6 +56,8 @@ type markingRepository struct {
 	beforeStages func()
 	// beforeSheet — вызывается в ReplaceMarkingSheet перед проверкой received_count (гонка в тестах); nil — нет.
 	beforeSheet func()
+	// beforeDelete — вызывается в DeleteMarkingFile перед проверкой автора (гонка в тестах); nil — нет.
+	beforeDelete func()
 	// boxNo — последний выданный номер коробки (marking_box_no_seq); 0 — ещё ни одного, первый — 15271.
 	boxNo int64
 	// codes — коды маркировки (marking_codes) по порядку id.
@@ -658,9 +660,16 @@ func (r *markingRepository) MarkMarkingRulesApplied(_ context.Context, id int64,
 	return nil
 }
 
-func (r *markingRepository) DeleteMarkingFile(_ context.Context, id int64) error {
-	if _, err := r.file(id); err != nil {
+func (r *markingRepository) DeleteMarkingFile(_ context.Context, id, by int64) error {
+	if r.beforeDelete != nil {
+		r.beforeDelete()
+	}
+	file, err := r.file(id)
+	if err != nil {
 		return err
+	}
+	if by != 0 && (file.CreatedBy == nil || *file.CreatedBy != by) {
+		return repository.ErrMarkingOwnerChanged
 	}
 	// Как каскад на marking_codes с триггером: код в передаче не даёт удалить заказ.
 	if r.shippedIn(id, func(repository.MarkingCode) bool { return true }) {

@@ -1003,11 +1003,23 @@ func (r *Repository) setMarkingClient(ctx context.Context, id, clientID int64) e
 	return ErrMarkingClientFixed
 }
 
+// ErrMarkingOwnerChanged — пока шёл запрос автора заказа, у заказа сменился автор: его передали другому импортёру
+// (TransferMarkingFile).
+var ErrMarkingOwnerChanged = errors.New("marking file owner changed")
+
 // DeleteMarkingFile — удалить файл (коды — каскадом); нет — ErrNotFound, есть коды в передаче карго —
-// ErrMarkingCodesShipped, ничего не удалено.
-func (r *Repository) DeleteMarkingFile(ctx context.Context, id int64) error {
-	result := r.db.WithContext(ctx).Exec(`DELETE FROM marking_files WHERE id = ?`, id)
+// ErrMarkingCodesShipped, ничего не удалено. by — автор, который удаляет (0 — администратор): доступ проверен до этого
+// запроса, а заказ за это время могли передать другому импортёру — тогда ErrMarkingOwnerChanged, заказ цел.
+func (r *Repository) DeleteMarkingFile(ctx context.Context, id, by int64) error {
+	result := r.db.WithContext(ctx).Exec(`DELETE FROM marking_files WHERE id = ? AND (? = 0 OR created_by = ?)`, id, by, by)
 	if result.Error == nil && result.RowsAffected == 0 {
+		var left int64
+		if err := r.db.WithContext(ctx).Raw(`SELECT count(*) FROM marking_files WHERE id = ?`, id).Scan(&left).Error; err != nil {
+			return fmt.Errorf("check marking file: %w", err)
+		}
+		if left > 0 {
+			return ErrMarkingOwnerChanged
+		}
 		return ErrNotFound
 	}
 	return markingCodesShipped(result.Error)

@@ -44,6 +44,9 @@ type MarkingClientShipment struct {
 	CreatedAt           time.Time  `json:"createdAt" gorm:"default:now()"`
 	DecidedAt           *time.Time `json:"decidedAt"`
 	Items               JSON       `json:"items" gorm:"type:jsonb"`
+	// ImporterShipmentID — накладная логистики, из которой импортёр передал эти коды (MarkingOperationItem; 0 — из всех
+	// принятых и у старых операций). Колонки нет — из операции; в ответе — только отправителю (marking.ClientShipments).
+	ImporterShipmentID int64 `json:"importerShipmentId,omitempty" gorm:"->;-:migration"`
 }
 
 func (MarkingClientShipment) TableName() string { return "marking_client_shipments" }
@@ -158,7 +161,8 @@ func (r *Repository) markingClientShipments(ctx context.Context) *gorm.DB {
 	return r.db.WithContext(ctx).Table("marking_client_shipments AS s").
 		Joins("JOIN users m ON m.id = s.importer_id").Joins("JOIN users c ON c.id = s.client_id").
 		Select("s.*, COALESCE(s.importer_deleted_name, " + markingImporterName("m") + ") AS importer_name, s.importer_deleted_name IS NOT NULL AS importer_deleted, " +
-			"COALESCE(s.client_deleted_name, NULLIF(c.name, ''), c.email) AS client_name, s.client_deleted_name IS NOT NULL AS client_deleted")
+			"COALESCE(s.client_deleted_name, NULLIF(c.name, ''), c.email) AS client_name, s.client_deleted_name IS NOT NULL AS client_deleted, " +
+			"COALESCE((SELECT (o.items->0->>'importerShipmentId')::bigint FROM marking_importer_operations o WHERE o.id = s.operation_id), 0) AS importer_shipment_id")
 }
 
 // MarkingClientShipments — накладные, адресованные клиенту userID (importer — отправленные импортёром userID), новые

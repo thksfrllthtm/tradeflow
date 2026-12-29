@@ -142,6 +142,69 @@ func TestMarkingTransferAccess(t *testing.T) {
 	}
 }
 
+// Автор удаляет свой заказ; пока шло удаление, администратор передал заказ другому импортёру — прежнему автору 409, заказ и
+// исходник целы, удаляет его уже новый автор. Администратору передача не мешает.
+func TestMarkingDeleteTransferred(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		user        int64
+		role        string
+		transferred bool // передан импортёру 3 между проверкой доступа и удалением
+		conflict    bool
+	}{
+		{"автор", 2, repository.RoleImporter, false, false},
+		{"автор, заказ передали", 2, repository.RoleImporter, true, true},
+		{"администратор, заказ передали", 5, repository.RoleAdmin, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, o := assigneeSetup(t)
+			key, err := repo.store.PutMarkingSource(t.Context(), o.own, "заказ.xlsx", strings.NewReader("excel"), int64(len("excel")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			repo.files[o.own].SourceKey = key
+			objects := func(name string, want int) {
+				t.Helper()
+				if list, err := repo.store.List(t.Context()); err != nil || len(list) != want {
+					t.Errorf("%s: исходников %d %v, ждали %d", name, len(list), err, want)
+				}
+			}
+			want := *repo.files[o.own]
+			want.CreatedBy = new(int64(3))
+			if tc.transferred {
+				repo.beforeDelete = func() {
+					repo.beforeDelete = nil
+					if response := transferTo(as(repo, 5, repository.RoleAdmin), o.own, 3); !markingDone(response) {
+						t.Errorf("передать: %d %s", response.Code, response.Body.String())
+					}
+				}
+			}
+			response := markingSend(as(repo, tc.user, tc.role), http.MethodDelete, markingPath(o.own), "")
+			if repo.beforeDelete != nil {
+				t.Fatal("до удаления не дошло")
+			}
+			if !tc.conflict {
+				if !markingDone(response) || repo.files[o.own] != nil {
+					t.Errorf("удалить: %d %s", response.Code, response.Body.String())
+				}
+				objects("удалён", 0)
+				return
+			}
+			if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Заказ передан другому сотруднику: обновите страницу") {
+				t.Errorf("прежний автор: %d %s", response.Code, response.Body.String())
+			}
+			if file := repo.files[o.own]; file == nil || !reflectEqualFile(want, *file) {
+				t.Fatalf("заказ после отказа: %+v, ждали %+v", file, want)
+			}
+			objects("отказ", 1)
+			if response := markingSend(as(repo, 3, repository.RoleImporter), http.MethodDelete, markingPath(o.own), ""); !markingDone(response) || repo.files[o.own] != nil {
+				t.Errorf("новый автор: %d %s", response.Code, response.Body.String())
+			}
+			objects("новый автор удалил", 0)
+		})
+	}
+}
+
 // Заказ с выданными кодами передан: «Коды нанесены» за клиента (он входит сам) отмечает новый автор-импортёр, прежний — уже нет
 // (чужой заказ для действий с кодами — 404, marking.ActingClient).
 func TestMarkingTransferActsForClient(t *testing.T) {

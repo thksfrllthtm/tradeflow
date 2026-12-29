@@ -3,12 +3,14 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -199,8 +201,8 @@ func TestMarkingActingImporterForeign(t *testing.T) {
 	}
 }
 
-// Решения по накладным логиста, их коробки и накладные клиенту администратору закрыты и за отключённого импортёра — 403, ничего
-// не изменено.
+// Решения по накладным логиста, их коробки, а у накладных клиенту — коробки, строки, фото и решение администратору закрыты и за
+// отключённого импортёра — 403, ничего не изменено. Список и отзыв накладных клиенту открыты: TestMarkingActingImporterClientBills, …Recall.
 func TestMarkingActingImporterClosed(t *testing.T) {
 	repo, id := actScene(t)
 	admin := as(repo, 5, repository.RoleAdmin)
@@ -211,13 +213,11 @@ func TestMarkingActingImporterClosed(t *testing.T) {
 		{http.MethodPost, importerShipmentPath(3, "reject"), `{"note":"брак"}`},
 		{http.MethodPost, importerShipmentPath(2, "undo"), ""},
 		{http.MethodGet, importerShipmentPath(3, "boxes"), ""},
-		{http.MethodGet, clientShipmentsPath, ""},
 		{http.MethodGet, clientShipmentPath(2, "boxes"), ""},
 		{http.MethodGet, clientShipmentPath(2, "rows"), ""},
 		{http.MethodGet, clientShipmentPath(2, photo), ""},
 		{http.MethodPost, clientShipmentPath(2, "accept"), ""},
 		{http.MethodPost, clientShipmentPath(2, "reject"), `{"note":"брак"}`},
-		{http.MethodPost, clientShipmentPath(2, "recall"), ""},
 	} {
 		for _, query := range []string{"", "?importer=3"} {
 			if response := markingSend(admin, route.method, route.path+query, route.body); response.Code != http.StatusForbidden {
@@ -227,6 +227,152 @@ func TestMarkingActingImporterClosed(t *testing.T) {
 	}
 	if clientState(repo)+importerState(repo) != before {
 		t.Error("отказ изменил данные")
+	}
+}
+
+// Администратор отзывает ждущую накладную клиенту отключённого импортёра 3, и по заказу клиента: накладной нет, коды снова у
+// импортёра в обороте, уведомления — клиенту и всем администраторам, и отозвавшему; склад и накладная импортёра 2 прежние. Сам
+// импортёр 3 ту же накладную не отзывает.
+func TestMarkingActingImporterRecall(t *testing.T) {
+	repo, _ := actScene(t)
+	s := actAdmins(t, repo)
+	recall := clientShipmentPath(2, "recall")
+	before := clientState(repo)
+	response := markingSend(s.as(shipImporter2), http.MethodPost, recall, "")
+	if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "создал не импортёр") || clientState(repo) != before {
+		t.Errorf("сам импортёр: %d %s, ждали 403 без изменений", response.Code, response.Body.String())
+	}
+	s.notices.expect(t, "сам импортёр")
+
+	stock := func(name string, want map[int][3]int) { // [принят, в обороте, у клиента]
+		t.Helper()
+		if got := importerStock(t, repo, shipImporter2); !maps.Equal(got, want) {
+			t.Errorf("%s: склад импортёра 3 %v, ждали %v", name, got, want)
+		}
+	}
+	stock("до отзыва", map[int][3]int{5: {1, 1, 0}, 6: {2, 0, 0}})
+	other := importerStock(t, repo, shipImporter)
+	s.post("администратор", 5, recall+"?importer=3", "", http.StatusNoContent,
+		append(bilEach([]int64{5, 13}, func(user int64) notice {
+			return notice{user, "importer_stock", "Коды вернулись на склад отключённого импортёра", "petr@test · накладная № 2 · Клиент · накладная отозвана", 0, shipImporter2}
+		}), bilRecalled(shipClient, 2))...)
+	stock("после отзыва", map[int][3]int{5: {1, 2, 0}, 6: {2, 0, 0}})
+	if got := importerStock(t, repo, shipImporter); !maps.Equal(got, other) {
+		t.Errorf("склад импортёра 2: %v, был %v", got, other)
+	}
+	if list := clientShipmentList(t, s.as(shipClient)); len(list) != 1 || list[0].ID != 1 || list[0].Status != repository.MarkingShipmentSent {
+		t.Errorf("накладные клиента после отзыва: %+v", list)
+	}
+	s.post("ещё раз", 5, recall+"?importer=3", "", http.StatusNotFound)
+}
+
+// Отказы в отзыве накладной клиенту: чужая — 404 (импортёру параметр importer чужую не открывает), решённая клиентом — 409,
+// остальным ролям, без параметра и за действующего — 403, не импортёр — 404. Ничего не изменено, уведомлений нет.
+func TestMarkingActingImporterRecallRefused(t *testing.T) {
+	const own, only = "Импортёр действует сам", "Отозвать передачу клиенту может только импортёр"
+	for _, tc := range []struct {
+		name    string
+		user    int64
+		role    string
+		bill    int64
+		query   string
+		decided string // решение клиента по накладной до отзыва
+		code    int
+		message string
+	}{
+		{"накладная другого импортёра", 5, repository.RoleAdmin, 1, "?importer=3", "", http.StatusNotFound, "Передача не найдена"},
+		{"накладной нет", 5, repository.RoleAdmin, 99, "?importer=3", "", http.StatusNotFound, "Передача не найдена"},
+		{"клиент принял", 5, repository.RoleAdmin, 2, "?importer=3", "accept", http.StatusConflict, "Клиент уже принял или отклонил эту передачу"},
+		{"клиент отклонил", 5, repository.RoleAdmin, 2, "?importer=3", "reject", http.StatusConflict, "Клиент уже принял или отклонил эту передачу"},
+		{"без параметра", 5, repository.RoleAdmin, 2, "", "", http.StatusForbidden, actImporterMessage},
+		{"параметр не число", 5, repository.RoleAdmin, 2, "?importer=x", "", http.StatusForbidden, actImporterMessage},
+		{"параметр меньше 0", 5, repository.RoleAdmin, 2, "?importer=-3", "", http.StatusForbidden, actImporterMessage},
+		{"за действующего", 5, repository.RoleAdmin, 1, "?importer=2", "", http.StatusForbidden, own},
+		{"за клиента", 5, repository.RoleAdmin, 2, "?importer=1", "", http.StatusNotFound, "Импортёр не найден"},
+		{"сотрудника нет", 5, repository.RoleAdmin, 2, "?importer=99", "", http.StatusNotFound, "Импортёр не найден"},
+		{"действующий импортёр, чужая", shipImporter, repository.RoleImporter, 2, "?importer=3", "", http.StatusNotFound, "Передача не найдена"},
+		{"клиент", shipClient, repository.RoleClient, 2, "?importer=3", "", http.StatusForbidden, only},
+		{"поставщик", 11, repository.RoleSupplier, 2, "?importer=3", "", http.StatusForbidden, only},
+		{"логист", shipCargo, repository.RoleCargo, 2, "?importer=3", "", http.StatusForbidden, "Раздел недоступен"},
+		{"модератор", 4, repository.RoleModerator, 2, "?importer=3", "", http.StatusForbidden, only},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, _ := actScene(t)
+			s := actAdmins(t, repo)
+			if tc.decided != "" {
+				decodeClientShipment(t, markingSend(as(repo, shipClient, repository.RoleClient), http.MethodPost, clientShipmentPath(tc.bill, tc.decided), `{"note":"брак"}`))
+			}
+			before := clientState(repo) + importerState(repo)
+			response := markingSend(s.notices.on(as(repo, tc.user, tc.role)), http.MethodPost, clientShipmentPath(tc.bill, "recall")+tc.query, "")
+			if response.Code != tc.code || !strings.Contains(response.Body.String(), tc.message) {
+				t.Errorf("%d %s, ждали %d %s", response.Code, response.Body.String(), tc.code, tc.message)
+			}
+			if clientState(repo)+importerState(repo) != before {
+				t.Error("отказ изменил данные")
+			}
+			s.notices.expect(t, tc.name)
+		})
+	}
+}
+
+// Список накладных клиенту: администратору — отправленные отключённым импортёром из параметра, импортёру — его, клиенту —
+// адресованные ему: им параметр ничего не меняет. Остальным, без параметра и за действующего — 403, не импортёр — 404.
+func TestMarkingActingImporterClientBills(t *testing.T) {
+	const own, only = "Импортёр действует сам", "Передачи кодов клиенту доступны только клиенту и импортёру"
+	repo, _ := actScene(t) // накладная 1 — от импортёра 2, 2 — от отключённого 3, обе клиенту 1
+	before := clientState(repo) + importerState(repo)
+	for _, tc := range []struct {
+		name    string
+		user    int64
+		role    string
+		query   string
+		bills   []int64 // новые сверху; при отказе — nil
+		code    int
+		message string
+	}{
+		{"администратор за отключённого", 5, repository.RoleAdmin, "?importer=3", []int64{2}, http.StatusOK, ""},
+		{"администратор без параметра", 5, repository.RoleAdmin, "", nil, http.StatusForbidden, actImporterMessage},
+		{"администратор, не число", 5, repository.RoleAdmin, "?importer=x", nil, http.StatusForbidden, actImporterMessage},
+		{"администратор, 0", 5, repository.RoleAdmin, "?importer=0", nil, http.StatusForbidden, actImporterMessage},
+		{"администратор за действующего", 5, repository.RoleAdmin, "?importer=2", nil, http.StatusForbidden, own},
+		{"администратор за клиента", 5, repository.RoleAdmin, "?importer=1", nil, http.StatusNotFound, "Импортёр не найден"},
+		{"администратор, сотрудника нет", 5, repository.RoleAdmin, "?importer=99", nil, http.StatusNotFound, "Импортёр не найден"},
+		{"импортёр", shipImporter, repository.RoleImporter, "", []int64{1}, http.StatusOK, ""},
+		{"импортёр просит чужие", shipImporter, repository.RoleImporter, "?importer=3", []int64{1}, http.StatusOK, ""},
+		{"клиент", shipClient, repository.RoleClient, "", []int64{2, 1}, http.StatusOK, ""},
+		{"клиент с параметром", shipClient, repository.RoleClient, "?importer=3", []int64{2, 1}, http.StatusOK, ""},
+		{"другой клиент с параметром", shipStranger, repository.RoleClient, "?importer=3", []int64{}, http.StatusOK, ""},
+		{"поставщик", 11, repository.RoleSupplier, "?importer=3", nil, http.StatusForbidden, only},
+		{"логист", shipCargo, repository.RoleCargo, "?importer=3", nil, http.StatusForbidden, "Раздел недоступен"},
+		{"модератор", 4, repository.RoleModerator, "?importer=3", nil, http.StatusForbidden, only},
+	} {
+		response := markingGet(as(repo, tc.user, tc.role), clientShipmentsPath+tc.query)
+		if response.Code != tc.code || !strings.Contains(response.Body.String(), tc.message) {
+			t.Errorf("%s: %d %s, ждали %d %s", tc.name, response.Code, response.Body.String(), tc.code, tc.message)
+			continue
+		}
+		var body struct {
+			Shipments []json.RawMessage `json:"shipments"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if tc.bills == nil {
+			if body.Shipments != nil {
+				t.Errorf("%s: отказ с накладными %s", tc.name, response.Body.String())
+			}
+			continue
+		}
+		got := []int64{}
+		for _, raw := range body.Shipments {
+			got = append(got, decodeClientShipmentJSON(t, raw).ID)
+		}
+		if body.Shipments == nil || !slices.Equal(got, tc.bills) {
+			t.Errorf("%s: накладные %v, ждали %v", tc.name, got, tc.bills)
+		}
+	}
+	if clientState(repo)+importerState(repo) != before {
+		t.Error("чтение изменило данные")
 	}
 }
 

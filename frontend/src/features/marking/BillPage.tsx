@@ -8,6 +8,7 @@ import { PhotoLightbox } from '@/shared/components/PhotoLightbox/PhotoLightbox'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { CirculateDialog } from './CirculateDialog'
 import type { CirculationLine } from './circulation'
+import { ClientShipment, clientShipmentsApi } from './clientShipmentsApi'
 import { HandoverDialog } from './HandoverDialog'
 import { ImporterStep, Move, NEXT_LABELS, NextStep, STAGES, SteppedBill, TURNS, TURN_STAGE, billStages, importerStep, progressState, rowSteps, stageDetails, stepAction, stepCodes, stepItems, stepRows } from './importerBill'
 import { MissingRow } from './importerShipmentsApi'
@@ -38,16 +39,17 @@ export type DecisionSide = {
   back: string
   // Получатель — импортёр: после приёмки вводит коды накладной в оборот и передаёт их клиенту (importerBill).
   importer?: boolean
-  // Администратор действует за этого отключённого импортёра: только «Ввести в оборот» и «Передать клиенту».
+  // Администратор действует за этого отключённого импортёра: только «Ввести в оборот», «Передать клиенту» и отзыв накладной клиенту.
   importerId?: number
 }
 // direct — импортёр передал коды себе сам, без логистики; undoable — приёмку ещё можно отменить, progress — где принятые коды,
 // importerName и importerBin — продавец в акте передачи клиенту (накладная импортёру).
 export type DecisionBill = SteppedBill & { undoable?: boolean; direct?: boolean; importerName?: string; importerBin?: string }
 
-// Что делают с накладной: шаг (sent — «Принять»), «Приехало не всё», «Отклонить» или «Отменить приёмку». Acting — что и с какой
-// накладной идёт сейчас: одно на всю «Приёмку» (AcceptancePage), пока идёт — недоступны кнопки страницы любой накладной.
-export type Action = NextStep | 'missing' | 'reject' | 'undo'
+// Что делают с накладной: шаг (sent — «Принять»), «Приехало не всё», «Отклонить», «Отменить приёмку» или отозвать накладную
+// клиенту с её кодами (recall). Acting — что и с какой накладной идёт сейчас: одно на всю «Приёмку» (AcceptancePage), пока идёт —
+// недоступны кнопки страницы любой накладной.
+export type Action = NextStep | 'missing' | 'reject' | 'undo' | 'recall'
 export type Acting = { id: number; kind: Action } | null
 // Выполнить действие run с накладной id; после него накладные перечитаны.
 export type Act = (id: number, kind: Action, run: () => Promise<unknown>) => Promise<void>
@@ -58,8 +60,9 @@ const acceptQuestion = (bill: Bill): ConfirmOptions => ({
   text: `${rowsText(bill.items.length)}, ${codesText(bill.codeCount)}. Если приехало не всё — выберите в накладной «Приехало не всё».`,
 })
 
-// Итог для диктора: к чему пришла накладная.
-export const DONE: Record<ShipmentStatus | ImporterStep, string> = {
+// Итог для диктора: к чему пришла накладная; recalled — отозвана накладная клиенту.
+export const DONE: Record<ShipmentStatus | ImporterStep | 'recalled', string> = {
+  recalled: 'Коды вернулись на склад импортёра',
   sent: '', accepted: 'Передача принята', circulate: 'Передача принята', handover: 'Коды введены в оборот', done: 'Коды переданы клиенту', rejected: 'Передача отклонена',
 }
 
@@ -82,8 +85,9 @@ const Count = ({ codes }: { codes: number }) => <span className="mk-bill-count">
 // в «Приёмке» (act): получатель мог уйти в список, а отправитель — забрать накладную.
 // Окна закрываются только после ответа «готово»: при ошибке введённое остаётся в них.
 // Накладная решилась или продвинулась на глазах — итог (DONE) диктору; нажатой кнопки больше нет — фокус на страницу накладной.
-function BillDecision({ side: { api, importer, importerId }, bill, back, step, picked, stepLines, unpick, acting, act, error, setError }: {
-  side: DecisionSide; bill: DecisionBill; back: string; step: ImporterStep | null; picked: Set<string>; stepLines: Record<Move, CirculationLine[]>; unpick: () => void
+// recallable — ждущие накладные клиенту с кодами этой: за отключённого импортёра их отзывает администратор.
+function BillDecision({ side: { api, importer, importerId }, bill, recallable, back, step, picked, stepLines, unpick, acting, act, error, setError }: {
+  side: DecisionSide; bill: DecisionBill; recallable: ClientShipment[]; back: string; step: ImporterStep | null; picked: Set<string>; stepLines: Record<Move, CirculationLine[]>; unpick: () => void
   acting: Acting; act: Act; error: string; setError: (text: string) => void
 }) {
   const ask = useConfirm()
@@ -98,8 +102,10 @@ function BillDecision({ side: { api, importer, importerId }, bill, back, step, p
   const stage = step ?? bill.status
   const [done, setDone] = useState('')
   const before = useRef(stage)
-  // Шаг импортёра, который только что прошёл.
-  const made = useRef<Move | null>(null)
+  // Какую накладную клиенту отзывают — спиннер у её кнопки.
+  const [recalling, setRecalling] = useState(0)
+  // Шаг импортёра (или отзыв накладной клиенту), который только что прошёл.
+  const made = useRef<Move | 'recall' | null>(null)
   const result = useRef<HTMLParagraphElement>(null)
   const page = () => result.current?.closest<HTMLElement>('.mk-bill')
   const waiting = bill.status === 'sent' && !importerId
@@ -113,7 +119,7 @@ function BillDecision({ side: { api, importer, importerId }, bill, back, step, p
   useEffect(() => {
     if (before.current === stage) return
     before.current = stage
-    setDone(DONE[stage])
+    setDone(DONE[made.current === 'recall' ? 'recalled' : stage])
     if (focusLost()) page()?.focus()
   }, [stage])
   // Шаг с частью строк стадию накладной не меняет — его итог объявляется по самому действию, когда оно закончилось и список
@@ -122,7 +128,7 @@ function BillDecision({ side: { api, importer, importerId }, bill, back, step, p
     const kind = made.current
     if (!kind || busy) return
     made.current = null
-    setDone(kind === 'circulate' ? DONE.handover : DONE.done)
+    setDone(DONE[kind === 'recall' ? 'recalled' : kind === 'circulate' ? 'handover' : 'done'])
     if (focusLost()) page()?.focus()
   }, [bill, busy])
 
@@ -153,6 +159,12 @@ function BillDecision({ side: { api, importer, importerId }, bill, back, step, p
     if (api.undo && await ask({ title: `Отменить приёмку накладной № ${bill.id}?`, action: 'Отменить приёмку', cancel: 'Не отменять',
       text: 'Накладная снова будет ждать вашего решения.' })) await decide('undo', () => api.undo!(bill.id))
   }
+  async function recall(shipment: ClientShipment) {
+    if (!(await ask({ title: `Отозвать накладную № ${shipment.id}?`, action: 'Отозвать', danger: true,
+      text: `Коды вернутся на склад импортёра, их можно будет передать снова. В накладной ${codesText(shipment.codeCount)}.` }))) return
+    setRecalling(shipment.id)
+    await decide('recall', async () => { await clientShipmentsApi.recall(shipment.id, importerId); made.current = 'recall' })
+  }
   // Плашки с крестиком больше нет — фокус на галочку шапки таблицы, а нет и галочек (шаг остался у одной строки) — на страницу.
   function unselect() {
     flushSync(unpick)
@@ -173,6 +185,7 @@ function BillDecision({ side: { api, importer, importerId }, bill, back, step, p
       <Button icon={<CheckIcon />} loading={busy === 'sent'} disabled={locked} onClick={() => void accept()}>Принять <Count codes={bill.codeCount} /></Button>
     </>}
     {bill.status === 'accepted' && bill.undoable && api.undo && <Button variant="secondary" icon={<UndoIcon />} loading={busy === 'undo'} disabled={locked} onClick={() => void undo()}>{bill.direct ? 'Вернуть в заказ' : 'Отменить приёмку'}</Button>}
+    {recallable.map((shipment) => <Button key={shipment.id} variant="secondary" icon={<UndoIcon />} loading={busy === 'recall' && recalling === shipment.id} disabled={locked} onClick={() => void recall(shipment)}>Отозвать накладную № {shipment.id}</Button>)}
     {picked.size > 0 && <span className="chip mk-filter-chip">
       Выбрано: {rowsText(picked.size)}
       <IconButton size="xs" tone="ghost" label="Снять выбор" disabled={locked} onClick={unselect}><CloseIcon size={14} /></IconButton>
@@ -238,9 +251,10 @@ const SAVED_FIELDS = [{ key: 'article', title: 'Артикул' }, { key: 'name'
 // с отмеченными: галочки — у строк, с которыми шаг возможен, когда таких больше одной. Статус строки получателя — её шаг жёлтой
 // плашкой либо где её коды; под ним — чей клиент (коды переданы — кому) или что и почему клиент вернул.
 // kind — другая сторона («Логистика · 575»), back — адрес списка, decision — решение получателя (логисту — ничего: решает он
-// в «Маркировках»), children — сообщения страницы под шапкой. Другая накладная — другой key.
-export function BillPage({ bill, kind, back, decision, acting, act, error, setError, children }: {
-  bill: DecisionBill; kind: string; back: string; decision?: DecisionSide; acting: Acting
+// в «Маркировках»), clientBills — накладные клиенту отключённого импортёра (только администратору), children — сообщения
+// страницы под шапкой. Другая накладная — другой key.
+export function BillPage({ bill, kind, back, decision, clientBills, acting, act, error, setError, children }: {
+  bill: DecisionBill; kind: string; back: string; decision?: DecisionSide; clientBills: ClientShipment[]; acting: Acting
   act: Act; error: string; setError: (text: string) => void; children?: ReactNode
 }) {
   const { id, status, items } = bill
@@ -251,6 +265,10 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
   const state = progressState(progress)
   // Шаги импортёра с принятыми кодами, для которых в накладной есть коды.
   const moves = importer && status === 'accepted' ? rowSteps(progress) : []
+  // Ждущие накладные клиенту с кодами этой накладной; у переданных не по накладной — со строками, коды которых ждут клиента.
+  const waitingRows = new Set(progress.filter((row) => row.clientWaiting > 0).map(stockKey))
+  const recallable = clientBills.filter((one) => one.status === 'sent'
+    && (one.importerShipmentId ? one.importerShipmentId === id : one.items.some((item) => waitingRows.has(stockKey(item)))))
   // Строки заказа: поля, код коробки, превью фото. Не пришли — таблица из накладной, приёмка от них не зависит.
   const [data, setData] = useState<BillRows | null>(null)
   // Адрес фото в окне просмотра.
@@ -341,7 +359,7 @@ export function BillPage({ bill, kind, back, decision, acting, act, error, setEr
       <div className="mk-head-actions">
         {/* Шага у зрителя нет — чем накладная кончилась или где её коды. */}
         {!(waiting && decision) && moves.length === 0 && <ShipmentBadge status={state?.status ?? status} items={items} label={state?.label} tone={state?.tone} />}
-        {decision && <BillDecision side={decision} bill={bill} back={back} step={step} picked={picked} stepLines={{ circulate: linesOf('circulate'), handover: linesOf('handover') }} unpick={() => setPicks(new Set())} acting={acting} act={act} error={error} setError={setError} />}
+        {decision && <BillDecision side={decision} bill={bill} recallable={recallable} back={back} step={step} picked={picked} stepLines={{ circulate: linesOf('circulate'), handover: linesOf('handover') }} unpick={() => setPicks(new Set())} acting={acting} act={act} error={error} setError={setError} />}
       </div>
     </header>
     {children}

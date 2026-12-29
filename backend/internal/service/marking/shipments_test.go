@@ -1184,7 +1184,8 @@ func (r recallFiles) RecallMarkingClientShipment(_ context.Context, id, _ int64)
 }
 
 // Накладную клиенту импортёр отзывает только по заказам, которые создал сам: заказ, который он лишь ведёт (хоть один в
-// накладной) или которого уже нет, — ForbiddenError без отзыва; чужая накладная и несуществующая — ErrNotFound.
+// накладной) или которого уже нет, — ForbiddenError без отзыва; чужая накладная и несуществующая — ErrNotFound. Администратору за
+// отключённого импортёра заказы не важны: отзывает любую его накладную, но не чужую.
 func TestRecallClientShipmentOnlyOwnOrders(t *testing.T) {
 	const importer = 20
 	id := func(n int64) *int64 { return &n }
@@ -1196,21 +1197,28 @@ func TestRecallClientShipmentOnlyOwnOrders(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		shipment int64
+		admin    bool
 		code     int
 	}{
-		{"свой заказ", 1, 0},
-		{"заказ только ведёт", 2, 403},
-		{"свой и чужой в одной накладной", 3, 403},
-		{"заказ удалён", 4, 403},
-		{"накладная другого импортёра", 5, 404},
-		{"нет накладной", 9, 404},
+		{"свой заказ", 1, false, 0},
+		{"заказ только ведёт", 2, false, 403},
+		{"свой и чужой в одной накладной", 3, false, 403},
+		{"заказ удалён", 4, false, 403},
+		{"накладная другого импортёра", 5, false, 404},
+		{"нет накладной", 9, false, 404},
+		{"администратор: свой заказ импортёра", 1, true, 0},
+		{"администратор: заказ клиента", 2, true, 0},
+		{"администратор: свой и чужой в одной накладной", 3, true, 0},
+		{"администратор: заказ удалён", 4, true, 0},
+		{"администратор: накладная другого импортёра", 5, true, 404},
+		{"администратор: нет накладной", 9, true, 404},
 	} {
-		if err := s.RecallClientShipment(t.Context(), tc.shipment, importer); actCode(err) != tc.code {
+		if err := s.RecallClientShipment(t.Context(), tc.shipment, importer, tc.admin); actCode(err) != tc.code {
 			t.Errorf("%s: %v", tc.name, err)
 		}
 	}
-	if !slices.Equal(recalled, []int64{1}) {
-		t.Errorf("отозваны %v, ждали только 1", recalled)
+	if !slices.Equal(recalled, []int64{1, 1, 2, 3, 4}) {
+		t.Errorf("отозваны %v, ждали импортёром 1, администратором 1–4", recalled)
 	}
 }
 

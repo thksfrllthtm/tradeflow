@@ -621,18 +621,21 @@ func (s *Server) Router() *gin.Engine {
 	shipmentRoutes.GET("/importer-stock/hand-over/by-key/:key", importerStock, s.markingImporterOperationByKey(repository.MarkingOperationHandover))
 	// Накладные импортёра клиенту (миграция 000098, создаёт их hand-over): список — клиенту адресованные ему, импортёру
 	// отправленные им; принять (с недостачей коробок), отклонить, строки с фото и коробки — клиент, отозвать ждущую
-	// целиком — импортёр; чужая — 404. Остальным (поставщику, модератору, администратору) — 403. Доступа к заказу
-	// накладная не даёт — только к своим строкам.
+	// целиком — импортёр; чужая — 404. Список и отзыв — ещё администратору за отключённого импортёра (?importer=<id>,
+	// actingImporter). Остальным (поставщику, модератору) — 403. Доступа к заказу накладная не даёт — только к своим строкам.
 	recipientOnly := requireRoles("Принять или отклонить передачу импортёра может только клиент", repository.RoleClient)
-	shipmentRoutes.GET("/client-shipments", requireRoles("Передачи кодов клиенту доступны только клиенту и импортёру", repository.RoleClient, repository.RoleImporter),
-		s.listMarkingClientShipments)
+	sentBills := s.actingImporter("Передачи кодов клиенту доступны только клиенту и импортёру")
+	shipmentRoutes.GET("/client-shipments", func(c *gin.Context) {
+		if currentUser(c).Role != repository.RoleClient { // клиенту — адресованные ему; чьи отправленные видят остальные — actingImporter
+			sentBills(c)
+		}
+	}, s.listMarkingClientShipments)
 	shipmentRoutes.GET("/client-shipments/:id/boxes", recipientOnly, s.markingClientShipmentBoxes)
 	shipmentRoutes.GET("/client-shipments/:id/rows", recipientOnly, s.markingClientShipmentRows)
 	shipmentRoutes.GET("/client-shipments/:id/photos/:file/:row", recipientOnly, s.markingClientShipmentPhoto)
 	shipmentRoutes.POST("/client-shipments/:id/accept", recipientOnly, s.acceptMarkingClientShipment)
 	shipmentRoutes.POST("/client-shipments/:id/reject", recipientOnly, s.rejectMarkingClientShipment)
-	shipmentRoutes.POST("/client-shipments/:id/recall", requireRoles("Отозвать передачу клиенту может только импортёр", repository.RoleImporter),
-		s.recallMarkingClientShipment)
+	shipmentRoutes.POST("/client-shipments/:id/recall", s.actingImporter("Отозвать передачу клиенту может только импортёр"), s.recallMarkingClientShipment)
 	// Уведомления (миграция 000108) — всем участникам маркировок, каждому только свои.
 	notified := requireRoles("Уведомления доступны участникам маркировок", repository.RoleAdmin, repository.RoleImporter, repository.RoleModerator,
 		repository.RoleClient, repository.RoleSupplier, repository.RoleCargo)

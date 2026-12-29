@@ -713,7 +713,8 @@ func TestMarkingImporterStockReturned(t *testing.T) {
 // Возврат — по накладной от логиста, из которой передали: строка пришла накладными А и Б, возврат по А не виден у Б,
 // передача и возврат Б его не прячут ни в progress, ни на складе (там — последний из возвратов), прячет только повторная
 // передача А, отзыв показывает снова. Операция без накладной (старая) — по строке: возврат у обеих, прячет передача
-// любой. Номер накладной от логиста — в снимке операции, в накладной клиенту его нет.
+// любой. Номер накладной от логиста — в снимке операции, в позициях накладной клиенту его нет; у самой накладной он — из
+// операции (ImporterShipmentID), без накладной логиста — 0.
 func TestMarkingReturnedByImporterShipment(t *testing.T) {
 	f := newShipmentsFixture(t)
 	repo, ctx := f.repo, f.ctx
@@ -747,6 +748,12 @@ func TestMarkingReturnedByImporterShipment(t *testing.T) {
 		bill := f.clientShipments(op)[0]
 		if strings.Contains(string(stored.Items), "importerShipmentId") != (shipment > 0) || strings.Contains(string(bill.Items), "importerShipmentId") {
 			t.Errorf("снимки операции и накладной клиенту: %s\n%s", stored.Items, bill.Items)
+		}
+		if bill.ImporterShipmentID != shipment {
+			t.Errorf("накладная клиенту %d — из накладной логистики %d, ждали %d", bill.ID, bill.ImporterShipmentID, shipment)
+		}
+		if sent, err := repo.MarkingClientShipments(ctx, importer.ID, true); err != nil || len(sent) == 0 || sent[0].ID != bill.ID || sent[0].ImporterShipmentID != shipment {
+			t.Errorf("список импортёра после накладной %d из %d: %+v %v", bill.ID, shipment, sent, err)
 		}
 		return bill.ID
 	}

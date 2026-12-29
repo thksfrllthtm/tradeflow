@@ -50,7 +50,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	var sheetErr error
 	sheet := run(func() { sheetErr = repo.replaceMarkingSheet(ctx, file) })
 	check := run(func() { _ = repo.SaveMarkingCheck(ctx, file) })
-	deleted := run(func() { _ = repo.DeleteMarkingFile(ctx, 7) })
+	deleted := run(func() { _ = repo.DeleteMarkingFile(ctx, 7, 0) })
 	empty := *file
 	empty.RowCount = 0
 	emptyTable := run(func() { _ = repo.saveMarkingTable(ctx, &empty, false, false) })
@@ -124,7 +124,11 @@ func TestMarkingFileQueries(t *testing.T) {
 		!errors.Is(sheetErr, ErrNotFound) {
 		t.Errorf("смена листа: %v, %v", sheet, sheetErr)
 	}
-	for name, got := range map[string][]string{"список": list, "файл": one, "удаление": deleted,
+	// Удаление — с проверкой автора; в DryRun строк нет — второй запрос ищет заказ: нет его или сменился автор.
+	if len(deleted) != 2 || deleted[0] != `DELETE FROM marking_files WHERE id = 7 AND (0 = 0 OR created_by = 0)` || deleted[1] != `SELECT count(*) FROM marking_files WHERE id = 7` {
+		t.Errorf("удаление: %v", deleted)
+	}
+	for name, got := range map[string][]string{"список": list, "файл": one,
 		"создание": created, "состояние проверки": state} {
 		if len(got) != 1 {
 			t.Fatalf("%s: запросов %d: %v", name, len(got), got)

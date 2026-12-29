@@ -421,7 +421,7 @@ func TestMarkingNotificationsCascade(t *testing.T) {
 	if err := repo.CreateMarkingNotifications(ctx, []string{RoleImporter}, batch); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DeleteMarkingFile(ctx, removed.ID); err != nil {
+	if err := repo.DeleteMarkingFile(ctx, removed.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	for _, user := range []int64{ivan, petr} {

@@ -855,7 +855,7 @@ func TestMarkingCodesShippedTrigger(t *testing.T) {
 		act  func(id int64) error
 	}{
 		{"удаление кодов строк", func(id int64) error { return repo.DeleteMarkingCodes(ctx, id, []int{6, 5}) }},
-		{"удаление заказа", func(id int64) error { return repo.DeleteMarkingFile(ctx, id) }},
+		{"удаление заказа", func(id int64) error { return repo.DeleteMarkingFile(ctx, id, 0) }},
 		{"смена листа", func(id int64) error {
 			return repo.ReplaceMarkingSheet(ctx, &MarkingFile{ID: id, Sheets: JSON(`["Sheet1","Второй"]`), Sheet: "Второй", TableRows: JSON("[]")})
 		}},

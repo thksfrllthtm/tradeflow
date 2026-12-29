@@ -77,4 +77,15 @@ describe('clientShipmentsApi', () => {
     fetchMock.mockResolvedValue(json({ error: { message: 'Клиент уже принял накладную' } }, 409))
     await expect(clientShipmentsApi.recall(4)).rejects.toMatchObject({ status: 409, message: 'Клиент уже принял накладную' })
   })
+
+  // Администратор действует за отключённого импортёра; без importer адреса прежние — их проверяют тесты выше.
+  it('список и отзыв за импортёра importer — с ?importer=', async () => {
+    fetchMock.mockResolvedValue(json({ shipments: [shipment] }))
+    expect(await clientShipmentsApi.shipments(9)).toEqual([shipment])
+    expect(sent()).toMatchObject({ url: '/api/marking/client-shipments?importer=9', method: 'GET' })
+
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    expect(await clientShipmentsApi.recall(4, 9)).toBeUndefined()
+    expect(sent()).toEqual({ url: '/api/marking/client-shipments/4/recall?importer=9', method: 'POST', body: undefined })
+  })
 })

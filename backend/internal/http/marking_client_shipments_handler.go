@@ -1,7 +1,8 @@
 package httpapi
 
-// Накладные импортёра клиенту (роли — requireRoles на маршрутах): список — клиенту адресованные ему, импортёру
-// отправленные им; принять, отклонить, строки с фото и коробки — клиенту, отозвать — импортёру.
+// Накладные импортёра клиенту (роли — на маршрутах): список — клиенту адресованные ему, импортёру отправленные им;
+// принять, отклонить, строки с фото и коробки — клиенту, отозвать — импортёру. Список отправленных и отзыв — ещё
+// администратору за отключённого импортёра (actingImporter).
 
 import (
 	"net/http"
@@ -10,10 +11,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// listMarkingClientShipments — {"shipments":[…]}: клиенту — адресованные ему, импортёру — отправленные им; новые сверху.
+// listMarkingClientShipments — {"shipments":[…]}: клиенту — адресованные ему, импортёру — отправленные им, администратору —
+// отправленные отключённым импортёром ?importer=<id> (actingImporter на маршруте); новые сверху.
 func (s *Server) listMarkingClientShipments(c *gin.Context) {
 	user := currentUser(c)
-	shipments, err := s.marking.ClientShipments(c.Request.Context(), user.ID, user.Role == repository.RoleImporter)
+	id, sent := user.ID, false
+	if user.Role != repository.RoleClient {
+		id, sent = markingImporter(c), true
+	}
+	shipments, err := s.marking.ClientShipments(c.Request.Context(), id, sent)
 	if err != nil {
 		markingError(c, err)
 		return
@@ -76,13 +82,14 @@ func (s *Server) rejectMarkingClientShipment(c *gin.Context) {
 }
 
 // recallMarkingClientShipment — импортёр отзывает свою ждущую накладную :id целиком (тела нет): накладная удаляется,
-// коды снова у него в обороте; ответ — 204 без тела. Нет или чужая — 404, клиент уже решил — 409.
+// коды снова у него в обороте; ответ — 204 без тела. Нет или чужая — 404, клиент уже решил — 409. Администратор так
+// отзывает накладную отключённого импортёра ?importer=<id> (actingImporter) — любую ждущую, и по заказу клиента.
 func (s *Server) recallMarkingClientShipment(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
 		return
 	}
-	if err := s.marking.RecallClientShipment(c.Request.Context(), id, currentUser(c).ID); err != nil {
+	if err := s.marking.RecallClientShipment(c.Request.Context(), id, markingImporter(c), currentUser(c).IsAdmin()); err != nil {
 		shipmentError(c, err, "Передача не найдена")
 		return
 	}

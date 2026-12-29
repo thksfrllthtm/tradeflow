@@ -16,17 +16,24 @@ import (
 )
 
 // ClientShipments — накладные, адресованные клиенту userID, а при importer — отправленные импортёром userID (в виде для
-// ответа); новые сверху.
+// ответа); новые сверху. Отправителю — ещё и накладная логистики, из которой переданы коды: по ней «Приёмка» находит
+// накладную клиенту, которую можно отозвать.
 func (s *Service) ClientShipments(ctx context.Context, userID int64, importer bool) ([]repository.MarkingClientShipment, error) {
 	shipments, err := s.files.MarkingClientShipments(ctx, userID, importer)
 	for i := range shipments {
+		from := shipments[i].ImporterShipmentID
 		shipments[i] = clientShipmentView(shipments[i])
+		if importer {
+			shipments[i].ImporterShipmentID = from
+		}
 	}
 	return shipments, err
 }
 
-// clientShipmentView — накладная для ответа, как importerShipmentView: id удалённых импортёра и клиента — 0.
+// clientShipmentView — накладная для ответа, как importerShipmentView: id удалённых импортёра и клиента — 0; номер
+// накладной логистики клиенту не показывают.
 func clientShipmentView(shipment repository.MarkingClientShipment) repository.MarkingClientShipment {
+	shipment.ImporterShipmentID = 0
 	if shipment.ImporterDeleted {
 		shipment.ImporterID = 0
 	}
@@ -168,8 +175,10 @@ func (s *Service) ClientShipmentPhoto(ctx context.Context, id, clientID, fileID 
 // в обороте. Нет или чужая — repository.ErrNotFound, клиент уже решил — ConflictError. Отзывает он только накладную
 // заказов, автор которых — он сам или другой импортёр: заказы передают между импортёрами (Assign), и прежний автор
 // отзывает то, что успел отправить. Заказ клиента, поставщика или сотрудника, который он лишь обрабатывает (или автор
-// которого неизвестен), — ForbiddenError, такую передачу исправляет клиент, отклонив её.
-func (s *Service) RecallClientShipment(ctx context.Context, id, importerID int64) error {
+// которого неизвестен), — ForbiddenError, такую передачу исправляет клиент, отклонив её. admin — отзывает администратор
+// за отключённого импортёра importerID (ActingImporter): ему заказ не важен — ждать, пока клиент отклонит ошибочную
+// передачу, некому, импортёр сам уже не поправит.
+func (s *Service) RecallClientShipment(ctx context.Context, id, importerID int64, admin bool) error {
 	shipment, err := s.files.MarkingClientShipment(ctx, id)
 	if err != nil {
 		return err
@@ -178,8 +187,10 @@ func (s *Service) RecallClientShipment(ctx context.Context, id, importerID int64
 		return repository.ErrNotFound
 	}
 	var items []repository.MarkingShipmentItem
-	if err := json.Unmarshal(shipment.Items, &items); err != nil {
-		return fmt.Errorf("read marking client shipment items: %w", err)
+	if !admin {
+		if err := json.Unmarshal(shipment.Items, &items); err != nil {
+			return fmt.Errorf("read marking client shipment items: %w", err)
+		}
 	}
 	for _, item := range items {
 		access, err := s.files.MarkingFileAccess(ctx, item.FileID)
@@ -200,5 +211,9 @@ func (s *Service) RecallClientShipment(ctx context.Context, id, importerID int64
 	// Накладной больше нет — ссылки на неё тоже.
 	s.notify(ctx, importerID, toClient, repository.MarkingNotification{Kind: NoticeClientBillRecalled,
 		Title: fmt.Sprintf("Импортёр отозвал накладную № %d", id)}, shipment.ClientID)
+	if admin {
+		// Коды снова на складе отключённого импортёра: знать должны все администраторы, а не только отозвавший.
+		s.notifyStockReturned(ctx, clientShipmentView(shipment), "накладная отозвана")
+	}
 	return nil
 }

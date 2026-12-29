@@ -15,7 +15,7 @@ import { Link } from '@/shared/router/Link'
 import { idOf, navigate, pageOf, pageParam, parseRoute, paths, useQueryParams, useRefresh } from '@/shared/router/router'
 import { Role, User, isAdmin } from '@/shared/types/user'
 import { Act, Acting, Action, BillPage, DONE, DecisionBill, DecisionSide } from './BillPage'
-import { clientShipmentsApi } from './clientShipmentsApi'
+import { ClientShipment, clientShipmentsApi } from './clientShipmentsApi'
 import { STAGES, TURNS, billMatches, billStages, stageDetails } from './importerBill'
 import { BILLS_VIEW, ImporterBills } from './ImporterBills'
 import { importerShipmentsApi } from './importerShipmentsApi'
@@ -33,7 +33,7 @@ type SideBill = DecisionBill & { who: string }
 const STATUSES: ShipmentStatus[] = ['sent', 'accepted', 'rejected']
 
 // К чему приходит накладная после действия — итог диктору (DONE).
-const AFTER: Record<Action, keyof typeof DONE> = { sent: 'accepted', missing: 'accepted', reject: 'rejected', undo: 'sent', circulate: 'handover', handover: 'done' }
+const AFTER: Record<Action, keyof typeof DONE> = { sent: 'accepted', missing: 'accepted', reject: 'rejected', undo: 'sent', circulate: 'handover', handover: 'done', recall: 'recalled' }
 
 // Чья «Приёмка»: пункт шапки, адрес, отправитель (столбец), загрузка.
 // decision — решение по накладной; нет (логист) — решают в «Маркировках» (CargoOrders), здесь только подробности для просмотра.
@@ -96,6 +96,8 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
   const importerId = decision?.importerId
   // null — ещё не пришли.
   const [items, setItems] = useState<SideBill[] | null>(null)
+  // Накладные клиенту отключённого импортёра — только администратору: ждущие он отзывает на странице накладной (BillPage).
+  const [clientBills, setClientBills] = useState<ClientShipment[]>([])
   const [loadError, setLoadError] = useState('')
   // Ошибка действия, начатого в накладной: ушли в список раньше ответа — тостом здесь (на странице накладной её показывает BillPage).
   const [error, setError] = useState('')
@@ -117,13 +119,18 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
   // Показывается ответ только последнего запроса; прежний список, пока идёт новый, остаётся.
   const request = useRef(0)
   const alive = useRef(true)
-  function load() {
+  async function load() {
     // Страницы уже нет — перечитывать незачем (ответ на решение мог прийти после ухода).
-    if (!alive.current) return Promise.resolve()
+    if (!alive.current) return
     const current = ++request.current
     setLoadError('')
-    return side.load().then((next) => { if (current === request.current) setItems(next) },
-      (reason) => { if (current === request.current) setLoadError(errorMessage(reason)) })
+    const failed = (reason: unknown) => { if (current === request.current) setLoadError(errorMessage(reason)) }
+    await Promise.all([
+      side.load().then((next) => { if (current === request.current) setItems(next) }, failed),
+      // Не пришли — страница работает без кнопок отзыва.
+      importerId && clientShipmentsApi.shipments(importerId).then((next) => { if (current === request.current) setClientBills(next) },
+        (reason) => { if (current === request.current) setClientBills([]); failed(reason) }),
+    ])
   }
   useEffect(() => {
     alive.current = true
@@ -195,7 +202,7 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
     const back = decision ? address(here) : listPath()
     return <main className="app-shell directory-shell">
       {header}
-      {bill ? <BillPage key={id} bill={bill} kind={bill.direct ? bill.who : [column, bill.who].filter(Boolean).join(' · ')} back={back} decision={decision}
+      {bill ? <BillPage key={id} bill={bill} kind={bill.direct ? bill.who : [column, bill.who].filter(Boolean).join(' · ')} back={back} decision={decision} clientBills={clientBills}
         acting={acting} act={act} error={error} setError={setError}>{messages}</BillPage>
         : <section className="directory-page">
           <PageHead title="Накладная не найдена" subtitle={actingFor ? 'Её нет среди накладных этого импортёра' : 'Её нет среди ваших накладных'} back={<BackLink href={back} search>{decision ? 'Приёмка' : 'Все заказы'}</BackLink>} />

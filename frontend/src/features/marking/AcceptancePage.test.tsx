@@ -19,7 +19,7 @@ vi.mock('./importerShipmentsApi', () => ({ importerShipmentsApi: { shipments: vi
 vi.mock('./importerStockApi', () => ({ importerStockApi: { circulate: vi.fn(), circulateByKey: vi.fn(), handOver: vi.fn(), handOverByKey: vi.fn() } }))
 vi.mock('./markingApi', () => ({ markingApi: { clients: vi.fn() } }))
 vi.mock('@/features/employees/employeesApi', () => ({ employeesApi: { list: vi.fn() } }))
-vi.mock('./clientShipmentsApi', () => ({ clientShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), reject: vi.fn() } }))
+vi.mock('./clientShipmentsApi', () => ({ clientShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), reject: vi.fn(), recall: vi.fn() } }))
 vi.mock('./shipmentsApi', async (importOriginal) => ({ ...await importOriginal<typeof import('./shipmentsApi')>(), shipmentsApi: { shipments: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -1472,6 +1472,7 @@ describe('Приёмка отключённого импортёра: админ
     importerShipments.mockResolvedValue(steps())
     billRows.mockResolvedValue(RULED)
     employees.mockResolvedValue([employee({ id: 8, company: 'ТОО Другой' }), employee()])
+    vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([])
   })
 
   it('накладные запрашиваются с id импортёра; над списком — за кого действует администратор', async () => {
@@ -1591,6 +1592,150 @@ describe('Приёмка отключённого импортёра: админ
     expect(address()).toBe(`${LIST}?id=26`)
     expectButtons(['Приехало не всё', 'Отклонить', 'Принять · 180 кодов'])
     expect(billRows.mock.calls).toEqual([[26]])
+  })
+
+  // Ждущую накладную клиенту отключённого импортёра отзывает администратор — со страницы накладной логистики, коды которой в ней.
+  describe('отзыв накладной клиенту', () => {
+    const clientBills = vi.mocked(clientShipmentsApi.shipments)
+    const recall = vi.mocked(clientShipmentsApi.recall)
+    const toClient = (id: number, status: ClientShipment['status'] = 'sent', items = [item(5, 1, 180)], extra: Partial<ClientShipment> = {}): ClientShipment => ({
+      id, status, note: '', rejectedBySystem: false, importerId: 9, importerName: 'ТОО Импорт', importerDeleted: false, clientId: 5, clientName: 'ИП Сёмин', clientDeleted: false,
+      codeCount: items.reduce((sum, one) => sum + one.count, 0), createdAt: '2026-12-20T08:05:00', decidedAt: status === 'sent' ? null : '2026-12-20T20:00:00', items, ...extra,
+    })
+    const waiting = (count = 180) => inWork(25, [part(1, { clientWaiting: count })])
+    const RECALL = 'Отозвать накладную № 41'
+    const ask = () => confirm(`${RECALL}?`)
+    const recallButtons = () => within(details()).queryAllByRole('button', { name: /^Отозвать/ })
+
+    it('накладные клиенту запрашиваются с id импортёра; у ждущей с кодами этой накладной — кнопка с её номером', async () => {
+      clientBills.mockResolvedValue([toClient(41)])
+      await at(waiting())
+      expect(clientBills.mock.calls).toEqual([[9]])
+      expectButtons([RECALL])
+    })
+
+    it.each<[string, ImporterShipment, ClientShipment]>([
+      ['клиент принял', waiting(), toClient(41, 'accepted')],
+      ['клиент отклонил', waiting(), toClient(41, 'rejected')],
+      ['в накладной клиенту другая строка того же заказа', waiting(), toClient(41, 'sent', [item(5, 2, 180)])],
+      ['в накладной клиенту строка с тем же номером из другого заказа', waiting(), toClient(41, 'sent', [item(4, 1, 180)])],
+      ['коды строки клиента не ждут', inWork(25, [part(1, { handed: 180 })]), toClient(41)],
+      ['ждёт клиента другая строка этой накладной', inWork(25, [part(1, { handed: 180 }), part(2, { clientWaiting: 60 })], { items: [item(5, 1, 180), item(5, 2, 60)] }), toClient(41)],
+    ])('%s — кнопки отзыва нет', async (_, own, sent) => {
+      clientBills.mockResolvedValue([sent])
+      await at(own)
+      expect(clientBills).toHaveBeenCalledTimes(1)
+      expect(recallButtons()).toEqual([])
+    })
+
+    // importerShipmentId — из какой накладной логистики переданы коды: известна — строки не сверяются; нет её (или 0) — по строкам.
+    const OTHER_ROW = [item(5, 2, 180)]
+    it.each<[string, ClientShipment, string[]]>([
+      ['передана из этой накладной, строки не совпали — кнопка есть', toClient(41, 'sent', OTHER_ROW, { importerShipmentId: 25 }), [RECALL]],
+      ['передана из другой накладной, строки совпали — кнопки нет', toClient(41, 'sent', undefined, { importerShipmentId: 24 }), []],
+      ['передана из этой накладной, но клиент уже принял — кнопки нет', toClient(41, 'accepted', undefined, { importerShipmentId: 25 }), []],
+      ['из какой передана, не известно, строки совпали — кнопка есть', toClient(41), [RECALL]],
+      ['из какой передана, не известно, строки не совпали — кнопки нет', toClient(41, 'sent', OTHER_ROW), []],
+      ['номер накладной 0, строки совпали — кнопка есть', toClient(41, 'sent', undefined, { importerShipmentId: 0 }), [RECALL]],
+    ])('%s', async (_, sent, names) => {
+      clientBills.mockResolvedValue([sent])
+      await at(waiting())
+      expect(clientBills).toHaveBeenCalledTimes(1)
+      expectButtons(names)
+    })
+
+    it('две ждущие накладные клиенту с кодами этой — две кнопки с их номерами; отзывается та, чью нажали', async () => {
+      clientBills.mockResolvedValue([toClient(42, 'sent', [item(5, 2, 60)]), toClient(41, 'sent', [item(5, 1, 120)])])
+      const actor = await at(inWork(25, [part(1, { clientWaiting: 120 }), part(2, { clientWaiting: 60 })], { items: [item(5, 1, 120), item(5, 2, 60)] }))
+      expectButtons(['Отозвать накладную № 42', RECALL])
+
+      await actor.click(pageButton(RECALL))
+      expect(ask().getByText(/В накладной 120 кодов\.$/)).toBeTruthy()
+      await actor.click(ask().getByRole('button', { name: 'Отозвать' }))
+      await waitFor(() => expect(recall.mock.calls).toEqual([[41, 9]]))
+    })
+
+    it('спрашивает подтверждение: сколько кодов вернётся на склад; «Отмена» — запроса нет', async () => {
+      clientBills.mockResolvedValue([toClient(41)])
+      const actor = await at(waiting())
+      await actor.click(pageButton(RECALL))
+      expect(ask().getByText('Коды вернутся на склад импортёра, их можно будет передать снова. В накладной 180 кодов.')).toBeTruthy()
+      await actor.click(ask().getByRole('button', { name: 'Отмена' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(recall).not.toHaveBeenCalled()
+      expect(clientBills).toHaveBeenCalledTimes(1)
+      expectButtons([RECALL])
+    })
+
+    it('подтвердили — recall с id импортёра, на время запроса кнопка занята; оба списка перечитаны с ним же, коды снова можно передать, итог — диктору', async () => {
+      let own = waiting(), sent = [toClient(41)]
+      importerShipments.mockImplementation(async () => [own])
+      clientBills.mockImplementation(async () => sent)
+      let answer = () => {}
+      recall.mockReturnValue(new Promise((resolve) => { answer = () => resolve(undefined) }))
+      const actor = await openAt(`${HIS}&id=25`, admin)
+      await actor.click(pageButton(RECALL))
+      await actor.click(ask().getByRole('button', { name: 'Отозвать' }))
+      expect(recall.mock.calls).toEqual([[41, 9]])
+      expect([pageButton(RECALL).disabled, pageButton(RECALL).getAttribute('aria-busy')]).toEqual([true, 'true'])
+      expect([importerShipments.mock.calls, clientBills.mock.calls]).toEqual([[[9]], [[9]]])
+
+      own = inWork(25, [part(1, { circulated: 180 })]); sent = []
+      await act(async () => answer())
+      await waitFor(() => expect(pageStatus()).toBe('Коды вернулись на склад импортёра'))
+      expect([importerShipments.mock.calls, clientBills.mock.calls]).toEqual([[[9], [9]], [[9], [9]]])
+      expectButtons(['Передать клиенту · 180 кодов'])
+      expect(pageButton('Передать клиенту').disabled).toBe(false)
+    })
+
+    it('часть строк ещё в обороте (шаг накладной прежний) — итог отзыва диктору тот же', async () => {
+      const items = [item(5, 1, 120), item(5, 2, 60)]
+      let own = inWork(25, [part(1, { clientWaiting: 120 }), part(2, { circulated: 60 })], { items }), sent = [toClient(41, 'sent', [item(5, 1, 120)])]
+      importerShipments.mockImplementation(async () => [own])
+      clientBills.mockImplementation(async () => sent)
+      recall.mockImplementation(async () => { own = inWork(25, [part(1, { circulated: 120 }), part(2, { circulated: 60 })], { items }); sent = []; return undefined })
+      const actor = await openAt(`${HIS}&id=25`, admin)
+      expectButtons([RECALL, 'Передать клиенту · 60 кодов'])
+      await actor.click(pageButton(RECALL))
+      await actor.click(ask().getByRole('button', { name: 'Отозвать' }))
+      await waitFor(() => expect(pageStatus()).toBe('Коды вернулись на склад импортёра'))
+      expect(recallButtons()).toEqual([])
+      expect(pageButton('Передать клиенту').textContent).toContain('180 кодов')
+    })
+
+    it('отозвать не вышло (409) — сообщение сервера, оба списка перечитаны, кнопка остаётся и снова доступна, итога нет', async () => {
+      clientBills.mockResolvedValue([toClient(41)])
+      recall.mockRejectedValue(Object.assign(new Error('Клиент уже принял накладную'), { status: 409 }))
+      const actor = await at(waiting())
+      await actor.click(pageButton(RECALL))
+      await actor.click(ask().getByRole('button', { name: 'Отозвать' }))
+      expect(await screen.findByText('Клиент уже принял накладную')).toBeTruthy()
+      await waitFor(() => expect(pageButton(RECALL).disabled).toBe(false))
+      expect([importerShipments.mock.calls, clientBills.mock.calls]).toEqual([[[9], [9]], [[9], [9]]])
+      expect(pageStatus()).toBe('')
+    })
+
+    it('накладные клиенту не загрузились — страница без кнопок отзыва и с ошибкой; «Повторить» запрашивает снова', async () => {
+      clientBills.mockRejectedValueOnce(new Error('Сеть недоступна')).mockResolvedValue([toClient(41)])
+      const actor = await at(waiting())
+      expect((await screen.findByRole('alert')).textContent).toContain('Сеть недоступна')
+      expect(within(details()).getByRole('heading', { level: 1, name: 'Накладная № 25' })).toBeTruthy()
+      expect(recallButtons()).toEqual([])
+
+      await actor.click(screen.getByRole('button', { name: 'Повторить' }))
+      await waitFor(() => expect(recallButtons()).toHaveLength(1))
+      expect([importerShipments.mock.calls, clientBills.mock.calls]).toEqual([[[9], [9]], [[9], [9]]])
+      expect(screen.queryByText('Сеть недоступна')).toBeNull()
+    })
+
+    it('у самого импортёра накладные клиенту «Приёмка» не запрашивает, кнопки отзыва нет', async () => {
+      clientBills.mockResolvedValue([toClient(41)])
+      importerShipments.mockResolvedValue([waiting()])
+      await openAt(`${LIST}?id=25`)
+      await act(async () => {})
+      expect(clientBills).not.toHaveBeenCalled()
+      expectButtons([])
+    })
   })
 })
 

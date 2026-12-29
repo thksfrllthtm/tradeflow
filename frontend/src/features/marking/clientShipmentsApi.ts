@@ -1,5 +1,5 @@
 import { request } from '@/shared/api/client'
-import type { ImporterShipment, MissingRow } from './importerShipmentsApi'
+import { type ImporterShipment, type MissingRow, forImporter } from './importerShipmentsApi'
 import type { BillRows, RowBoxes } from './shipmentsApi'
 
 // Накладная клиенту от импортёра: поля — как у ImporterShipment, только получатель — клиент заказа.
@@ -8,6 +8,8 @@ export type ClientShipment = Omit<ImporterShipment, 'cargoId' | 'cargoName' | 'c
   // Клиент удалён: clientName — сохранённое имя.
   clientName: string
   clientDeleted: boolean
+  // Накладная логистики, из которой переданы коды, — только отправителю; нет — коды из всех принятых.
+  importerShipmentId?: number
 }
 
 const shipmentPath = (id: number) => `/api/marking/client-shipments/${id}`
@@ -18,10 +20,11 @@ const shipmentOf = (item: ClientShipment): ClientShipment => ({
 })
 
 // Накладные импортёра клиенту (создаёт их importerStockApi.handOver). Приёмка и отказ — только клиенту, отзыв — только
-// импортёру; список — каждому свои (импортёру — отправленные им, клиенту — адресованные ему).
+// импортёру; список — каждому свои (импортёру — отправленные им, клиенту — адресованные ему). Администратору — список и отзыв
+// накладных отключённого импортёра importer.
 export const clientShipmentsApi = {
   // Новые сверху.
-  shipments: () => request<{ shipments?: ClientShipment[] }>('/api/marking/client-shipments').then((body) => (body.shipments ?? []).map(shipmentOf)),
+  shipments: (importer?: number) => request<{ shipments?: ClientShipment[] }>(`/api/marking/client-shipments${forImporter(importer)}`).then((body) => (body.shipments ?? []).map(shipmentOf)),
   // Коробки строк ждущей накладной — для «Приехало не всё».
   boxes: (id: number) => request<{ rows?: RowBoxes[] }>(`${shipmentPath(id)}/boxes`).then((body) => body.rows ?? []),
   // Как importerShipmentsApi.rows и photoUrl.
@@ -35,5 +38,5 @@ export const clientShipmentsApi = {
   reject: (id: number, note: string, count: number) =>
     request<ClientShipment>(`${shipmentPath(id)}/reject`, { method: 'POST', body: JSON.stringify({ note, count }) }).then(shipmentOf),
   // Импортёр отзывает накладную целиком, коды снова «Введено в оборот»; клиент уже решил — 409.
-  recall: (id: number) => request<undefined>(`${shipmentPath(id)}/recall`, { method: 'POST' }),
+  recall: (id: number, importer?: number) => request<undefined>(`${shipmentPath(id)}/recall${forImporter(importer)}`, { method: 'POST' }),
 }

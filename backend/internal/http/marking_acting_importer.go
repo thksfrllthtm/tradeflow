@@ -25,6 +25,9 @@ func (s *Server) actingImporter(message string) gin.HandlerFunc {
 		if err != nil {
 			asked = 0 // параметра нет или он не число
 		}
+		if user.Role == repository.RoleAdmin && asked > 0 {
+			c.Set(actionNoteKey, fmt.Sprintf("импортёр %d", asked)) // в журнал действий: за кого действует администратор — и при отказе
+		}
 		importer, err := s.marking.ActingImporter(c.Request.Context(), user.ID, user.Role, asked)
 		if err != nil {
 			shipmentError(c, err, "Импортёр не найден")
@@ -32,9 +35,6 @@ func (s *Server) actingImporter(message string) gin.HandlerFunc {
 			return
 		}
 		c.Set(markingImporterKey, importer)
-		if importer != user.ID {
-			c.Set(actionNoteKey, fmt.Sprintf("импортёр %d", importer)) // в журнал действий: за кого действовал администратор
-		}
 		c.Next()
 	}
 }

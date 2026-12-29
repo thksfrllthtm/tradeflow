@@ -51,6 +51,8 @@ func markingError(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"error": body})
 	case errors.Is(err, repository.ErrMarkingCodesShipped):
 		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"message": marking.ShippedRowsMessage}})
+	case errors.Is(err, repository.ErrMarkingOwnerChanged):
+		c.JSON(http.StatusConflict, gin.H{"error": gin.H{"message": "Заказ передан другому сотруднику: обновите страницу"}})
 	case errors.Is(err, marking.ErrOptionField):
 		badRequest(c, err.Error(), "field")
 	case errors.Is(err, marking.ErrOptionValue):
@@ -262,7 +264,12 @@ func (s *Server) deleteMarkingFile(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := s.marking.DeleteFile(c.Request.Context(), id); err != nil {
+	// Автор удаляет, только пока заказ его: доступ проверен (requireMarkingFile), но заказ могли успеть передать другому.
+	user, by := currentUser(c), int64(0)
+	if !user.IsAdmin() {
+		by = user.ID
+	}
+	if err := s.marking.DeleteFile(c.Request.Context(), id, by); err != nil {
 		markingError(c, err)
 		return
 	}

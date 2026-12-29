@@ -54,7 +54,7 @@ type FileRepository interface {
 	MarkingCodes(ctx context.Context, fileID int64, sourceRow int) ([]string, error)
 	MarkingRowsCodes(ctx context.Context, fileID int64, rows []int, cargoID int64) (map[int][]string, error)
 	MarkMarkingReturned(ctx context.Context, id int64) error
-	DeleteMarkingFile(ctx context.Context, id int64) error
+	DeleteMarkingFile(ctx context.Context, id, by int64) error
 	TakeMarkingFile(ctx context.Context, id, userID int64) error
 	WithdrawMarkingFile(ctx context.Context, id, userID int64) error
 	ReleaseMarkingFile(ctx context.Context, id, userID int64) error
@@ -1880,13 +1880,14 @@ func (s *Service) Assign(ctx context.Context, id, userID int64) (int64, error) {
 	return 0, nil
 }
 
-// DeleteFile — удалить файл и его исходник; сбой удаления исходника — только в журнал.
-func (s *Service) DeleteFile(ctx context.Context, id int64) error {
+// DeleteFile — удалить файл и его исходник; сбой удаления исходника — только в журнал. by — автор, который удаляет
+// (0 — администратор), как у repository.DeleteMarkingFile.
+func (s *Service) DeleteFile(ctx context.Context, id, by int64) error {
 	file, err := s.files.MarkingFile(ctx, id)
 	if err != nil {
 		return err
 	}
-	if err := s.files.DeleteMarkingFile(ctx, id); err != nil {
+	if err := s.files.DeleteMarkingFile(ctx, id, by); err != nil {
 		return err
 	}
 	if file.SourceKey != "" {
