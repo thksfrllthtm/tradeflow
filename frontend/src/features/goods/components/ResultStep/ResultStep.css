@@ -252,3 +252,5 @@
 .goods-page .rs-table .rs-reason-row .rs-reason { flex: 1 1 auto; min-width: 0; margin-top: 0; }
 .goods-page .rs-table .rs-reason-ad { display: inline-flex; flex: none; }
 .goods-page .rs-table .rs-reason-ad button.dump-choose { margin: 0; }
+/* Окно «Документы партии» (GlovesDocuments). */
+.rs-gloves-form { display: grid; gap: 16px; }

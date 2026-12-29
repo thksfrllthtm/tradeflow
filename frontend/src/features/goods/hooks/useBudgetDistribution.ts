@@ -273,6 +273,9 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
 
   // Режим последнего подбора: для повтора с 4 знаками из предупреждения (после входа — ИИ).
   const lastMode = useRef<BudgetMode>('ai')
+  // Результат сметы на последнем рендере: по нему видно, что смету изменили, пока шёл подбор.
+  const latestResult = useRef(result)
+  latestResult.current = result
   async function run(mode: BudgetMode, decimals: PriceDecimals = priceDecimals) {
     if (!result || running || !gap) return
     const amount = Number(budget.replace(',', '.'))
@@ -479,6 +482,12 @@ export function useBudgetDistribution({ estimateId, unit, result, items, preview
             }
           }
         }
+      }
+      // Смету изменили, пока подбирались цены (строки, цена вручную, режим ТС): они посчитаны под прежнюю — не применяем.
+      if (latestResult.current !== result) {
+        setNotice('')
+        setWarning('Смета изменилась, пока подбирались цены, — они не применены. Подберите цены заново.')
+        return
       }
       if (outcome.status === 'nothing') {
         setWarning(outcome.notCalculated && problem

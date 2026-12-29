@@ -4,7 +4,8 @@ import { InfoIcon } from '@/shared/components/icons'
 import { Toast } from '@/shared/components/Toast/Toast'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
 import { mergeStoredPhotos } from '@/shared/lib/itemPhotos'
-import { GoodsCalculationInput, GoodsCalculationResult, GoodsEstimateSummary, GoodsItemInput, GoodsParams, GoodsResultTools, GoodsSourceSnapshot, SirParams } from '@/shared/types/goods'
+import { GlovesBatch, GoodsCalculationInput, GoodsCalculationResult, GoodsEstimateSummary, GoodsItemInput, GoodsParams, GoodsResultTools, GoodsSourceSnapshot, SirParams } from '@/shared/types/goods'
+import { glovesApi } from '@/features/gloves/glovesApi'
 import { goodsEstimatesApi } from '../goodsEstimatesApi'
 import { CalculatorActivity, GoodsMapping } from '../types'
 import { draftSnapshot, emptyParams, ensureItemIds, FILE_KEY, goodsPhotoStore, ITEMS_KEY, LOCAL_UPDATED_KEY, normalizeParams, PARAMS_KEY, RESULT_KEY, storageKey, storedItems, storedParams, storedResult } from '../lib/draftStorage'
@@ -32,6 +33,7 @@ import { makeMainRowPhoto, moveRowPhoto, removeRowPhoto } from '../lib/rowPhotos
 import { pricelessMode, rememberPrices, resultPriceActions, withoutInvoicePrices } from '../lib/resultPriceActions'
 import { wtoActive } from '../lib/customsMode'
 import { exportItems } from '../lib/exportItems'
+import { takeAutoFit } from '../lib/autoFit'
 import { useBudgetDistribution } from '../hooks/useBudgetDistribution'
 import { rowActions } from '../lib/rowActions'
 import { checkFromResult, loadReviewCheck, ReviewCheck, saveReviewCheck } from '../lib/reviewCheck'
@@ -60,6 +62,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, ensureName, heade
   const [loading, setLoading] = useState(false)
   const [activity, setActivity] = useState<CalculatorActivity>('')
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const confirm = useConfirm()
   const [storageNotice, setStorageNotice] = useState('')
   const [photoStorageReady, setPhotoStorageReady] = useState(false)
@@ -383,10 +386,13 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, ensureName, heade
     }
   }
 
+  // Смета с ценами результата — тело выгрузки в Excel и документов партии.
+  const exportInput = (exported: GoodsParams): GoodsCalculationInput => ({ ...exported, wto: wtoActive(exported), items: exportItems(items, result), source: sourceSnapshot ?? undefined })
+
   async function exportExcel() {
     setLoading(true); setActivity('export'); setError('')
     try {
-      const blob = await goodsEstimatesApi.exportXlsx({ ...params, wto: wtoActive(params), items: exportItems(items, result), source: sourceSnapshot ?? undefined })
+      const blob = await goodsEstimatesApi.exportXlsx(exportInput(params))
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       // Имя файла — по смете и клиенту: в переписке с клиентом видно, к какой смете он относится.
@@ -399,10 +405,29 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, ensureName, heade
     }
   }
 
+  // Документы партии перчаток. Реквизиты пишутся прямо в параметры, минуя setParam: он сбрасывает результат, а расчёт их не
+  // читает. На сервер уйдут автосохранением.
+  async function downloadGloves(gloves: GlovesBatch) {
+    setParams((current) => ({ ...current, gloves }))
+    setLoading(true); setActivity('documents'); setError(''); setNotice('')
+    try {
+      const { pdf } = await glovesApi.documents(exportInput({ ...params, gloves }), `${gloves.number}.zip`)
+      if (pdf === 'missing') setNotice('PDF не создан: на этом сервере нет конвертера. Остальные файлы в архиве.')
+      if (pdf === 'failed') setNotice('PDF не получился, попробуйте скачать ещё раз. Остальные файлы в архиве.')
+    } catch (reason) {
+      setError(requestErrorMessage(reason))
+    } finally {
+      setLoading(false); setActivity('')
+    }
+  }
+
   async function clearAll() {
     if (!(await confirm({ title: 'Очистить параметры и все строки этой сметы? Смета очистится и на сервере.', action: 'Очистить', danger: true }))) return
     setReviewCheck(null); setRemovedRow(null)
-    setParams(emptyParams()); usdRate.reset(); setItems([]); setResult(null); setStep(1); setSourceSnapshot(null); setSelectedForDirectory([]); setDirectoryOpen(false); directorySearch.reset(); localStorage.removeItem(paramsStorageKey); localStorage.removeItem(itemsStorageKey); localStorage.removeItem(storageKey(RESULT_KEY, estimateId)); localStorage.removeItem(storageKey(FILE_KEY, estimateId)); localStorage.removeItem(localUpdatedStorageKey)
+    // Очищенная смета — уже не только что созданная партия: автоподбор цен её не ждёт.
+    takeAutoFit(estimateId)
+    // gloves: undefined — автосохранение отправит null; поле, которого в параметрах просто нет, на сервере осталось бы.
+    setParams((current) => ({ ...emptyParams(), ...(current.gloves && { gloves: undefined }) })); usdRate.reset(); setItems([]); setResult(null); setStep(1); setSourceSnapshot(null); setSelectedForDirectory([]); setDirectoryOpen(false); directorySearch.reset(); localStorage.removeItem(paramsStorageKey); localStorage.removeItem(itemsStorageKey); localStorage.removeItem(storageKey(RESULT_KEY, estimateId)); localStorage.removeItem(storageKey(FILE_KEY, estimateId)); localStorage.removeItem(localUpdatedStorageKey)
     void goodsPhotoStore.remove(estimateId)
   }
 
@@ -422,6 +447,7 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, ensureName, heade
   return <div className={`goods-calculator-embedded ${resultStep ? 'is-result' : step === 2 ? 'is-review' : 'is-import'}`}>
     <div className="goods-page">
       {error && <Toast onClose={() => setError('')}><div className="goods-request-error"><strong>Не удалось выполнить действие</strong><p>{error}</p></div></Toast>}
+      {notice && <Toast tone="info" duration={0} onClose={() => setNotice('')}>{notice}</Toast>}
 
       {step === 1 && <ImportStep
         header={<>{headerSlot}{calculatorStepper}</>}
@@ -483,8 +509,8 @@ export function GoodsCalculator({ estimateId, onEstimateSaved, ensureName, heade
         startAgentBatch={() => void agentBatch.start()}
       />}
 
-      {step === 3 && result && <ResultStep allColumns={allColumns} onAllColumns={setAllColumns} agentOpen={Boolean(agentRowId)} onCloseAgent={() => setAgentRowId(null)} result={result} items={items} loading={loading} activity={activity} storageNotice={storageNotice} header={<>{headerSlot}{calculatorStepper}</>} unsaved={autosave.unsaved} saveDraft={saveDraft} exportExcel={exportExcel} onBackToReview={returnToReview} onPriceChange={changeResultPrice} onPriceBlur={recalculateResultPrice} onItsAll={applyItsToAll} onAntiDumpingChoice={chooseAntiDumping}
-        onChangeCode={(index) => { const id = items[index]?.id; if (id) openDirectoryPicker([id]) }} onAgent={(index) => { const id = items[index]?.id; if (id) setAgentRowId(id) }} onToggleIncluded={setResultIncluded} sir={params} onSirChange={changeSir} previewSir={previewSir} onRestoreInitial={() => { budget.reset(); restoreInitialResult() }} onUndoPrices={() => { budget.reset(); undoLastPriceChange() }} canUndoPrices={Boolean(previousBulkResult)} budget={budget} />}
+      {step === 3 && result && <ResultStep allColumns={allColumns} onAllColumns={setAllColumns} agentOpen={Boolean(agentRowId)} onCloseAgent={() => setAgentRowId(null)} result={result} items={items} loading={loading} activity={activity} storageNotice={storageNotice} header={<>{headerSlot}{calculatorStepper}</>} unsaved={autosave.unsaved} saveDraft={saveDraft} exportExcel={exportExcel} gloves={params.gloves} onGlovesDocuments={downloadGloves} onBackToReview={returnToReview} onPriceChange={changeResultPrice} onPriceBlur={recalculateResultPrice} onItsAll={applyItsToAll} onAntiDumpingChoice={chooseAntiDumping}
+        onChangeCode={(index) => { const id = items[index]?.id; if (id) openDirectoryPicker([id]) }} onAgent={(index) => { const id = items[index]?.id; if (id) setAgentRowId(id) }} onToggleIncluded={setResultIncluded} sir={params} onSirChange={changeSir} previewSir={previewSir} onRestoreInitial={() => { budget.reset(); restoreInitialResult() }} onUndoPrices={() => { budget.reset(); undoLastPriceChange() }} canUndoPrices={Boolean(previousBulkResult)} budget={budget} takeAutoFit={() => takeAutoFit(estimateId)} />}
 
       {directoryOpen && <DirectoryPickerModal
         items={items}

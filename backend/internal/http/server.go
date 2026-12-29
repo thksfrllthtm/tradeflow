@@ -20,6 +20,7 @@ import (
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/decisions"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/directory"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/employees"
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/gloves"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/goods"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/legalacts"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service/marking"
@@ -46,6 +47,7 @@ type Server struct {
 	productDirectory  *directory.ProductDirectoryService
 	goods             *goods.GoodsService
 	goodsEstimates    *goods.GoodsEstimateService
+	gloves            *gloves.Service
 	employees         *employees.EmployeeService
 	pricing           *goods.PricingService
 	ceramics          *ceramics.CeramicsService
@@ -98,6 +100,12 @@ func NewServer(database *repository.Repository, cfg config.Config) *Server {
 	server.agent.SetPhotos(photos)
 	server.goods.SetPhotoStore(photos)
 	server.goodsEstimates.SetPhotoStore(photos)
+	// Без ключа ИИ — именно nil-интерфейс: «Перчатки» работают без подсказок.
+	var glovesModel gloves.Vision
+	if server.agent.ModelConfigured() {
+		glovesModel = glovesVision{server.agent}
+	}
+	server.gloves = gloves.NewService(database, glovesModel)
 	// ОКТРУ выбирает основная модель агента ТН ВЭД (одним коротким запросом, вне дневного лимита агента).
 	// Ключ НКТ у каждой компании свой: заявки партии подаются с ключом её компании.
 	nctClients := map[string]*nct.Client{}
@@ -297,6 +305,14 @@ func (s *Server) Router() *gin.Engine {
 	goods.POST("/parse-xlsx", s.requireNotTranslator, s.parseGoodsXlsx)
 	goods.POST("/calculate", s.requireEstimates, s.calculateGoods)
 	goods.POST("/export", s.requireEstimates, s.exportGoods)
+
+	// Перчатки: разбор файлов поставщика, сверка с файлом вагона, справочник моделей и документы партии.
+	gloveRoutes := router.Group("/api/gloves")
+	gloveRoutes.Use(s.requireUser, s.requireEstimates)
+	gloveRoutes.POST("/parse", s.parseGloves)
+	gloveRoutes.POST("/check", s.checkGloves)
+	gloveRoutes.POST("/models", s.saveGloveModels)
+	gloveRoutes.POST("/documents", s.gloveDocuments)
 
 	// Сверка инвойса с китайской экспортной декларацией (без сохранения): всем вошедшим, кроме бухгалтера.
 	router.POST("/api/export-check", s.requireUser, s.requireExportCheck, s.exportCheck)

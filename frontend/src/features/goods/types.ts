@@ -24,4 +24,4 @@ export type GoodsMapping = {
 }
 
 // Что сейчас ждёт ответа сервера: кнопки показывают «Подождите…» только у своего действия.
-export type CalculatorActivity = '' | 'calculate' | 'save' | 'export'
+export type CalculatorActivity = '' | 'calculate' | 'save' | 'export' | 'documents'

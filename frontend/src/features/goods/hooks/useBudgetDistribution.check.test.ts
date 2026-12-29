@@ -539,3 +539,29 @@ describe('useBudgetDistribution: проверка цен ИИ', () => {
     expect(hook.result.current.notice).toBe('')
   })
 })
+
+describe('useBudgetDistribution: смета изменилась, пока шёл подбор', () => {
+  it('результат сметы заменён во время подбора — цены не применяются, предупреждение', async () => {
+    const apply = vi.fn<(items: GoodsItemInput[]) => void>()
+    let answer = () => undefined as void
+    const asked = new Promise<void>((resolve) => { answer = resolve })
+    suggestPrices.mockImplementation(async (groups) => { await asked; return weights(groups) })
+    checkPrices.mockResolvedValue([])
+    const hook = renderHook(({ result }) => {
+      const [saved, setSaved] = useState<BudgetSaved | undefined>()
+      return useBudgetDistribution({ estimateId: 1, unit: 'шт', result, items: itemsOf(goods), preview, apply, saved, onSave: setSaved })
+    }, { initialProps: { result: resultOf(goods) } })
+    act(() => hook.result.current.setBudget('1000'))
+    let running = Promise.resolve()
+    act(() => { running = hook.result.current.run('ai') })
+    // Сотрудник поправил смету — калькулятор пересчитал её: результат уже другой.
+    hook.rerender({ result: resultOf(goods) })
+    await act(async () => { answer(); await running })
+
+    expect(suggestPrices).toHaveBeenCalledTimes(1)
+    expect(apply).not.toHaveBeenCalled()
+    expect(hook.result.current.warning).toContain('Смета изменилась')
+    expect(hook.result.current.summary).toBeFalsy()
+    expect(hook.result.current.running).toBeNull()
+  })
+})

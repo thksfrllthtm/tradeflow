@@ -26,5 +26,7 @@
 .drop-zone.filled { flex-direction: row; justify-content: flex-start; gap: 12px; text-align: left; line-height: var(--lh-ui); min-height: var(--h-md); padding: 6px 12px; border-width: 1px; border-style: solid; border-color: var(--tf-green-border); background: var(--paper); }
 .drop-zone.filled b { flex: none; font-size: var(--fs-md); white-space: nowrap; }
 .drop-zone-file { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+/* Отрицательные отступы — чтобы кнопка не делала строку выше. */
+.drop-zone-clear { flex: none; margin: -2px -4px -2px 0; }
 .drop-zone.filled:hover, .drop-zone.filled.dragging { border-color: var(--tf-green); }
 @media (max-width: 900px) { .drop-zone-steps { grid-auto-flow: row; } }

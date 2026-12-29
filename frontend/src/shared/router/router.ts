@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 // поэтому прямые ссылки и обновление страницы работают.
 //   /                        — главная: быстрые действия и последние сметы
 //   /estimates/goods[/id]    — сметы товаров (без номера — начальный экран новой сметы)
+//   /gloves                  — перчатки: файлы поставщика → смета и документы партии (кому открыты сметы)
 //   /directory/products      — справочник товаров
 //   /directory/nomenclature  — полная номенклатура ТН ВЭД ЕАЭС (выгрузка TWS.BY)
 //   /directory/trademarks    — ТРОИС: таможенный реестр объектов интеллектуальной собственности КГД
@@ -25,6 +26,7 @@ import { useEffect, useRef, useState } from 'react'
 type Route =
   | { page: 'home' }
   | { page: 'goods'; estimateId: number | null }
+  | { page: 'gloves' }
   | { page: 'products' }
   | { page: 'nomenclature' }
   | { page: 'trademarks' }
@@ -67,6 +69,7 @@ function transfersPath(path: string, { importer, id, status, place, q, page }: T
 export const paths = {
   home: '/',
   goods: (id?: number | null) => id ? `/estimates/goods/${id}` : '/estimates/goods',
+  gloves: '/gloves',
   products: '/directory/products',
   nomenclature: '/directory/nomenclature',
   trademarks: '/directory/trademarks',
@@ -100,6 +103,7 @@ export function parseRoute(pathname: string): Route | null {
   if (path === paths.home) return { page: 'home' }
   const estimate = /^\/estimates\/goods(?:\/(\d+))?$/.exec(path)
   if (estimate) return { page: 'goods', estimateId: estimate[1] ? Number(estimate[1]) : null }
+  if (path === paths.gloves) return { page: 'gloves' }
   if (path === paths.products) return { page: 'products' }
   if (path === paths.nomenclature) return { page: 'nomenclature' }
   if (path === paths.trademarks) return { page: 'trademarks' }

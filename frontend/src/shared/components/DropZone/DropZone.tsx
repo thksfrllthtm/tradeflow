@@ -1,5 +1,6 @@
 import { DragEvent, ReactNode, useState } from 'react'
-import { UploadIcon } from '../icons'
+import { IconButton } from '../Button/Button'
+import { CloseIcon, UploadIcon } from '../icons'
 import './DropZone.css'
 
 type Props = {
@@ -21,11 +22,13 @@ type Props = {
   filled?: ReactNode
   // Подсказка при наведении на свёрнутую зону.
   filledTitle?: string
+  // Есть — у выбранного файла кнопка «Убрать файл».
+  onClear?: () => void
 }
 
 // Зона загрузки файла: щелчок или перетаскивание. Фон — бледная сетка листа Excel, к центру растворяется;
 // при наведении и перетаскивании зеленеет. Тип файла при перетаскивании не проверяется — это делает вызывающий.
-export function DropZone({ accept, onFile, onFiles, multiple, title, hint, steps, disabled, label, compact, filled, filledTitle }: Props) {
+export function DropZone({ accept, onFile, onFiles, multiple, title, hint, steps, disabled, label, compact, filled, filledTitle, onClear }: Props) {
   const [dragging, setDragging] = useState(false)
   const isFilled = filled !== undefined && filled !== null && filled !== false
 
@@ -49,7 +52,9 @@ export function DropZone({ accept, onFile, onFiles, multiple, title, hint, steps
     <input type="file" accept={accept} multiple={multiple} disabled={disabled} aria-label={label}
       onChange={(event) => { const files = event.target.files; take(files); event.target.value = '' }} />
     {isFilled
-      ? <><b>{title}</b><span className="drop-zone-file">{filled}</span></>
+      ? <><b>{title}</b><span className="drop-zone-file">{filled}</span>
+        {/* preventDefault: кнопка внутри label — щелчок не должен открыть выбор файла. */}
+        {onClear && <IconButton size="xs" tone="ghost" className="drop-zone-clear" label="Убрать файл" disabled={disabled} onClick={(event) => { event.preventDefault(); onClear() }}><CloseIcon size={14} /></IconButton>}</>
       : <>
         {/* Подложка 56 с иконкой 24; в компактной зоне — 40 с иконкой 20. */}
         <span className={compact ? 'drop-zone-icon icon-tile lg' : 'drop-zone-icon icon-tile xl'}><UploadIcon size={compact ? 20 : 24} /></span>

@@ -7,6 +7,7 @@ import { NomenclaturePage } from '@/features/directories/nomenclature/Nomenclatu
 import { TrademarksPage } from '@/features/directories/trademarks/TrademarksPage'
 import { ProductDirectoryPage } from '@/features/directories/products/ProductDirectoryPage'
 import { GoodsEstimatesPage } from '@/features/goods/GoodsEstimatesPage'
+import { GlovesPage } from '@/features/gloves/GlovesPage'
 import { EmployeesPage } from '@/features/employees/EmployeesPage'
 import { AgentLogPage } from '@/features/agentLog/AgentLogPage'
 import { UserActionsPage } from '@/features/userActions/UserActionsPage'
@@ -27,7 +28,7 @@ import { NctPage } from '@/features/nct/NctPage'
 import { NctBatchPage } from '@/features/nct/NctBatchPage'
 import { idOf, isOldImporterPath, mayLeave, navigate, parseRoute, paths, usePathname, useRefreshKey, useSearch } from '@/shared/router/router'
 
-const estimatePages: string[] = ['goods']
+const estimatePages: string[] = ['goods', 'gloves']
 const codeBasePages: string[] = ['products', 'decisions']
 // Логисту открыты «Маркировки» (заказы с его строками, только чтение — сервер пускает к ним как к своим и запрещает запись).
 const markingOpen = (user: User) => canMark(user) || onlyShipments(user)
@@ -126,6 +127,7 @@ export function App() {
     case 'trademarks': return <TrademarksPage user={user} onLogout={() => void logout()} />
     case 'products': return <ProductDirectoryPage user={user} onLogout={() => void logout()} />
     case 'goods': return <GoodsEstimatesPage user={user} estimateId={route.estimateId} onLogout={() => void logout()} />
+    case 'gloves': return <GlovesPage user={user} onLogout={() => void logout()} />
     case 'employees': return isAdmin(user) ? <EmployeesPage user={user} onLogout={() => void logout()} /> : null
     case 'agentLog': return isAdmin(user) ? <AgentLogPage user={user} onLogout={() => void logout()} /> : null
     case 'userActions': return isAdmin(user) ? <UserActionsPage user={user} onLogout={() => void logout()} /> : null

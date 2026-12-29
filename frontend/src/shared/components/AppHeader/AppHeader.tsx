@@ -13,7 +13,7 @@ import { xmasOn } from '@/shared/xmas/season'
 import './AppHeader.css'
 
 // home — главная, на неё ведут логотип и пункт «Главная».
-type AppSection = 'home' | 'estimates' | 'products' | 'nomenclature' | 'trademarks' | 'decisions' | 'ceramics' | 'utilFee' | 'exportCheck' | 'employees' | 'agentLog' | 'userActions' | 'documentsBase' | 'dataUpdates' | 'translator' | 'nct' | 'marking' | 'acceptance' | 'importerShipments'
+type AppSection = 'home' | 'estimates' | 'gloves' | 'products' | 'nomenclature' | 'trademarks' | 'decisions' | 'ceramics' | 'utilFee' | 'exportCheck' | 'employees' | 'agentLog' | 'userActions' | 'documentsBase' | 'dataUpdates' | 'translator' | 'nct' | 'marking' | 'acceptance' | 'importerShipments'
 // search — ссылка срабатывает и на той же странице с другой строкой запроса («Приёмка»: ?id=, ?status=).
 type Item = { value: AppSection; label: string; href: string; hint?: string; search?: true }
 type Group = { label: string; items: Item[] }
@@ -118,6 +118,7 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
     <nav className="app-header-nav" aria-label="Разделы">
       {!client && link({ value: 'home', label: 'Главная', href: paths.home })}
       {canEstimate(user) && link({ value: 'estimates', label: 'Сметы', href: paths.goods() })}
+      {canEstimate(user) && link({ value: 'gloves', label: 'Перчатки', href: paths.gloves })}
       {translatorOnTop && link({ value: 'translator', label: 'Переводчик', href: paths.translator() })}
       {markingOnTop && link({ value: 'marking', label: 'Маркировки', href: paths.marking() })}
       {user.role === 'client' && link({ value: 'acceptance', label: 'Приёмка', href: paths.acceptance(), search: true })}

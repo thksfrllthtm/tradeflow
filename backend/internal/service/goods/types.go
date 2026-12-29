@@ -43,6 +43,15 @@ type GoodsCalculationInput struct {
 	// ResultTools — что сотрудник сделал инструментами этапа «Результат»; хранится со сметой,
 	// чтобы после выхода и входа было видно то же самое. Расчёт его не читает.
 	ResultTools *GoodsResultTools `json:"resultTools,omitempty"`
+	Gloves      *GlovesBatch      `json:"gloves,omitempty"`
+}
+
+// GlovesBatch — данные партии перчаток для документов (страница «Перчатки»). Расчёт их не читает.
+type GlovesBatch struct {
+	Number      string            `json:"number"`
+	InvoiceDate string            `json:"invoiceDate"` // ГГГГ-ММ-ДД
+	Wagon       string            `json:"wagon"`
+	Brands      map[string]string `json:"brands,omitempty"` // id строки сметы → марка
 }
 
 // GoodsResultTools — подбор цен под бюджет и сверка по ИТП этапа «Результат».

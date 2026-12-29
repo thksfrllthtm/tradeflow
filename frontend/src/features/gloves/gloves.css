@@ -1,0 +1,17 @@
+/* «Перчатки»: каркас — .directory-page и .dir-table (list-page.css), поля — .drawer-field (drawer.css). Прокручивается страница. */
+.app-shell.gl-shell { height: auto; min-height: 100vh; }
+.gl-files { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
+.gl-files .drop-zone.filled { align-self: start; }
+.gl-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; }
+.gl-warnings { margin: 0; padding-left: 16px; }
+.gl-table-wrap { flex: none; }
+.gl-table tbody tr { cursor: default; }
+.gl-table .gl-photo { width: 64px; }
+.gl-table .gl-photo img { display: block; width: 48px; height: 48px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); object-fit: cover; }
+.gl-table .gl-name { min-width: 320px; }
+.gl-table .gl-name > div { display: flex; align-items: center; gap: 8px; }
+.gl-table .gl-name select { flex: 1 1 auto; min-width: 0; width: 100%; }
+.gl-table .gl-name small { display: block; margin-top: 2px; color: var(--tf-muted); font-size: var(--fs-xs); }
+.gl-table :is(select, input) { margin: 0; }
+.gl-table .gl-brand { width: 160px; }
+.gl-foot { display: flex; justify-content: flex-end; }

@@ -48,6 +48,8 @@ var actionLabels = map[string]string{
 	"DELETE /api/goods-estimates/:id":      "Удаление сметы",
 	"PATCH /api/goods-estimates/:id/draft": "Сохранение сметы",
 
+	"POST /api/gloves/models": "Сохранение моделей в справочник перчаток",
+
 	"POST /api/code-decisions":            "Добавление в базу решений",
 	"POST /api/code-decisions/import":     "Загрузка базы решений",
 	"PATCH /api/code-decisions/:id":       "Изменение решения",
@@ -177,6 +179,9 @@ var notRecorded = map[string]bool{
 	"POST /api/goods/parse-xlsx":           true,
 	"POST /api/goods/calculate":            true,
 	"POST /api/goods/export":               true,
+	"POST /api/gloves/parse":               true,
+	"POST /api/gloves/check":               true,
+	"POST /api/gloves/documents":           true,
 	"POST /api/export-check":               true,
 	"POST /api/ceramics/lookup":            true,
 	"POST /api/ceramics/analyze":           true,

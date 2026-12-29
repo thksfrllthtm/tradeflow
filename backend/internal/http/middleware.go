@@ -62,7 +62,7 @@ var sectionPrefixes = map[string][]string{
 // sectionRoutes — префиксы маршрутов раздела, которые добавляются импортёру, если раздел ему открыт (User.Can); права
 // внутри по-прежнему проверяют requireEstimates и другие (/api/goods — разбор Excel и расчёт смет).
 var sectionRoutes = map[string][]string{
-	repository.SectionEstimates:   {"/api/goods", "/api/goods-estimates", "/api/estimates", "/api/rates"},
+	repository.SectionEstimates:   {"/api/goods", "/api/goods-estimates", "/api/estimates", "/api/rates", "/api/gloves"},
 	repository.SectionUtilFee:     {"/api/util-fee"},
 	repository.SectionCeramics:    {"/api/ceramics", "/api/goods"},
 	repository.SectionExportCheck: {"/api/export-check"},

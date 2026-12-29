@@ -1,5 +1,5 @@
 import { MouseEvent, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { GoodsCalculationResult, GoodsItemInput, SirParams } from '@/shared/types/goods'
+import { GlovesBatch, GoodsCalculationResult, GoodsItemInput, SirParams } from '@/shared/types/goods'
 import { Button } from '@/shared/components/Button/Button'
 import { DownloadIcon, SaveIcon } from '@/shared/components/icons'
 import { useConfirm } from '@/shared/components/ConfirmDialog/ConfirmDialog'
@@ -10,6 +10,7 @@ import { PriceField } from '../../lib/resultPriceActions'
 import { storageFailed } from '../../lib/storageNotice'
 import { CalculatorActivity } from '../../types'
 import { CalculationErrors } from './CalculationErrors'
+import { GlovesDocuments } from './GlovesDocuments'
 import { AntiDumpingInfo, antiDumpingTone } from './AntiDumpingChooser'
 import { ResultMenu } from './ResultMenu'
 import { ResultSummary } from './ResultSummary'
@@ -45,6 +46,9 @@ type Props = {
   unsaved: boolean
   saveDraft: () => void
   exportExcel: () => void
+  // Партия перчаток: есть — рядом с выгрузкой кнопка «Документы партии».
+  gloves?: GlovesBatch
+  onGlovesDocuments?: (gloves: GlovesBatch) => void
   onBackToReview: () => void
   // field — цена единицы или, в режиме «по ИТС», ИТС строки.
   onPriceChange: (index: number, value: string, field: PriceField) => void
@@ -73,6 +77,8 @@ type Props = {
   onUndoPrices: () => void
   canUndoPrices: boolean
   budget: BudgetDistributionState
+  // Подобрать цены сразу после открытия (новая партия перчаток): true — один раз, признак при этом снимается.
+  takeAutoFit?: () => boolean
 }
 
 type Filter = 'all' | 'attention' | 'ai'
@@ -95,6 +101,8 @@ export function ResultStep({
   unsaved,
   saveDraft,
   exportExcel,
+  gloves,
+  onGlovesDocuments,
   onBackToReview,
   onPriceChange,
   onPriceBlur,
@@ -112,6 +120,7 @@ export function ResultStep({
   onUndoPrices,
   canUndoPrices,
   budget,
+  takeAutoFit,
 }: Props) {
   const confirm = useConfirm()
   const [filter, setFilter] = useState<Filter>('all')
@@ -128,6 +137,7 @@ export function ResultStep({
   useEffect(() => { if (panelOpen && selected !== null) closeAgentRef.current?.() }, [panelOpen, selected])
   const [flashRow, setFlashRow] = useState<number | null>(null)
   const [compareOpen, setCompareOpen] = useState(false)
+  const [glovesOpen, setGlovesOpen] = useState(false)
   // Подбор, который запустится, когда пересчёт после «Вернуть цены из файла» закончится.
   const [pendingRun, setPendingRun] = useState<RunMode | null>(null)
   const tableRef = useRef<HTMLTableElement>(null)
@@ -354,18 +364,25 @@ export function ResultStep({
     void budget.run(pendingRun)
   }, [pendingRun, loading, budget])
 
+  // Автоподбор — при тех же условиях, что у кнопки (noPrices — уже и обычный режим, и есть что подбирать). Касса появляется
+  // на рендер позже параметров сметы, поэтому признак снимается только здесь, когда всё готово.
+  const autoFitReady = !loading && noPrices && !hasCodeProblems && !wtoActive(sir) && budgetAmount(budget) !== null
+  useEffect(() => {
+    if (autoFitReady && takeAutoFit?.()) void startRun('ai')
+  }, [autoFitReady])
+
   // Кнопка «Подобрать цены» в баннере — то же, что главная кнопка подбора.
   const pickPrices = () => startRun('ai')
 
   // Перед выгрузкой — предупредить о неполном итоге и невыбранном антидемпинге.
-  async function exportChecked() {
+  async function exportChecked(question: string, run: () => void) {
     const adAsk = rows.filter((row) => !row.item.excluded && antiDumpingTone(row.antiDumpingInfo) === 'ask').length
     const notes = [
       calculatedRows(result) < result.totals.totalCount && `рассчитано ${calculatedRows(result)} из ${result.totals.totalCount} строк — итог неполный`,
       adAsk > 0 && `антидемпинг не выбран: ${adAsk} ${plural(adAsk, 'строка', 'строки', 'строк')}`,
     ].filter(Boolean)
-    if (notes.length > 0 && !(await confirm({ title: `Перед выгрузкой: ${notes.join('; ')}. Выгрузить Excel всё равно?`, action: 'Выгрузить' }))) return
-    exportExcel()
+    if (notes.length > 0 && !(await confirm({ title: `Перед выгрузкой: ${notes.join('; ')}. ${question}`, action: 'Выгрузить' }))) return
+    run()
   }
 
   const failed = storageFailed(storageNotice)
@@ -393,10 +410,14 @@ export function ResultStep({
             ? <span className="rs-save-state save-state unsaved" role="status"><span>Есть несохранённые изменения</span></span>
             : <span className={failed ? 'rs-save-state save-state failed' : 'rs-save-state save-state'} role={failed ? 'alert' : 'status'} title={storageNotice}><span>{storageNotice || 'Изменения сохраняются автоматически'}</span></span>}
           <Button variant="secondary" onClick={saveDraft} disabled={loading} loading={activity === 'save'} loadingText="Сохраняем…" title="Сохранить на сервере сейчас, не дожидаясь автосохранения (Ctrl+S)" icon={<SaveIcon />}>Сохранить</Button>
-          <Button variant={noPrices || notCalculated ? 'secondary' : 'primary'} onClick={exportChecked} disabled={loading || noPrices || notCalculated} loading={activity === 'export'} loadingText="Готовим файл…" title={noPrices || notCalculated ? 'Сначала завершите расчёт' : undefined}
+          <Button variant={noPrices || notCalculated ? 'secondary' : 'primary'} onClick={() => void exportChecked('Выгрузить Excel всё равно?', exportExcel)} disabled={loading || noPrices || notCalculated} loading={activity === 'export'} loadingText="Готовим файл…" title={noPrices || notCalculated ? 'Сначала завершите расчёт' : undefined}
             icon={<DownloadIcon />}>
             Экспорт в Excel
           </Button>
+          {gloves && <Button variant="secondary" onClick={() => void exportChecked('Выгрузить документы всё равно?', () => setGlovesOpen(true))} disabled={loading || noPrices || notCalculated} loading={activity === 'documents'} loadingText="Готовим документы…" title={noPrices || notCalculated ? 'Сначала завершите расчёт' : undefined}
+            icon={<DownloadIcon />}>
+            Документы партии
+          </Button>}
           <ResultMenu loading={loading} allColumns={allColumns} onCompare={() => setCompareOpen(true)} onAllColumns={onAllColumns} />
         </div>
       </>} footer={<SirControls sir={sir} sirRows={sirRows} totalRows={includedRows.length} netKg={includedRows.reduce((sum, item) => sum + (Number(item.netKg) || 0), 0)} disabled={loading} onChange={onSirChange} onItsAll={onItsAll}>
@@ -459,6 +480,7 @@ export function ResultStep({
           />
         </>}
       </div>
+      {glovesOpen && gloves && <GlovesDocuments gloves={gloves} onClose={() => setGlovesOpen(false)} onDownload={(next) => { setGlovesOpen(false); onGlovesDocuments?.(next) }} />}
       {compareOpen && <SirCompareModal result={result} items={items} sir={sir} preview={previewSir} onClose={closeCompare} />}
     </div>
   )

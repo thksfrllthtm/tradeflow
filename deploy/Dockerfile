@@ -23,7 +23,8 @@ FROM migrate/migrate:v4.18.3 AS migrate
 
 # 4. Итоговый образ
 FROM alpine:3.21
-RUN apk add --no-cache su-exec ca-certificates tzdata && addgroup -S app && adduser -S app -G app
+# LibreOffice превращает спецификацию партии перчаток из Word в PDF; шрифты — замена Times New Roman и китайский.
+RUN apk add --no-cache su-exec ca-certificates tzdata libreoffice-writer ttf-liberation font-wqy-zenhei && addgroup -S app && adduser -S app -G app
 WORKDIR /app
 COPY --from=backend /out/server /out/bootstrap-admin /app/
 COPY --from=migrate /usr/local/bin/migrate /usr/local/bin/migrate
