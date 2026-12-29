@@ -93,7 +93,8 @@ export function progressState(rows: BillProgress[]): { status: ShipmentStatus; t
 // Кому уйдут коды и что будет дальше: приёмка клиентом (clientAccepts) или сразу «У клиента». clientAccepts мог устареть (вход
 // клиента отключили после загрузки списка) — оговорка об этом и там, где приёмка ждётся; про «сразу» — один раз, в конце.
 // sure — все покупатели выбраны вместо клиентов заказов: отключённому такому сервер откажет, «сразу у клиента» не будет — без оговорки.
-export function handOverText(rows: BillProgress[], sure = false) {
+// recall — передаёт администратор за отключённого импортёра: ошибочную накладную он отзывает сам (BillPage).
+export function handOverText(rows: BillProgress[], sure = false, recall = false) {
   const names = (accepts: boolean) => [...new Set(rows.flatMap((row) => row.clientName && row.clientAccepts === accepts ? [`«${row.clientName}»`] : []))]
   const accepting = names(true), silent = names(false), nobody = rows.some((row) => !row.clientName)
   const clients = [...new Set([...accepting, ...silent])]
@@ -104,7 +105,7 @@ export function handOverText(rows: BillProgress[], sure = false) {
   ].filter(Boolean).join('. ')
   return [
     clients.length === 1 ? `Клиент — ${clients[0]}.` : clients.length > 1 && `Клиенты — ${clients.join(', ')}: каждому своя накладная.`,
-    accepting.length > 0 && 'Если ошиблись, клиент может отклонить накладную — коды вернутся к вам.',
+    accepting.length > 0 && (recall ? 'Если ошиблись, накладную можно отозвать, пока клиент её не принял.' : 'Если ошиблись, клиент может отклонить накладную — коды вернутся к вам.'),
     accepting.length === 0 ? `${without}: ${atOnce}`
       : without ? `${without}. Если приёмки нет${sure ? '' : ' или вход клиента отключён'}, ${atOnce}`
         : !sure && `Если вход клиента отключён, ${atOnce}`,
@@ -130,6 +131,14 @@ export function stepAction(bill: SteppedBill, step: Move, keys?: Set<string>, im
     },
   }
 }
+
+// Подписи «Приёмки» обращены к импортёру («у вас», «вами»). Администратор, который действует за отключённого импортёра
+// (acting), читает их про импортёра: «у импортёра», «импортёром».
+// ponytail: замена слов в готовой подписи; подписей с обращением станет больше — отдельные тексты для администратора.
+// Только целые слова: «как вам» и «словами» не трогаем.
+const WORD = 'А-Яа-яЁё', word = (text: string) => new RegExp(`(^|[^${WORD}])${text}(?![${WORD}])`, 'g')
+const ACTING: [RegExp, string][] = [[word('к вам'), '$1к импортёру'], [word('([Уу]) вас'), '$1$2 импортёра'], [word('вами'), '$1импортёром']]
+export const forActing = (text: string, acting: boolean) => acting ? ACTING.reduce((out, [from, to]) => out.replace(from, to), text) : text
 
 // Список импортёра «Где товар» (ImporterBills) — как список логиста (cargo… в markingList): места по порядку цепочки, title —
 // подпись сегмента полосы, group — заголовок группы. «Отклонено» — только группа: товара там нет.
@@ -212,8 +221,8 @@ export function billStep(bill: SteppedBill, now: Date): PlaceStep {
   return step(null, bill.note.trim() || 'отклонено', 'error')
 }
 
-// Полоса «Где товар» импортёра (PlaceSegment): count — накладных в группе места, mine — его ход.
-export function billStrip(bills: SteppedBill[], now: Date): PlaceSegment<HeldPlace>[] {
+// Полоса «Где товар» импортёра (PlaceSegment): count — накладных в группе места, mine — его ход; acting — forActing.
+export function billStrip(bills: SteppedBill[], now: Date, acting = false): PlaceSegment<HeldPlace>[] {
   return BILL_PLACES.flatMap(({ place, title }) => {
     if (place === 'rejected') return []
     const held = bills.filter((bill) => billAt(bill)[place] > 0)
@@ -229,12 +238,12 @@ export function billStrip(bills: SteppedBill[], now: Date): PlaceSegment<HeldPla
       waiting: days >= 3 ? `${billsText} · ${plural(count, 'не принята', 'не приняты', 'не приняты')} ${daysText(days)}` : billsText,
       client: `${billsText} ${plural(count, 'передана', 'переданы', 'переданы')} полностью`,
     }[place]
-    return [{ place, title, codes, unit: plural(codes, 'код', 'кода', 'кодов'), count, sub, mine: count > 0 && billTurn(place), tone: days >= 3 ? 'warn' as const : undefined }]
+    return [{ place, title: forActing(title, acting), codes, unit: plural(codes, 'код', 'кода', 'кодов'), count, sub, mine: count > 0 && billTurn(place), tone: days >= 3 ? 'warn' as const : undefined }]
   })
 }
 
-// Строки раскрытой накладной — по порядку её позиций.
-export function billRows(bill: SteppedBill): PlaceRow[] {
+// Строки раскрытой накладной — по порядку её позиций; acting — forActing.
+export function billRows(bill: SteppedBill, acting = false): PlaceRow[] {
   const progress = new Map(progressOf(bill).map((row) => [stockKey(row), row]))
   return bill.items.map((item) => {
     const { status } = itemState(item, bill), row = progress.get(stockKey(item)), decidedAt = item.decidedAt ?? bill.decidedAt
@@ -243,9 +252,9 @@ export function billRows(bill: SteppedBill): PlaceRow[] {
     if (status === 'sent') add('Ждёт приёмки', item.count, bill.createdAt, '', 'warn')
     if (row) {
       const { returned } = row
-      add('У вас, не в обороте', row.accepted, decidedAt, shortText([item]))
-      if (returned) add('Вернул клиент', row.circulated, returned.at, ['у вас, в обороте', returned.note.trim()].filter(Boolean).join(' · '), 'error')
-      else add('У вас, в обороте', row.circulated, row.circulatedSince, row.clientName)
+      add(forActing('У вас, не в обороте', acting), row.accepted, decidedAt, shortText([item]))
+      if (returned) add('Вернул клиент', row.circulated, returned.at, [forActing('у вас, в обороте', acting), returned.note.trim()].filter(Boolean).join(' · '), 'error')
+      else add(forActing('У вас, в обороте', acting), row.circulated, row.circulatedSince, row.clientName)
       add('Ждёт клиента', row.clientWaiting, row.waitingSince, sentTo(row))
       add('У клиента', row.handed, row.handedAt, sentTo(row))
     }
@@ -259,8 +268,8 @@ export function billRows(bill: SteppedBill): PlaceRow[] {
 }
 
 // «Путь накладной» — случившиеся шаги по порядку; «: N» — строк. Отклонила система (импортёра отключали) — без «вами»;
-// отклонённые строки принятой накладной — не приехавшие.
-export function billPath(bill: SteppedBill): PathStep[] {
+// отклонённые строки принятой накладной — не приехавшие; acting — forActing.
+export function billPath(bill: SteppedBill, acting = false): PathStep[] {
   const items = bill.items.map((item) => ({ ...itemState(item, bill), decidedAt: item.decidedAt ?? bill.decidedAt }))
   const waiting = items.filter((item) => item.status === 'sent').length
   const taken = items.filter((item) => item.status === 'accepted'), refused = items.filter((item) => item.status === 'rejected')
@@ -276,5 +285,5 @@ export function billPath(bill: SteppedBill): PathStep[] {
     { count: returned.length, label: `Клиент вернул: ${returned.length}`, at: latest(returned.map((row) => row.returned?.at)), tone: 'error' },
     { count: handed.length, label: `У клиента: ${handed.length}`, at: latest(handed.map((row) => row.handedAt)) },
   ]
-  return steps.filter((step) => step.count > 0).map(({ label, at, tone }) => ({ label, at, tone }))
+  return steps.filter((step) => step.count > 0).map(({ label, at, tone }) => ({ label: forActing(label, acting), at, tone }))
 }

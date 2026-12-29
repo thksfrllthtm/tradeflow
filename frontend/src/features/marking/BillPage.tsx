@@ -10,7 +10,7 @@ import { CirculateDialog } from './CirculateDialog'
 import type { CirculationLine } from './circulation'
 import { ClientShipment, clientShipmentsApi } from './clientShipmentsApi'
 import { HandoverDialog } from './HandoverDialog'
-import { ImporterStep, Move, NEXT_LABELS, NextStep, STAGES, SteppedBill, TURNS, TURN_STAGE, billStages, importerStep, progressState, rowSteps, stageDetails, stepAction, stepCodes, stepItems, stepRows } from './importerBill'
+import { ImporterStep, Move, NEXT_LABELS, NextStep, STAGES, SteppedBill, TURNS, TURN_STAGE, billStages, forActing, importerStep, progressState, rowSteps, stageDetails, stepAction, stepCodes, stepItems, stepRows } from './importerBill'
 import { MissingRow } from './importerShipmentsApi'
 import type { CirculationDetails, HandoverDetails } from './importerStockApi'
 import { Stages, createdText } from './MarkingListPage'
@@ -201,7 +201,7 @@ function BillDecision({ side: { api, importer, importerId }, bill, recallable, b
     {importer && <>
       <CirculateDialog key={`circulate ${dialogKey('circulate')}`} {...stepDialog('circulate')} onSubmit={(details) => void make('circulate', details)} />
       <HandoverDialog key={`handover ${dialogKey('handover')}`} {...stepDialog('handover')} rows={stepRows(bill, 'handover', picked)}
-        seller={bill.importerName ?? ''} sellerBin={bill.importerBin ?? ''} onSubmit={(details) => void make('handover', details)} />
+        seller={bill.importerName ?? ''} sellerBin={bill.importerBin ?? ''} recall={importerId !== undefined} onSubmit={(details) => void make('handover', details)} />
     </>}
     {error && !missingOpen && !opened && <Toast onClose={() => setError('')}>{error}</Toast>}
   </>
@@ -365,7 +365,7 @@ export function BillPage({ bill, kind, back, decision, clientBills, acting, act,
     {children}
     {status === 'rejected' && (why || decision) && <p className="alert mk-bill-note">{[why && `${why}.`, decision && `Коды вернулись ${decision.back}.`].filter(Boolean).join(' ')}</p>}
     {partial && decision && <div className="alert warn mk-bill-note"><div className="alert-body">
-      <div>{given ? 'Непринятые коды' : 'Принятые коды у вас, остальные'} вернулись {decision.back}.</div>
+      <div>{given ? 'Непринятые коды' : forActing('Принятые коды у вас, остальные', decision.importerId !== undefined)} вернулись {decision.back}.</div>
       <div>{absentText(bill)}</div>
     </div></div>}
     <div className="dir-table-wrap mk-table-wrap">

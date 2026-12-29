@@ -23,9 +23,9 @@ const onSubmit = vi.fn()
 beforeEach(() => { vi.resetAllMocks(); vi.mocked(markingApi.clients).mockReturnValue(new Promise(() => {})) })
 afterEach(cleanup)
 
-type State = { open?: boolean; lines?: CirculationLine[]; sellerBin?: string; busy?: boolean; error?: string }
-const dialogOf = (rows: BillProgress[], { open = true, lines = [line()], sellerBin = '', busy = false, error = '' }: State = {}) =>
-  <HandoverDialog open={open} id={7} lines={lines} rows={rows} seller="ТОО Импорт" sellerBin={sellerBin} busy={busy} error={error} onClose={onClose} onSubmit={onSubmit} />
+type State = { open?: boolean; lines?: CirculationLine[]; sellerBin?: string; busy?: boolean; error?: string; recall?: boolean }
+const dialogOf = (rows: BillProgress[], { open = true, lines = [line()], sellerBin = '', busy = false, error = '', recall }: State = {}) =>
+  <HandoverDialog open={open} id={7} lines={lines} rows={rows} seller="ТОО Импорт" sellerBin={sellerBin} recall={recall} busy={busy} error={error} onClose={onClose} onSubmit={onSubmit} />
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement
 const set = (label: string, value: string) => { fireEvent.change(field(label), { target: { value } }) }
 const left = () => screen.getByRole('status').textContent
@@ -56,6 +56,11 @@ describe('HandoverDialog', () => {
     expect([left(), submit().disabled, sample()]).toEqual([READY, false, null])
     fireEvent.click(screen.getByRole('button', { name: 'Передать клиенту · 24 кода' }))
     expect(onSubmit.mock.calls).toEqual([[{ sellerBin: '111111111111', operationType: 'Реализация', paperNumber: '', paperDate: '', buyers: [{ clientId: 5, bin: '987654321098' }] }]])
+  })
+
+  it('recall (администратор за отключённого импортёра) — внизу про отзыв накладной, а не про возврат кодов «к вам»', () => {
+    render(dialogOf([row({ clientBin: '987654321098' })], { sellerBin: '111111111111', recall: true }))
+    expect([left(), submit().disabled]).toEqual(['Клиент — «ИП Сёмин». Если ошиблись, накладную можно отозвать, пока клиент её не принял. Если вход клиента отключён, коды сразу перейдут в «У клиента», отменить это нельзя.', false])
   })
 
   it('пусто — «Осталось заполнить», кнопка недоступна; в поле остаются только цифры; заполнили — уходят точные details с номером и датой документа', async () => {

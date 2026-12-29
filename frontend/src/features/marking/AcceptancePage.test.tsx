@@ -1508,7 +1508,7 @@ describe('Приёмка отключённого импортёра: админ
 
   it('importer остаётся в адресе: выбор места, накладная и возврат в список', async () => {
     const actor = await openAt(HIS, admin)
-    await actor.click(segment('У вас, в обороте'))
+    await actor.click(segment('У импортёра, в обороте'))
     expect([address(), numbers()]).toEqual([`${HIS}&place=handover`, ['27', '24']])
     await actor.click(within(rowOf(27)).getByRole('link', { name: '№ 27' }))
     expect(address()).toBe(`${HIS}&id=27&place=handover`)
@@ -1516,7 +1516,7 @@ describe('Приёмка отключённого импортёра: админ
     expect(within(details()).getByText(text('«ТОО Импорт»'))).toBeTruthy()
 
     await actor.click(screen.getByRole('link', { name: 'Приёмка' }))
-    expect([address(), chosen(), numbers()]).toEqual([`${HIS}&place=handover`, ['У вас, в обороте'], ['27', '24']])
+    expect([address(), chosen(), numbers()]).toEqual([`${HIS}&place=handover`, ['У импортёра, в обороте'], ['27', '24']])
   })
 
   it('накладной нет — «Накладная не найдена», назад — в «Приёмку» того же импортёра', async () => {
@@ -1592,6 +1592,42 @@ describe('Приёмка отключённого импортёра: админ
     expect(address()).toBe(`${LIST}?id=26`)
     expectButtons(['Приехало не всё', 'Отклонить', 'Принять · 180 кодов'])
     expect(billRows.mock.calls).toEqual([[26]])
+  })
+
+  // Одни и те же накладные: администратору подписи — про импортёра, самому импортёру — «у вас», «вами».
+  describe.each([
+    ['администратор', admin, HIS, { to: 'к импортёру', At: 'У импортёра', at: 'у импортёра', by: 'импортёром', wrong: 'накладную можно отозвать, пока клиент её не принял.' }],
+    ['сам импортёр', importer, LIST, { to: 'к вам', At: 'У вас', at: 'у вас', by: 'вами', wrong: 'клиент может отклонить накладную — коды вернутся к вам.' }],
+  ])('подписи: %s', (_, user, base, words) => {
+    const open = (one: ImporterShipment) => { importerShipments.mockResolvedValue([one]); return openAt(`${base}${base === LIST ? '?' : '&'}id=${one.id}`, user) }
+
+    it('полоса «Где товар», путь и строки раскрытых накладных', async () => {
+      importerShipments.mockResolvedValue(placed())
+      const actor = await openAt(base, user)
+      expect(segments().map((one) => one.querySelector('.mkl-place-title')?.textContent))
+        .toEqual([`Едет ${words.to}`, `${words.At}, не в обороте`, `${words.At}, в обороте`, 'Ждёт клиента', 'У клиента'])
+      await actor.click(group('Отклонено'))
+      for (const id of [36, 33, 39]) await actor.click(opener(id))
+      expect([0, 1, 2].map((index) => path(index).map(([label]) => label))).toEqual([
+        [`Принято ${words.by}`, 'Введено в оборот: 1', 'У клиента: 1'], [`Принято ${words.by}`, 'Введено в оборот: 1', 'Клиент вернул: 1'], [`Отклонено ${words.by}: 1`],
+      ])
+      expect([36, 33].map((id) => lineCells(id).map((row) => row[4]))).toEqual([
+        [`${words.At}, не в обороте`, `${words.At}, в обороте: 30 | ИП Сёмин | У клиента: 50 | Ким`], [`Вернул клиент | ${words.at}, в обороте · Брак`],
+      ])
+    })
+
+    it('окно «Передать клиенту» — что делать, если ошиблись', async () => {
+      const actor = await open(inWork(25, [part(1, { circulated: 180 })]))
+      await actor.click(pageButton('Передать клиенту'))
+      fireEvent.change(buyerBin(), { target: { value: '987654321098' } })
+      expect(handover().getByRole('status').textContent)
+        .toBe(`Клиент — «ИП Сёмин». Если ошиблись, ${words.wrong} Если вход клиента отключён, коды сразу перейдут в «У клиента», отменить это нельзя.`)
+    })
+
+    it('накладная принята не вся — у кого принятые коды', async () => {
+      await open(inWork(25, [part(1, { accepted: 60 })], { items: [item(5, 1, 100, { status: 'accepted', missing: 40, note: 'Не приехала' })], codeCount: 100 }))
+      expect(within(details()).getByText(`Принятые коды ${words.at}, остальные вернулись логистике.`)).toBeTruthy()
+    })
   })
 
   // Ждущую накладную клиенту отключённого импортёра отзывает администратор — со страницы накладной логистики, коды которой в ней.

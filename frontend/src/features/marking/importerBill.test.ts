@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { BillPlace, ImporterStep, SteppedBill, billAt, billMatches, billPath, billPlace, billRows, billStep, billStrip, handOverText, importerStep, nextStep, progressState, rowSteps, stepAction, stepCodes, stepItems, stepRows } from './importerBill'
+import { BillPlace, ImporterStep, SteppedBill, billAt, billMatches, billPath, billPlace, billRows, billStep, billStrip, forActing, handOverText, importerStep, nextStep, progressState, rowSteps, stepAction, stepCodes, stepItems, stepRows } from './importerBill'
 import { BillProgress, ReturnedCodes } from './importerShipmentsApi'
 import { CirculationDetails, HandoverDetails, ImporterOperation, importerStockApi } from './importerStockApi'
 import { ShipmentItem } from './shipmentsApi'
@@ -125,6 +125,16 @@ describe('stepAction: запрос; кому уйдут коды', () => {
       .toBe(`Клиент — «ИП Сёмин». ${RECALL} У части строк клиент в заказе не указан, приёмки не будет. Если приёмки нет, ${ONCE}`)
   })
 
+  it.each<[string, BillProgress[], boolean, string]>([
+    ['клиент принимает', [at('ИП Сёмин', true)], false, `Клиент — «ИП Сёмин». Если ошиблись, накладную можно отозвать, пока клиент её не принял. ${OFF}`],
+    ['все покупатели выбраны (sure)', [at('ИП Сёмин', true)], true, 'Клиент — «ИП Сёмин». Если ошиблись, накладную можно отозвать, пока клиент её не принял.'],
+    ['один из двух принять не может', [at('ИП Сёмин', true), at('ТОО Алтын', false, 2)], false,
+      `Клиенты — «ИП Сёмин», «ТОО Алтын»: каждому своя накладная. Если ошиблись, накладную можно отозвать, пока клиент её не принял. У «ТОО Алтын» приёмки не будет. ${NONE}`],
+    ['клиенту нечем принять — отзывать нечего', [at('ИП Сёмин', false)], false, `Клиент — «ИП Сёмин». Приёмки не будет: ${ONCE}`],
+  ])('администратор за отключённого импортёра (recall): %s', (_, progress, sure, text) => {
+    expect(handOverText(stepRows(bill(progress), 'handover'), sure, true)).toBe(text)
+  })
+
   const FOUND: ImporterOperation = { id: 1, kind: 'circulate', codeCount: 60, createdAt: '', items: [] }
   describe.each([['circulate', api.circulate, api.circulateByKey], ['handover', api.handOver, api.handOverByKey]] as const)('ответ потерян: %s', (step, send, byKey) => {
     const fail = (status?: number) => Object.assign(new Error('Сбой'), status ? { status } : {})
@@ -157,6 +167,22 @@ describe('stepAction: запрос; кому уйдут коды', () => {
       await expect(stepAction(bill(rows), step).run()).rejects.toMatchObject({ status })
       expect(byKey).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('forActing: подпись для администратора за отключённого импортёра', () => {
+  it('меняет только целые слова: «как вам», «словами», «у васи» остаются', () => {
+    const text = 'Как вам, своими словами, у васи'
+    expect(forActing(text, true)).toBe(text)
+    expect(forActing('у вас; к вам. Вернули вами', true)).toBe('у импортёра; к импортёру. Вернули импортёром')
+  })
+
+  it.each([
+    ['Едет к вам', 'Едет к импортёру'], ['У вас, в обороте', 'У импортёра, в обороте'], ['Принятые коды у вас, остальные', 'Принятые коды у импортёра, остальные'],
+    ['Принято вами: 2', 'Принято импортёром: 2'], ['У вас и у вас, вами и вами, к вам и к вам', 'У импортёра и у импортёра, импортёром и импортёром, к импортёру и к импортёру'],
+    ['Ждёт клиента', 'Ждёт клиента'], ['', ''],
+  ])('«%s» → «%s»; без acting — как есть', (text, acting) => {
+    expect([forActing(text, true), forActing(text, false)]).toEqual([acting, text])
   })
 })
 
@@ -277,6 +303,16 @@ describe('список импортёра «Где товар»', () => {
       expect(billStrip([], NOW).map((one) => one.title)).toEqual(['Едет к вам', 'У вас, не в обороте', 'У вас, в обороте', 'Ждёт клиента', 'У клиента'])
     })
 
+    it('администратор за отключённого импортёра: места — про импортёра, остальное то же', () => {
+      const bills = [sent(), at.circulate(1), at.handover(1), at.waiting(19), at.client()]
+      const acting = billStrip(bills, NOW, true)
+      expect(acting.map((one) => one.title)).toEqual(['Едет к импортёру', 'У импортёра, не в обороте', 'У импортёра, в обороте', 'Ждёт клиента', 'У клиента'])
+      expect(acting.map(({ place, sub }) => [place, sub])).toEqual([
+        ['take', '1 накладная ждёт приёмки'], ['circulate', '1 накладная · введите в оборот'], ['handover', '1 накладная · передайте клиенту'],
+        ['waiting', '1 накладная · не принята 3 дня'], ['client', '1 накладная передана полностью'],
+      ])
+    })
+
     it.each<[number, string[]]>([
       [1, ['1 накладная ждёт приёмки', '1 накладная · введите в оборот', '1 накладная · передайте клиенту', '1 накладная', '1 накладная передана полностью']],
       [2, ['2 накладные ждут приёмки', '2 накладные · введите в оборот', '2 накладные · передайте клиенту', '2 накладные', '2 накладные переданы полностью']],
@@ -331,6 +367,19 @@ describe('список импортёра «Где товар»', () => {
       expect({ codes, parts, since }).toEqual(expected)
     })
 
+    // Причину пишет клиент: в ней «у вас» — его слова, их не меняем.
+    it.each<[string, SteppedBill, ReturnType<typeof label>[], ReturnType<typeof label>[]]>([
+      ['во всех местах', own([part(1, { accepted: 1, circulated: 2, clientWaiting: 3, handed: 4 })]),
+        [label('У импортёра, не в обороте', 1), label('У импортёра, в обороте', 2, 'ИП Сёмин'), label('Ждёт клиента', 3, 'ИП Сёмин'), label('У клиента', 4, 'ИП Сёмин')],
+        [label('У вас, не в обороте', 1), label('У вас, в обороте', 2, 'ИП Сёмин'), label('Ждёт клиента', 3, 'ИП Сёмин'), label('У клиента', 4, 'ИП Сёмин')]],
+      ['вернул клиент, в причине — «у вас» и «вами»', own([part(1, { circulated: 10, returned: back({ note: 'Брак у вас, вами не проверено' }) })]),
+        [label('Вернул клиент', 10, 'у импортёра, в обороте · Брак у вас, вами не проверено', 'error')], [label('Вернул клиент', 10, 'у вас, в обороте · Брак у вас, вами не проверено', 'error')]],
+      ['вернул без причины', own([part(1, { circulated: 10, returned: back({ note: '' }) })]),
+        [label('Вернул клиент', 10, 'у импортёра, в обороте', 'error')], [label('Вернул клиент', 10, 'у вас, в обороте', 'error')]],
+    ])('администратор за отключённого импортёра и сам импортёр: %s', (_, one, acting, own) => {
+      expect([billRows(one, true)[0].parts, billRows(one)[0].parts]).toEqual([acting, own])
+    })
+
     it('по порядку позиций накладной; коды — своей строки своего заказа', () => {
       const rows = billRows(own([part(1, { accepted: 1 }), { ...part(1, { handed: 2 }), fileId: 6 }, part(3, { circulated: 3 })], { items: [line(3), line(1, { fileId: 6, article: 'B-1', name: 'Кеды', sizes: '40-2' }), line(1)] }))
       expect(rows.map(({ article, name, sizes, codes, parts }) => [article, name, sizes, codes, parts[0].label])).toEqual([
@@ -365,6 +414,15 @@ describe('список импортёра «Где товар»', () => {
       ['отклонила система — признак у строки', own(null, { status: 'rejected', items: [line(1, { status: 'rejected', bySystem: true })] }), [{ label: 'Отклонено: 1', at: on(11), tone: 'error' }]],
     ])('%s', (_, one, steps) => {
       expect(billPath(one)).toEqual(steps)
+    })
+
+    it.each<[string, SteppedBill, string[], string[]]>([
+      ['принята вся', own([part(1, { circulated: 50 })]), ['Принято импортёром', 'Введено в оборот: 1'], ['Принято вами', 'Введено в оборот: 1']],
+      ['принята не вся', own(null, { items: [line(1), gone(2)] }), ['Принято импортёром: 1', 'Не приехало: 1'], ['Принято вами: 1', 'Не приехало: 1']],
+      ['отклонена импортёром', own(null, { status: 'rejected', items: [line(1), line(2)] }), ['Отклонено импортёром: 2'], ['Отклонено вами: 2']],
+      ['отклонила система', own(null, { status: 'rejected', rejectedBySystem: true }), ['Отклонено: 1'], ['Отклонено: 1']],
+    ])('администратор за отключённого импортёра и сам импортёр: %s', (_, one, acting, own) => {
+      expect([billPath(one, true), billPath(one)].map((steps) => steps.map((step) => step.label))).toEqual([acting, own])
     })
   })
 

@@ -26,7 +26,7 @@ export function ImporterBills({ bills, view, onView, importerId }: { bills: (Ste
   const { closed, opened } = view
 
   const now = new Date()
-  const strip = billStrip(bills, now)
+  const strip = billStrip(bills, now, importerId !== undefined)
   const place = usePlace(strip)
   // Место — накладные с кодами в нём (как считает полоса), каждая — в своей группе.
   const visible = bills.filter((bill) => (!place || billAt(bill)[place] > 0) && billMatches(bill, query, bill.clientName))
@@ -79,7 +79,7 @@ export function ImporterBills({ bills, view, onView, importerId }: { bills: (Ste
                     <StepCell step={billStep(bill, now)} />
                   </tr>
                   {open && <tr className="mkl-details"><td colSpan={COLUMNS}>
-                    <PlaceDetails title="Путь накладной" path={billPath(bill)} rows={billRows(bill)} link={<Link href={href} search>Открыть накладную</Link>} label={label} now={now} />
+                    <PlaceDetails title="Путь накладной" path={billPath(bill, importerId !== undefined)} rows={billRows(bill, importerId !== undefined)} link={<Link href={href} search>Открыть накладную</Link>} label={label} now={now} />
                   </td></tr>}
                 </Fragment>
               })}

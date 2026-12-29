@@ -24,6 +24,8 @@ type Props = {
   // Продавец — импортёр; sellerBin — его запомненный ИИН/БИН, нет — пусто.
   seller: string
   sellerBin: string
+  // Передаёт администратор за отключённого импортёра: ошибочную накладную он сможет отозвать (handOverText).
+  recall?: boolean
   // Запрос идёт — закрыть, править и отправить ещё раз нельзя; error — чем он кончился: введённое остаётся.
   busy: boolean
   error: string
@@ -35,7 +37,7 @@ type Props = {
 // заказа или другой из списка: коды уйдут ему, заказ останется за своим клиентом. Запомненные ИИН/БИН подставлены, в
 // состоянии — только правки человека. Пока заполнено не всё, внизу — что осталось, кнопка недоступна; потом — кому уйдут коды и
 // что будет дальше.
-export function HandoverDialog({ open, id, lines, rows, seller, sellerBin, busy, error, onClose, onSubmit }: Props) {
+export function HandoverDialog({ open, id, lines, rows, seller, sellerBin, recall, busy, error, onClose, onSubmit }: Props) {
   const ids = useId()
   const [edits, setEdits] = useState<Partial<Omit<HandoverDetails, 'buyers'>>>({})
   // Выбранный покупатель — по id клиента заказа.
@@ -77,7 +79,7 @@ export function HandoverDialog({ open, id, lines, rows, seller, sellerBin, busy,
   return <Modal title="Передать клиенту" subtitle={`Накладная № ${id} · ${size}`} width={1200} className="mk-circ-modal" onClose={close}
     footer={<>
       {(error || (!clients && loadError)) && <Alert className="mk-circ-error">{error || loadError}</Alert>}
-      <p className={missing.length > 0 ? 'mk-circ-left warn' : 'mk-circ-left'} role="status">{missing.length > 0 ? `Осталось заполнить: ${missing.join(', ')}` : handOverText(pickedRows(rows, buyers), buyers.length > 0 && buyers.every((buyer) => buyer.orderClientId !== undefined))}</p>
+      <p className={missing.length > 0 ? 'mk-circ-left warn' : 'mk-circ-left'} role="status">{missing.length > 0 ? `Осталось заполнить: ${missing.join(', ')}` : handOverText(pickedRows(rows, buyers), buyers.length > 0 && buyers.every((buyer) => buyer.orderClientId !== undefined), recall)}</p>
       {(!details.sellerBin || details.buyers.some(({ bin }) => !bin)) && <Button variant="secondary" icon={<EditIcon />} disabled={busy} onClick={fillSample}>Заполнить для пробы</Button>}
       <Button variant="secondary" icon={<CloseIcon />} disabled={busy} onClick={close}>Отмена</Button>
       <Button icon={<PersonIcon />} loading={busy} disabled={missing.length > 0} onClick={() => { if (date.current?.reportValidity() !== false) onSubmit(details) }}>Передать клиенту <span className="mk-bill-count">· {codesText(codes)}</span></Button>
