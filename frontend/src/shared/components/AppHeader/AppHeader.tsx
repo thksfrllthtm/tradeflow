@@ -30,6 +30,7 @@ const groups: Group[] = [
     { value: 'utilFee', label: 'Утильсбор', href: paths.utilFee, hint: 'Калькулятор утилизационного сбора' },
     { value: 'exportCheck', label: 'Сверка с экспортной декларацией', href: paths.exportCheck, hint: 'Сверка инвойса с экспортной декларацией КНР' },
     { value: 'ceramics', label: 'Керамика', href: paths.ceramics, hint: 'Наименование и цена керамики по марке и фото' },
+    { value: 'gloves', label: 'Перчатки', href: paths.gloves, hint: 'Документы партии перчаток по файлам поставщика' },
     { value: 'translator', label: 'Переводчик', href: paths.translator(), hint: 'Перевод документов Word' },
     { value: 'nct', label: 'Получение NTIN', href: paths.nct(), hint: 'Карточки товаров в Национальном каталоге по инвойсу поставщика и их коды NTIN' },
     { value: 'marking', label: 'Маркировки', href: paths.marking(), hint: 'Excel поставщика → таблица для заказа маркировки на m-ark.asia' },
@@ -45,7 +46,7 @@ const groups: Group[] = [
 
 // Сметы — не для переводчика и бухгалтера; справочник товаров и база решений — не для переводчика;
 // разделы только для администратора.
-const estimateSections: AppSection[] = ['estimates']
+const estimateSections: AppSection[] = ['estimates', 'gloves']
 const codeBaseSections: AppSection[] = ['products', 'decisions']
 const adminSections: AppSection[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates']
 
@@ -118,7 +119,6 @@ export function AppHeader({ user, section, onLogout }: { user: User; section: Ap
     <nav className="app-header-nav" aria-label="Разделы">
       {!client && link({ value: 'home', label: 'Главная', href: paths.home })}
       {canEstimate(user) && link({ value: 'estimates', label: 'Сметы', href: paths.goods() })}
-      {canEstimate(user) && link({ value: 'gloves', label: 'Перчатки', href: paths.gloves })}
       {translatorOnTop && link({ value: 'translator', label: 'Переводчик', href: paths.translator() })}
       {markingOnTop && link({ value: 'marking', label: 'Маркировки', href: paths.marking() })}
       {user.role === 'client' && link({ value: 'acceptance', label: 'Приёмка', href: paths.acceptance(), search: true })}

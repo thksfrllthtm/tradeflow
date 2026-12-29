@@ -127,3 +127,21 @@ describe('AppHeader: импортер', () => {
     expect(screen.queryAllByRole('link', { name: 'Приёмка' }).map((link) => link.getAttribute('href'))).toEqual(role === 'client' ? ['/marking/acceptance'] : [])
   })
 })
+
+describe('AppHeader: перчатки', () => {
+  it('«Перчатки» — пункт «Инструментов», а не ссылка в верхней строке', () => {
+    render(<AppHeader user={user('invoicer')} section="gloves" onLogout={() => {}} />)
+
+    expect(screen.queryByRole('link', { name: 'Перчатки' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Инструменты/ }))
+    expect(screen.getByRole('menuitem', { name: 'Перчатки' }).getAttribute('href')).toBe('/gloves')
+  })
+
+  it.each(['translator', 'accountant'] as const)('%s без доступа к сметам «Перчатки» не видит', (role) => {
+    render(<AppHeader user={user(role)} section="home" onLogout={() => {}} />)
+
+    const tools = screen.queryByRole('button', { name: /Инструменты/ })
+    if (tools) fireEvent.click(tools)
+    expect(screen.queryByText('Перчатки')).toBeNull()
+  })
+})
