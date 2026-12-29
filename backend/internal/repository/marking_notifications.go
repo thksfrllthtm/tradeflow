@@ -76,8 +76,9 @@ func (r *Repository) MarkingImporterOrders(ctx context.Context, userID int64) ([
 }
 
 // MarkingImporterOwnOrders — сколько заказов в работе (есть строка без маркировки и без отказа) импортёр userID создал сам и
-// ведёт без закрепления: за другим импортёром их не закрепить (AssignMarkingFile) — без него их ведёт администратор. Сотрудник
-// сейчас не импортёр (клиент, поставщик; импортёр, которому сменили роль) — 0: его заказы закрепить можно, как любые.
+// ведёт без закрепления: за другим импортёром их не закрепить (AssignMarkingFile) — отключённого заказы передают другому
+// целиком (TransferMarkingFile). Сотрудник сейчас не импортёр (клиент, поставщик; импортёр, которому сменили роль) — 0: его
+// заказы закрепить можно, как любые.
 func (r *Repository) MarkingImporterOwnOrders(ctx context.Context, userID int64) (int64, error) {
 	var count int64
 	err := r.db.WithContext(ctx).Model(&MarkingFile{}).

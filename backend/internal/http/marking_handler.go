@@ -842,8 +842,9 @@ func (s *Server) releaseMarkingFile(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// assignMarkingFile — JSON {"userId": 12}: администратор закрепляет заказ за импортером: 204; не импортер, нет такого
-// сотрудника или заказ импортера — 400, файл ещё обрабатывается — 409.
+// assignMarkingFile — JSON {"userId": 12}: администратор закрепляет заказ за импортером: 204; заказ отключённого
+// импортёра не закрепляется, а передаётся (marking.Assign) — тоже 204. Не импортер, нет такого сотрудника, заказ
+// действующего импортера или заказ отключённого с закреплением — 400, файл ещё обрабатывается — 409.
 func (s *Server) assignMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok || !s.markingParsed(c, id) {

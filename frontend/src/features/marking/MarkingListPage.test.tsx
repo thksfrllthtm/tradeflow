@@ -1453,6 +1453,89 @@ describe('MarkingListPage: закрепление заказов за импор
       expect(importerCell('свободен.xlsx').querySelector('.status-dot')?.textContent).toBe('Свободен')
       expect(within(importerCell('свободен.xlsx')).queryByRole('button', { name: 'Взять в работу' })).toBeNull()
     })
+
+    // Заказ создал импортёр (11, Олег), которого отключили: администратор передаёт заказ другому.
+    describe('собственный заказ отключённого импортёра', () => {
+      const TITLE = 'Передать заказ другому импортёру?'
+      const orphan = summary({ id: 6, name: 'олега.xlsx', createdBy: 11, createdByName: 'Олег', importerId: 11, importerName: 'Олег' })
+      beforeEach(() => {
+        employees.mockResolvedValue([{ ...employee(8, 'Пётр'), company: 'Восток' }, employee(9, 'Иван'), employee(11, 'Олег', 'importer', true)])
+        files.mockResolvedValue([orphan, ...team()])
+      })
+
+      it('выбор есть: стоит отключённый автор, в вариантах — действующие импортёры, «Свободен» нет; у заказа действующего импортёра — текст', async () => {
+        await openList(admin, 'олега.xlsx')
+        await picksShown()
+
+        const select = pick('олега.xlsx') as HTMLSelectElement
+        expect(optionsOf(select)).toEqual(['Восток', 'Иван', 'Олег'])
+        expect(select.value).toBe('11')
+        expect(select.disabled).toBe(false)
+        expect(pick('свой.xlsx')).toBeNull()
+        expect(importerCell('свой.xlsx').textContent).toBe('Пётр')
+      })
+
+      it.each([
+        { option: 'Восток', id: 8, shown: 'компания' },
+        { option: 'Иван', id: 9, shown: 'имя, если компании нет' },
+      ])('выбран другой импортёр — окно с файлом и импортёром ($shown); «Передать заказ» — assignFile и перечитать список', async ({ option, id }) => {
+        const { user } = await openList(admin, 'олега.xlsx')
+        await picksShown()
+
+        await user.selectOptions(pick('олега.xlsx') as HTMLSelectElement, option)
+
+        const dialog = within(await screen.findByRole('dialog', { name: TITLE }))
+        expect(dialog.getByText(`Заказ «олега.xlsx» станет заказом импортёра «${option}»: он сможет править и удалить его и отправлять коды за клиента.`)).toBeTruthy()
+        expect(assignFile).not.toHaveBeenCalled()
+
+        // Сервер передал заказ целиком: он теперь собственный у действующего импортёра.
+        files.mockResolvedValue([{ ...orphan, createdBy: id, importerId: id, importerName: option }, ...team()])
+        await user.click(dialog.getByRole('button', { name: 'Передать заказ' }))
+
+        await vi.waitFor(() => expect(importerCell('олега.xlsx').textContent).toBe(option))
+        expect(assignFile.mock.calls).toEqual([[6, id]])
+        expect(files).toHaveBeenCalledTimes(2)
+        expect(pick('олега.xlsx')).toBeNull()
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(releaseFile).not.toHaveBeenCalled()
+        expect(window.location.pathname).toBe('/marking')
+      })
+
+      it('«Отмена» — запроса нет, в выборе прежний автор', async () => {
+        const { user } = await openList(admin, 'олега.xlsx')
+        await picksShown()
+
+        await user.selectOptions(pick('олега.xlsx') as HTMLSelectElement, 'Иван')
+        await user.click(within(await screen.findByRole('dialog', { name: TITLE })).getByRole('button', { name: 'Отмена' }))
+
+        await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(assignFile).not.toHaveBeenCalled()
+        expect(files).toHaveBeenCalledTimes(1)
+        expect((pick('олега.xlsx') as HTMLSelectElement).value).toBe('11')
+      })
+
+      it('заказ клиента, закреплённый за отключённым импортёром, — как прежде: «Свободен» есть, смена без окна', async () => {
+        files.mockResolvedValue([summary({ id: 7, name: 'клиента.xlsx', createdBy: 3, importerId: 11, importerName: 'Олег' })])
+        const { user } = await openList(admin, 'клиента.xlsx')
+        await picksShown()
+        expect(optionsOf(pick('клиента.xlsx') as HTMLSelectElement)).toEqual(['Свободен', 'Восток', 'Иван', 'Олег'])
+
+        await user.selectOptions(pick('клиента.xlsx') as HTMLSelectElement, 'Иван')
+
+        await vi.waitFor(() => expect(files).toHaveBeenCalledTimes(2))
+        expect(assignFile.mock.calls).toEqual([[7, 9]])
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+
+      it('импортёру выбора нет — просто имя', async () => {
+        const { user } = await openList(petr, 'свой.xlsx')
+        await chooseScope(user, 'Все заказы')
+
+        expect(importerCell('олега.xlsx').textContent).toBe('Олег')
+        expect(within(screen.getByRole('table')).queryByRole('combobox')).toBeNull()
+        expect(employees).not.toHaveBeenCalled()
+      })
+    })
   })
 })
 

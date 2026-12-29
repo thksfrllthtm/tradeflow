@@ -59,6 +59,7 @@ type FileRepository interface {
 	WithdrawMarkingFile(ctx context.Context, id, userID int64) error
 	ReleaseMarkingFile(ctx context.Context, id, userID int64) error
 	AssignMarkingFile(ctx context.Context, id, userID int64) error
+	TransferMarkingFile(ctx context.Context, id, userID int64) error
 	UserByID(ctx context.Context, id int64) (repository.User, error)
 	// Склад клиента и передачи кодов карго (shipments.go).
 	MarkingStock(ctx context.Context, clientID int64) ([]repository.MarkingStockRow, error)
@@ -1823,7 +1824,10 @@ func (s *Service) Release(ctx context.Context, id, userID int64) error {
 }
 
 // Assign — администратор закрепляет заказ за импортером userID в любом состоянии заказа. Сотрудника нет, он не импортер
-// или заказ загрузил импортер — ошибка проверки (userId); нет заказа — repository.ErrNotFound.
+// или заказ загрузил действующий импортер — ошибка проверки (userId); нет заказа — repository.ErrNotFound. Заказ загрузил
+// импортёр, которого отключили, — заказ передаётся: становится собственным заказом импортёра userID
+// (repository.TransferMarkingFile), и тот получает в нём все права автора — правка, удаление, действия с кодами за клиента.
+// Такой заказ с закреплением не передаётся (ошибка проверки): закрепление сначала снимают.
 func (s *Service) Assign(ctx context.Context, id, userID int64) error {
 	user, err := s.files.UserByID(ctx, userID)
 	if errors.Is(err, repository.ErrNotFound) {
@@ -1842,7 +1846,19 @@ func (s *Service) Assign(ctx context.Context, id, userID int64) error {
 	before, known := s.noticeOrder(ctx, id) // до записи: после неё прежнего импортёра уже не узнать
 	err = s.files.AssignMarkingFile(ctx, id, userID)
 	if errors.Is(err, repository.ErrMarkingOwnerImporter) {
-		return &service.ValidationError{Field: "userId", Message: "Свой заказ импортер ведёт сам"}
+		// Заказ импортёра не закрепляют; автора отключили — передают новому целиком.
+		switch err = s.files.TransferMarkingFile(ctx, id, userID); {
+		case errors.Is(err, repository.ErrMarkingOwnerImporter):
+			return &service.ValidationError{Field: "userId", Message: "Свой заказ импортер ведёт сам"}
+		case errors.Is(err, repository.ErrMarkingAssigned):
+			return &service.ValidationError{Field: "userId", Message: "Заказ закреплён за импортёром: сначала снимите закрепление"}
+		case errors.Is(err, repository.ErrMarkingImporterGone):
+			// Получателя отключили или сменили ему роль после проверки выше.
+			return &service.ValidationError{Field: "userId", Message: "Сотрудник отключён или уже не импортёр"}
+		case err == nil && known:
+			s.notify(ctx, 0, toImporter, orderNotice(NoticeOrderAssigned, "Администратор передал вам заказ", before), userID)
+		}
+		return err
 	}
 	if err != nil {
 		return err

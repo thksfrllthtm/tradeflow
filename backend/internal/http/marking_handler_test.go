@@ -259,6 +259,26 @@ func (r *markingRepository) AssignMarkingFile(_ context.Context, id, userID int6
 	return nil
 }
 
+// TransferMarkingFile — как транзакция репозитория: только заказ отключённого импортёра без закрепления и только
+// действующему импортёру; новый автор — userID.
+func (r *markingRepository) TransferMarkingFile(_ context.Context, id, userID int64) error {
+	file, err := r.file(id)
+	if err != nil {
+		return err
+	}
+	if file.CreatedBy == nil || r.role(file.CreatedBy) != repository.RoleImporter || r.users[*file.CreatedBy].DisabledAt == nil {
+		return repository.ErrMarkingOwnerImporter
+	}
+	if file.AssigneeID != nil {
+		return repository.ErrMarkingAssigned
+	}
+	if heir, ok := r.users[userID]; !ok || heir.Role != repository.RoleImporter || heir.DisabledAt != nil {
+		return repository.ErrMarkingImporterGone
+	}
+	file.CreatedBy = &userID
+	return nil
+}
+
 func (r *markingRepository) Setting(_ context.Context, key string) (string, error) {
 	return r.settings[key], nil
 }

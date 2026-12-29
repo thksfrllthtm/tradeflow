@@ -843,6 +843,8 @@ var (
 	ErrMarkingNotAssignee = errors.New("marking file is not assigned to the user")
 	// ErrMarkingOwnerImporter — заказ загрузил импортер (свой заказ он ведёт сам): не закреплён.
 	ErrMarkingOwnerImporter = errors.New("marking file owner is an importer")
+	// ErrMarkingAssigned — заказ закреплён за импортёром, ведёт его он: не передан (TransferMarkingFile).
+	ErrMarkingAssigned = errors.New("marking file is assigned")
 	// ErrMarkingClientFixed — клиента заказа уже не сменить (SetMarkingClient).
 	ErrMarkingClientFixed = errors.New("marking file client cannot be changed")
 )
@@ -924,6 +926,52 @@ func (r *Repository) ReleaseMarkingFile(ctx context.Context, id, userID int64) e
 func (r *Repository) AssignMarkingFile(ctx context.Context, id, userID int64) error {
 	return r.setMarkingAssignee(ctx, id, userID, "created_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = marking_files.created_by AND u.role = ?)",
 		[]any{RoleImporter}, ErrMarkingOwnerImporter)
+}
+
+// TransferMarkingFile — передать импортёру userID заказ, который создал импортёр, теперь отключённый: заказ становится
+// собственным заказом нового импортёра (created_by). Так же заказы переходят наследнику при удалении сотрудника
+// (DeleteUser). updated_at не меняется, как у закрепления: это не правка таблицы. Заказа нет — ErrNotFound; автор —
+// действующий импортёр (свой заказ он ведёт сам), не импортёр или неизвестен — ErrMarkingOwnerImporter; заказ закреплён
+// (ведёт его закреплённый импортёр: сначала закрепление снимают, и тот об этом узнаёт) — ErrMarkingAssigned; userID
+// уже не действующий импортёр — ErrMarkingImporterGone. Во всех случаях ничего не записано. Коды, которые прежний автор
+// уже принял от логистики, остаются на его складе.
+func (r *Repository) TransferMarkingFile(ctx context.Context, id, userID int64) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Заказ, затем users — порядок блокировок DeleteUser и createMarkingShipment. Вторая передача и удаление автора
+		// (его заказы уходят наследнику) ждут этой и видят уже нового автора; автора включили обратно одновременно —
+		// как если бы включили сразу после передачи.
+		var files []struct{ CreatedBy, AssigneeID *int64 }
+		if err := tx.Raw(`SELECT created_by, assignee_id FROM marking_files WHERE id = ? FOR NO KEY UPDATE`, id).Scan(&files).Error; err != nil {
+			return fmt.Errorf("lock marking file: %w", err)
+		}
+		if len(files) == 0 {
+			return ErrNotFound
+		}
+		var owner []int64
+		if err := tx.Raw(`SELECT id FROM users WHERE id = ? AND role = ? AND disabled_at IS NOT NULL`, files[0].CreatedBy, RoleImporter).
+			Scan(&owner).Error; err != nil {
+			return fmt.Errorf("read marking file owner: %w", err)
+		}
+		if len(owner) == 0 {
+			return ErrMarkingOwnerImporter
+		}
+		if files[0].AssigneeID != nil {
+			return ErrMarkingAssigned
+		}
+		// Получатель — ещё действующий импортёр, KEY SHARE до конца транзакции: смена роли или отключение (UpdateUser,
+		// FOR UPDATE на сотрудника) либо закончились раньше — его здесь нет, либо ждут передачи. Автора пускают в заказ
+		// с любой ролью, поэтому проверки сервиса до записи мало: автором стал бы уже не импортёр.
+		var heir []int64
+		if err := tx.Raw(`SELECT id FROM users WHERE id = ? AND role = ? AND disabled_at IS NULL FOR KEY SHARE`, userID, RoleImporter).
+			Scan(&heir).Error; err != nil {
+			return fmt.Errorf("lock marking importer: %w", err)
+		}
+		if len(heir) == 0 {
+			return ErrMarkingImporterGone
+		}
+		// UpdateColumn — без автоматического updated_at GORM.
+		return tx.Model(&MarkingFile{}).Where("id = ?", id).UpdateColumn("created_by", userID).Error
+	})
 }
 
 // SetMarkingClient — клиент заказа clientID (что это действующий клиент, проверяет сервис). Не указанного (или удалённого)

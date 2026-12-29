@@ -185,17 +185,23 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const pick = () => fileInput.current?.click()
 
   // Кто ведёт заказ. Администратору у свободных и принятых импортером заказов — выбор импортера («Свободен» — освободить);
-  // импортеру у свободного — «Взять».
+  // импортеру у свободного — «Взять». Заказ создал импортёр, которого отключили (среди действующих его нет), — тоже выбор:
+  // заказ передаётся новому импортёру целиком, поэтому с подтверждением и без «Свободен». Право — на сервере.
   function importerCell(item: MarkingFileSummary) {
-    if (importers && (item.free || item.importerId !== null && item.importerId !== item.createdBy)) {
+    const gone = importers !== null && item.importerId !== null && item.importerId === item.createdBy && !importers.some((option) => option.id === item.importerId)
+    if (importers && (item.free || gone || item.importerId !== null && item.importerId !== item.createdBy)) {
       // Текущий импортер выключен — всё равно виден в списке.
       const options: Pick<Employee, 'id' | 'name' | 'company'>[] = importers.some((option) => option.id === item.importerId) || item.importerId === null ? importers
         : [...importers, { id: item.importerId, name: item.importerName }]
       return <select className="sm" aria-label={`Импортёр заказа «${item.name}»`} value={item.importerId ?? ''} disabled={pinning !== 0 || item.parsing} onChange={(event) => {
-          const id = Number(event.target.value)
-          void pin(item, () => id ? markingApi.assignFile(item.id, id) : markingApi.releaseFile(item.id))
+          const id = Number(event.target.value), to = options.find((option) => option.id === id)
+          void (async () => {
+            if (gone && !(await ask({ title: 'Передать заказ другому импортёру?', action: 'Передать заказ',
+              text: `Заказ «${item.name}» станет заказом импортёра «${to?.company || to?.name}»: он сможет править и удалить его и отправлять коды за клиента.` }))) return
+            await pin(item, () => id ? markingApi.assignFile(item.id, id) : markingApi.releaseFile(item.id))
+          })()
         }}>
-        <option value="">Свободен</option>
+        {!gone && <option value="">Свободен</option>}
         {options.map((option) => <option key={option.id} value={option.id}>{option.company || option.name}</option>)}
       </select>
     }
