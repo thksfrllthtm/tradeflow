@@ -32,6 +32,22 @@ type noticeMemory struct {
 	bills  repository.MarkingWaitingBills
 	sender func(id, userID int64) // запись того, кто отправил накладную за клиента; nil — не пишется
 	seen   int                    // сколько уже проверил expect
+	lastID int64                  // id последнего записанного: удаление номера не освобождает
+}
+
+// DeleteMarkingNotifications — как в базе: вида kind с накладной billID у всех получателей, и прочитанные.
+func (n *noticeMemory) DeleteMarkingNotifications(_ context.Context, kind string, billID int64) error {
+	var kept []repository.MarkingNotification
+	seen := n.seen
+	for i, item := range n.items {
+		if item.Kind != kind || item.BillID == nil || *item.BillID != billID {
+			kept = append(kept, item)
+		} else if i < n.seen {
+			seen--
+		}
+	}
+	n.items, n.seen = kept, seen
+	return nil
 }
 
 func (n *noticeMemory) MarkingAdmins(context.Context) ([]int64, error) { return n.admins, nil }
@@ -88,7 +104,8 @@ func (n *noticeMemory) CreateMarkingNotifications(_ context.Context, roles []str
 		if user, known := n.users[item.UserID]; n.users != nil && (!known || user.DisabledAt != nil || !slices.Contains(roles, user.Role)) {
 			continue
 		}
-		item.ID, item.CreatedAt = int64(len(n.items)+1), time.Now()
+		n.lastID++
+		item.ID, item.CreatedAt = n.lastID, time.Now()
 		n.items = append(n.items, item)
 	}
 	return nil
@@ -436,6 +453,76 @@ func TestMarkingNoticesRelease(t *testing.T) {
 		t.Errorf("отказ от возвращённого: %d %s", response.Code, response.Body.String())
 	}
 	notices.expect(t, "отказ от возвращённого", released(1, refused, detail, o.returned))
+}
+
+// Законченный заказ (решение по каждой строке) при снятии закрепления — не «свободный»: только владельцу и прежнему импортёру,
+// если снял администратор. Строка без решения или просьба автора без ответа — узнают и остальные импортёры.
+func TestMarkingNoticesReleaseDecided(t *testing.T) {
+	const detail = "заказ.xlsx · Клиент"
+	for _, tc := range []struct {
+		name  string
+		order func(t *testing.T) (*markingRepository, int64)
+		ask   ordStep // просьба владельца до снятия; пусто — нет
+		free  bool
+	}{
+		{"законченный", markedOrder, ordStep{}, false},
+		{"строка без решения", pendingOrder, ordStep{}, true},
+		{"просит добавить строки", markedOrder, ordStep{path: "/rows-request", body: `{"count":2}`,
+			want: []notice{{2, "rows_asked", "Просят добавить строки: 2", detail, 0, 0}}}, true},
+		{"просит изменить строку", markedOrder, ordStep{path: "/rows/5/edit-request",
+			want: []notice{{2, "edit_asked", "Просят изменить строку", detail, 0, 0}}}, true},
+	} {
+		for _, actor := range []int64{2, 5} { // импортёр сам; администратор
+			name := fmt.Sprintf("%s, снял %d", tc.name, actor)
+			repo, id := tc.order(t)
+			notices := ordNotices(repo)
+			ordOwners[0].set(repo, id)
+			if tc.ask.path != "" {
+				ask := tc.ask
+				ask.name, ask.server, ask.method, ask.code = "просьба", notices.on(as(repo, 1, repository.RoleClient)), http.MethodPost, http.StatusOK
+				ask.want = slices.Clone(ask.want)
+				ask.want[0].file = id
+				ordRun(t, name, notices, id, []ordStep{ask})
+			}
+			want := []notice{{1, "order_released", "Импортёр отказался от заказа", "заказ.xlsx", id, 0}}
+			if actor == 5 {
+				want = []notice{{1, "order_released", "Администратор снял импортёра с заказа", "заказ.xlsx", id, 0},
+					{2, "order_unassigned", "Администратор снял с вас заказ", detail, id, 0}}
+			}
+			if tc.free {
+				for _, user := range []int64{3, orderImporter} {
+					want = append(want, notice{user, "order_free", "Свободный заказ на модерации", detail, id, 0})
+				}
+			}
+			server := notices.on(as(repo, actor, repo.users[actor].Role))
+			ordRun(t, name, notices, id, []ordStep{{"снял", server, http.MethodPost, "/release", "", 0, want}})
+			if repo.files[id].AssigneeID != nil {
+				t.Errorf("%s: закрепление осталось", name)
+			}
+		}
+	}
+}
+
+// Накладная логистики, из которой переданы коды (importerBillId), — в списке только у уведомления, где она есть.
+func TestMarkingNotificationImporterBillJSON(t *testing.T) {
+	_, repo := markingServer(repository.RoleImporter)
+	notices := &noticeMemory{items: []repository.MarkingNotification{
+		{ID: 1, UserID: 2, Kind: "client_bill_rejected", BillID: new(int64(9))},
+		{ID: 2, UserID: 2, Kind: "client_bill_accepted", BillID: new(int64(8)), ImporterBillID: 7},
+	}}
+	response := markingGet(notices.on(as(repo, 2, repository.RoleImporter)), noticesPath)
+	var body struct {
+		Items []map[string]any `json:"items"`
+	}
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &body) != nil || len(body.Items) != 2 {
+		t.Fatalf("список: %d %s", response.Code, response.Body.String())
+	}
+	if got := body.Items[0]; got["billId"] != 8.0 || got["importerBillId"] != 7.0 {
+		t.Errorf("с накладной логистики: %v", got)
+	}
+	if value, ok := body.Items[1]["importerBillId"]; ok || body.Items[1]["billId"] != 9.0 {
+		t.Errorf("без накладной логистики: %v, есть %v", body.Items[1], value)
+	}
 }
 
 // Закрепить: новому импортёру — «закрепил», прежнему — «снял» (на неотправленный — без ссылки), владельцу заказа — «закрепил

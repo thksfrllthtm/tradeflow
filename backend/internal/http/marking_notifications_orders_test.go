@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -387,6 +388,91 @@ func TestMarkingOrderNoticesMarksReadyOther(t *testing.T) {
 			{"коды без клиента", server, put, "/stages", `{"rows":[2],"stage":"received"}`, http.StatusOK, nil},
 			client("клиент", orderClient, 0, ordReady(o.own, tc.want...)),
 			client("уже открыты", 1, http.StatusConflict, nil),
+		})
+	}
+}
+
+// ordMore — «готовы маркировки по строкам: rows» заказа id сотрудникам users.
+func ordMore(id int64, rows int, users ...int64) (list []notice) {
+	for _, user := range users {
+		list = append(list, notice{user, "marks_ready", fmt.Sprintf("Готовы маркировки по строкам: %d", rows), "заказ.xlsx", id, 0})
+	}
+	return list
+}
+
+// Импортёр разрешил изменить строку открытого заказа, владелец исправил и отправил её, импортёр снова выдал коды — владелец
+// узнаёт, сколько строк готово. Повторная выдача той же строке — никому.
+func TestMarkingOrderNoticesMoreMarksAfterEdit(t *testing.T) {
+	const post, put = http.MethodPost, http.MethodPut
+	for _, owner := range ordOwners[:2] {
+		repo, id := markedOrder(t)
+		notices := ordNotices(repo)
+		owner.set(repo, id)
+		o := newEditOrder(t, repo, id)
+		notices.on(o.client)
+		notices.on(o.importer)
+		staff := func(kind, title string) []notice { return []notice{{2, kind, title, owner.staff, id, 0}} }
+		ordRun(t, owner.name, notices, id, []ordStep{
+			{"просьба", o.client, post, "/rows/5/edit-request", "", http.StatusOK, staff("edit_asked", "Просят изменить строку")},
+			{"разрешение", o.importer, post, "/rows/5/edit-decision", `{"allow":true}`, http.StatusOK,
+				[]notice{{1, "edit_decided", "Вам разрешили изменить строку", owner.detail, id, 0}}},
+		})
+		if len(rowCodeList(repo, id, 5)) != 0 || repo.files[id].MarksOpenedAt == nil {
+			t.Fatalf("%s: после разрешения коды строки остались или маркировки закрылись", owner.name)
+		}
+		edited := tableBody(t, o.client, id, func(rows map[int]*marking.Row) { setValue(rows[5], "article", "NEW") })
+		ordRun(t, owner.name, notices, id, []ordStep{
+			{"правка", o.client, put, "", edited, http.StatusOK, nil},
+			{"проверка", o.client, post, "/check", "", http.StatusOK, nil},
+			{"отправка", o.client, post, "/submit", "", http.StatusOK, staff("rows_resent", "Исправленные строки снова на модерации")},
+			{"коды снова", o.importer, put, "/stages", `{"rows":[5],"stage":"received"}`, http.StatusOK, ordMore(id, 1, 1)},
+			{"ещё раз", o.importer, put, "/stages", `{"rows":[5],"stage":"received"}`, http.StatusOK, nil},
+		})
+	}
+}
+
+// Коды строкам при открытых маркировках: число — только строки, получившие коды сейчас; узнают владелец и клиент заказа
+// сотрудника, кроме выдавшего. Гонка — никому; сняли все коды (закрылись) и выдали снова — одно «маркировки готовы».
+func TestMarkingOrderNoticesMoreMarks(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		owner, client int64
+		role          string
+		actor         int64
+		want          []int64
+	}{
+		{"клиент", 1, 1, repository.RoleClient, 2, []int64{1}},
+		{"поставщик с клиентом", 1, orderClient, repository.RoleSupplier, 5, []int64{1}},
+		{"модератор с клиентом", 4, orderClient, repository.RoleModerator, 2, []int64{4, orderClient}},
+		{"импортёр с клиентом, выдал сам", 2, orderClient, repository.RoleImporter, 2, []int64{orderClient}},
+		{"импортёр с клиентом, выдал администратор", 2, orderClient, repository.RoleImporter, 5, []int64{2, orderClient}},
+	} {
+		repo, id := markedOrder(t) // 5 и 6 с кодами, 7 отклонена
+		var rows []marking.Row
+		if err := json.Unmarshal(repo.files[id].TableRows, &rows); err != nil {
+			t.Fatal(err)
+		}
+		rows[2].Cells["totalPairs"] = marking.Cell{Value: "1", Status: marking.StatusOK} // чтобы коды можно было выдать и строке 7
+		repo.files[id].TableRows, _ = json.Marshal(rows)
+		notices := ordNotices(repo)
+		ordOwner{user: repository.User{ID: tc.owner, Name: "Владелец", Role: tc.role}, client: tc.client}.set(repo, id)
+		if tc.role == repository.RoleImporter {
+			repo.files[id].AssigneeID = nil
+		}
+		server := notices.on(as(repo, tc.actor, repo.users[tc.actor].Role))
+		stage := func(name, rows, stage string, code int, want []notice) ordStep {
+			return ordStep{name, server, http.MethodPut, "/stages", `{"rows":` + rows + `,"stage":"` + stage + `"}`, code, want}
+		}
+		ordRun(t, tc.name, notices, id, []ordStep{stage("снята одна", "[5]", "", http.StatusOK, nil)})
+		repo.beforeStages = func() { repo.files[id].UpdatedAt = repo.files[id].UpdatedAt.Add(time.Microsecond) }
+		ordRun(t, tc.name, notices, id, []ordStep{stage("гонка", "[5]", "received", http.StatusConflict, nil)})
+		repo.beforeStages = nil
+		ordRun(t, tc.name, notices, id, []ordStep{
+			stage("две новые и одна с кодами", "[5,6,7]", "received", http.StatusOK, ordMore(id, 2, tc.want...)),
+			stage("новых нет", "[5,6,7]", "received", http.StatusOK, nil),
+			stage("сняты все — закрылись", "[5,6,7]", "", http.StatusOK, nil),
+			stage("часть, ещё закрыты", "[5,6]", "received", http.StatusOK, nil),
+			stage("последняя — открылись", "[7]", "received", http.StatusOK, ordReady(id, tc.want...)),
 		})
 	}
 }

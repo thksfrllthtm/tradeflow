@@ -3,8 +3,10 @@ package marking
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 )
@@ -96,4 +98,134 @@ func TestOrderNoticesReadFailure(t *testing.T) {
 			t.Errorf("%s: получили %v, ждали %v", tc.name, users, tc.want)
 		}
 	}
+}
+
+// Коды выданы: маркировки уже были открыты — «готовы по строкам: N» владельцу и клиенту заказа сотрудника, кроме того, кто
+// выдал; открылись этой же записью — только «маркировки готовы»; закрыты и после записи или строк с новыми кодами нет — никому.
+func TestNotifyMoreMarks(t *testing.T) {
+	const first, more = "Маркировки готовы — можно наносить", "Готовы маркировки по строкам: 3"
+	for _, tc := range []struct {
+		name          string
+		role          string // роль владельца
+		owner, client int64
+		actor         int64
+		before, after bool // открыты до записи и после неё
+		rows          int
+		title         string
+		want          []int64
+	}{
+		{"клиент", repository.RoleClient, 1, 1, 2, true, true, 3, more, []int64{1}},
+		{"поставщик: клиенту заказа — нет", repository.RoleSupplier, 1, 9, 2, true, true, 3, more, []int64{1}},
+		{"заказ сотрудника", repository.RoleModerator, 4, 9, 2, true, true, 3, more, []int64{4, 9}},
+		{"заказ сотрудника без клиента", repository.RoleModerator, 4, 0, 2, true, true, 3, more, []int64{4}},
+		{"импортёр в своём заказе", repository.RoleImporter, 2, 9, 2, true, true, 3, more, []int64{9}},
+		{"новых кодов нет", repository.RoleClient, 1, 1, 2, true, true, 0, "", nil},
+		{"открылись этой записью", repository.RoleClient, 1, 1, 2, false, true, 3, first, []int64{1}},
+		{"открылись этой записью, заказ сотрудника", repository.RoleModerator, 4, 9, 2, false, true, 3, first, []int64{4, 9}},
+		{"закрыты и после записи", repository.RoleClient, 1, 1, 2, false, false, 3, "", nil},
+	} {
+		order := repository.MarkingFile{ID: 7, Name: "заказ.xlsx", SentCount: 1, CreatedBy: &tc.owner, CreatedByRole: tc.role}
+		if tc.client != 0 {
+			order.ClientID, order.ClientName = &tc.client, "Клиент заказа"
+		}
+		if tc.before {
+			order.MarksOpenedAt = new(time.Now())
+		}
+		notices := &noticeLog{opened: tc.after}
+		service, ctx := &Service{Notifications: notices}, WithActor(context.Background(), tc.actor)
+		service.notifyMarksReady(ctx, order) // как в SetStages
+		service.notifyMoreMarks(ctx, order, tc.rows)
+		var users []int64
+		for _, item := range notices.items {
+			users = append(users, item.UserID)
+			if item.Kind != "marks_ready" || item.Title != tc.title || item.Detail != "заказ.xlsx" || item.FileID == nil || *item.FileID != 7 || item.BillID != nil {
+				t.Errorf("%s: %+v", tc.name, item)
+			}
+		}
+		if !slices.Equal(users, tc.want) {
+			t.Errorf("%s: получили %v, ждали %v", tc.name, users, tc.want)
+		}
+	}
+	(&Service{}).notifyMoreMarks(context.Background(), repository.MarkingFile{MarksOpenedAt: new(time.Now())}, 1) // выключены — без паники
+}
+
+// Закрепление снято: остальным импортёрам «свободный заказ» — только если заказу ещё нужен импортёр: есть строка без решения
+// или просьба автора без ответа. Владельцу и (снял администратор) прежнему импортёру — всегда.
+func TestReleaseFreeOnlyInWork(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		received, rejected   int // из трёх строк
+		rowsAsked, editAsked int
+		free                 bool
+	}{
+		{"коды у всех строк", 3, 0, 0, 0, false},
+		{"решение по каждой строке", 2, 1, 0, 0, false},
+		{"отказ всем строкам", 0, 3, 0, 0, false},
+		{"строка без решения", 1, 1, 0, 0, true},
+		{"решений нет", 0, 0, 0, 0, true},
+		{"просят добавить строки", 2, 1, 2, 0, true},
+		{"просят изменить строку", 2, 1, 0, 1, true},
+	} {
+		for _, by := range []struct {
+			name  string
+			user  int64
+			actor int64
+			kinds []string // без order_free
+		}{
+			{"администратор", repository.AllUsers, 5, []string{"order_unassigned 2", "order_released 1"}},
+			{"сам импортёр", 2, 2, []string{"order_released 1"}},
+		} {
+			files, notices := &releaseFiles{}, &noticeLog{}
+			files.file = repository.MarkingFile{ID: 7, Name: "заказ.xlsx", SentCount: 3, RowCount: 3, ReceivedCount: tc.received, RejectedCount: tc.rejected,
+				RowsAsked: tc.rowsAsked, EditAskedCount: tc.editAsked, CreatedBy: new(int64(1)), CreatedByRole: repository.RoleClient, AssigneeID: new(int64(2))}
+			if err := (&Service{files: files, Notifications: notices}).Release(WithActor(context.Background(), by.actor), 7, by.user); err != nil {
+				t.Fatalf("%s, %s: %v", tc.name, by.name, err)
+			}
+			want := slices.Clone(by.kinds)
+			if tc.free {
+				want = append(want, "order_free 3") // импортёры releaseFiles — 2 и 3
+			}
+			var got []string
+			for _, item := range notices.items {
+				got = append(got, fmt.Sprint(item.Kind, " ", item.UserID))
+			}
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("%s, %s: %v, ждали %v", tc.name, by.name, got, want)
+			}
+		}
+	}
+}
+
+// Склад импортёра 2 забыт: его уведомления importer_stock удалены у всех, и прочитанные; о другом импортёре, других видов с тем
+// же номером и без номера — на месте. Запрос оборван — удаление идёт с живым контекстом; сбой и выключенные уведомления — без
+// паники.
+func TestForgetImporterStock(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	own, other := new(int64(2)), new(int64(3))
+	items := []repository.MarkingNotification{
+		{ID: 1, UserID: 5, Kind: "importer_stock", BillID: own},
+		{ID: 2, UserID: 6, Kind: "importer_stock", BillID: own, ReadAt: new(time.Now())},
+		{ID: 3, UserID: 5, Kind: "importer_stock", BillID: other},
+		{ID: 4, UserID: 5, Kind: "cargo_bill_accepted", BillID: own},
+		{ID: 5, UserID: 5, Kind: "importer_gone"},
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want []int64
+	}{{"удалены", nil, []int64{3, 4, 5}}, {"сбой", errors.New("БД недоступна"), []int64{1, 2, 3, 4, 5}}} {
+		notices := &noticeLog{items: slices.Clone(items), err: tc.err}
+		(&Service{Notifications: notices}).ForgetImporterStock(ctx, 2)
+		var left []int64
+		for _, item := range notices.items {
+			left = append(left, item.ID)
+		}
+		if !slices.Equal(left, tc.want) || notices.ctxErr != nil {
+			t.Errorf("%s: остались %v (контекст %v), ждали %v", tc.name, left, notices.ctxErr, tc.want)
+		}
+	}
+	(&Service{}).ForgetImporterStock(ctx, 2)
 }

@@ -67,6 +67,12 @@ func (s *Server) updateEmployee(c *gin.Context) {
 	if leavesOrders(update, employee) {
 		s.marking.NotifyImporterGone(c.Request.Context(), employee.ID, employee.Name, employee.Disabled)
 	}
+	// Включили обратно или сменили роль: склад он ведёт сам (или он уже не импортёр) — уведомления о его складе не нужны.
+	// ponytail: решает по ответу своей правки, а не по базе — если второй администратор в тот же миг снова отключит импортёра,
+	// его свежее уведомление сотрётся; понадобится — перенести условие в сам DELETE (NOT EXISTS отключённый импортёр).
+	if (update.Disabled != nil || update.Role != nil) && !(employee.Role == repository.RoleImporter && employee.Disabled) {
+		s.marking.ForgetImporterStock(c.Request.Context(), employee.ID)
+	}
 	c.JSON(http.StatusOK, gin.H{"item": employee})
 }
 
@@ -93,6 +99,7 @@ func (s *Server) deleteEmployee(c *gin.Context) {
 	if !handleEmployeeError(c, err) {
 		return
 	}
+	s.marking.ForgetImporterStock(c.Request.Context(), id) // удалённого импортёра не открыть: уведомления о его складе не нужны
 	c.JSON(http.StatusOK, gin.H{"movedEstimates": moved})
 }
 

@@ -1,8 +1,8 @@
 import { request } from './client'
 
 // Уведомление раздела «Маркировки»: title и detail — готовый текст с сервера, kind — вид события (куда ведёт щелчок),
-// readAt: null — не прочитано.
-export type AppNotification = { id: number; kind: string; title: string; detail: string; fileId: number | null; billId: number | null; createdAt: string; readAt: string | null }
+// readAt: null — не прочитано. importerBillId — у ответа клиента импортёру: накладная логистики, из которой переданы коды.
+export type AppNotification = { id: number; kind: string; title: string; detail: string; fileId: number | null; billId: number | null; importerBillId?: number; createdAt: string; readAt: string | null }
 
 // Уведомлений в одной странице ответа; пришло столько — есть более старые.
 export const NOTIFICATIONS_PAGE = 30

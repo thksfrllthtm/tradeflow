@@ -91,6 +91,16 @@ func (r *noticeLog) MarkingNotificationsUnread(context.Context, int64) (int, err
 
 func (r *noticeLog) ReadMarkingNotifications(context.Context, int64, []int64) error { return r.err }
 
+func (r *noticeLog) DeleteMarkingNotifications(ctx context.Context, kind string, billID int64) error {
+	r.ctxErr = ctx.Err()
+	if r.err == nil {
+		r.items = slices.DeleteFunc(r.items, func(n repository.MarkingNotification) bool {
+			return n.Kind == kind && n.BillID != nil && *n.BillID == billID
+		})
+	}
+	return r.err
+}
+
 // Получатели notify: без нулевых id, повторов и самого автора действия — названного явно или запомненного в запросе
 // (WithActor); некому — запроса к БД нет; остальные поля — как в событии; роли получателей уходят в запись как заданы.
 func TestNotifyRecipients(t *testing.T) {
@@ -240,7 +250,7 @@ func TestNotificationsDoNotBreakAction(t *testing.T) {
 		{"действие не удалось", releaseFiles{releaseErr: repository.ErrNotFound}, nil, repository.ErrNotFound, nil},
 	} {
 		files, notices := tc.files, &noticeLog{err: tc.write}
-		files.file = repository.MarkingFile{ID: 7, Name: "заказ.xlsx", SentCount: 1, CreatedBy: new(int64(1)), CreatedByRole: repository.RoleClient, AssigneeID: new(int64(2))}
+		files.file = repository.MarkingFile{ID: 7, Name: "заказ.xlsx", RowCount: 1, SentCount: 1, CreatedBy: new(int64(1)), CreatedByRole: repository.RoleClient, AssigneeID: new(int64(2))}
 		err := (&Service{files: &files, Notifications: notices}).Release(context.Background(), 7, repository.AllUsers)
 		var kinds []string
 		for _, item := range notices.items {

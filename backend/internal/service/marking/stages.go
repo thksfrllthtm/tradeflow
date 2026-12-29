@@ -128,6 +128,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 	var boxless []int // индексы строк table, получающих коды без номера коробки
 	issued := map[string]bool{}
 	rejected := 0 // строк, отклонённых сейчас: у отклонённых раньше сменилась только причина
+	given := 0    // строк, получивших коды сейчас
 	for _, i := range targets {
 		row := &table[i]
 		if stage != StageReceived {
@@ -176,6 +177,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		}
 		removed = append(removed, row.SourceRow)
 		row.Stage, row.StageNote, row.Marks, row.Applied = StageReceived, "", n, false
+		given++
 		row.Edit, row.EditNote = "", ""
 		if row.BoxNo == 0 {
 			boxless = append(boxless, i)
@@ -214,6 +216,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		s.notifyOwner(ctx, n, file)
 	}
 	s.notifyMarksReady(ctx, file)
+	s.notifyMoreMarks(ctx, file, given)
 	return s.File(ctx, id)
 }
 

@@ -251,6 +251,24 @@ describe('NotificationsBell: щелчок по уведомлению', () => {
     expect(window.location.pathname + window.location.search).toBe(url)
   })
 
+  // importerBillId — накладная логистики, из которой импортёр передал коды; нужна только ответу клиента без заказа.
+  it.each([
+    ['client_bill_accepted', null, 7, 19420, '/marking/importer-shipments?id=19420'],
+    ['client_bill_rejected', null, 7, 19420, '/marking/importer-shipments?id=19420'],
+    ['client_bill_accepted', null, 7, 0, '/marking/importer-shipments'],
+    ['client_bill_rejected', null, 7, 0, '/marking/importer-shipments'],
+    ['client_bill_accepted', 12, 7, 19420, '/marking/12'],
+    ['client_bill_rejected', 12, 7, 19420, '/marking/12'],
+    ['importer_stock', null, 9, 19420, '/marking/importer-shipments?importer=9'],
+    ['importer_bill', null, 7, 19420, '/marking/importer-shipments?id=7'],
+    ['cargo_bill_sent', null, 7, 19420, '/marking/acceptance?id=7'],
+  ])('%s (заказ %s, накладная %s, накладная логистики %i) ведёт на %s', async (kind, fileId, billId, importerBillId, url) => {
+    await showOpen({ items: [note({ kind, fileId, billId, importerBillId })], unread: 1 })
+    expect(links()[0].getAttribute('href')).toBe(url)
+    fireEvent.click(item(/Новый заказ/))
+    expect(window.location.pathname + window.location.search).toBe(url)
+  })
+
   it('уведомление ведёт на уже открытый адрес — страница всё равно открывается заново (данные на ней прежние)', async () => {
     window.history.replaceState(null, '', '/marking/12')
     await showOpen({ items: [note({ kind: 'edit_asked', fileId: 12 })], unread: 1 })

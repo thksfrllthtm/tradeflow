@@ -72,9 +72,9 @@ const acceptanceKinds = ['client_bill_sent', 'client_bill_recalled', 'cargo_bill
 // логистики; накладная клиенту от импортёра и логисту от клиента — в «Приёмку» получателя (накладной уже нет — в её список);
 // коды отключённого импортёра (администратору; billId — id импортёра) — в «Приёмку» этого импортёра;
 // остальное, в том числе решение по своей накладной, — в заказ (нет его — в список заказов).
-function noteHref({ kind, fileId, billId }: AppNotification) {
+function noteHref({ kind, fileId, billId, importerBillId }: AppNotification) {
   if (kind === 'importer_bill' || kind === 'importer_bill_recalled') return paths.importerShipments({ id: billId ?? undefined })
-  if ((kind === 'client_bill_accepted' || kind === 'client_bill_rejected') && !fileId) return paths.importerShipments()
+  if ((kind === 'client_bill_accepted' || kind === 'client_bill_rejected') && !fileId) return paths.importerShipments({ id: importerBillId || undefined })
   if (acceptanceKinds.includes(kind)) return paths.acceptance({ id: billId ?? undefined })
   if (kind === 'importer_stock' && billId) return paths.importerShipments({ importer: billId })
   return paths.marking(fileId)

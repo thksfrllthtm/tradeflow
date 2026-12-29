@@ -29,6 +29,7 @@ type NotificationRepository interface {
 	MarkingNotifications(ctx context.Context, userID, before int64, limit int) ([]repository.MarkingNotification, error)
 	MarkingNotificationsUnread(ctx context.Context, userID int64) (int, error)
 	ReadMarkingNotifications(ctx context.Context, userID int64, ids []int64) error
+	DeleteMarkingNotifications(ctx context.Context, kind string, billID int64) error
 }
 
 // Коды событий (MarkingNotification.Kind): по ним сайт решает, куда ведёт ссылка.
@@ -341,7 +342,8 @@ func (s *Service) notifyImporters(ctx context.Context, except int64, n repositor
 }
 
 // notifyReleased — с заказа before (каким он был до записи) снято закрепление: прежний импортёр узнаёт, если снял
-// администратор (byAdmin), остальные — что заказ свободен. Закрепления и не было — ничего не случилось.
+// администратор (byAdmin), остальные — что заказ свободен, если ему ещё нужен импортёр (orderInWork): в заказе, где решение
+// есть по каждой строке, модерировать нечего. Закрепления и не было — ничего не случилось.
 func (s *Service) notifyReleased(ctx context.Context, before repository.MarkingFile, byAdmin bool) {
 	previous := idOrZero(before.AssigneeID)
 	if previous == 0 {
@@ -351,9 +353,15 @@ func (s *Service) notifyReleased(ctx context.Context, before repository.MarkingF
 		s.notify(ctx, 0, toImporter, unassignedNotice(before), previous)
 	}
 	before.AssigneeID = nil
-	if _, free := orderImporter(before); free {
+	if _, free := orderImporter(before); free && orderInWork(before) {
 		s.notifyFree(ctx, previous, before)
 	}
+}
+
+// orderInWork — заказу file ещё нужен импортёр: есть строка без маркировки и без отказа либо просьба автора без ответа.
+// То же условие, что у заказов без импортёра (repository.MarkingImporterOrders).
+func orderInWork(file repository.MarkingFile) bool {
+	return file.ReceivedCount+file.RejectedCount < file.RowCount || file.RowsAsked > 0 || file.EditAskedCount > 0
 }
 
 // notifyAssigned — администратор закрепил заказ before (каким он был до записи) за импортёром userID: узнают он и прежний

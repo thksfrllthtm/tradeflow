@@ -404,6 +404,111 @@ func TestJoinMarkingNotification(t *testing.T) {
 	}
 }
 
+// ImporterBillID в списке — накладная логистики, из которой импортёр передал коды: только у ответа клиента (принял, отклонил) и
+// только если операция передачи её несёт. Другой вид с тем же номером, передача без номера, накладной клиенту нет или её
+// отозвали, номера нет — 0. Записать уведомление с заполненным ImporterBillID можно: столбца нет, значение не сохраняется.
+func TestMarkingNotificationImporterBill(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	client, cargo, importer := f.user("client", "", RoleClient).ID, f.user("cargo", "", RoleCargo).ID, f.user("importer", "", RoleImporter).ID
+	o := f.order(client, true, map[int]int{5: 4})
+	f.setClient(o.ID, client)
+	must(repo.AcceptMarkingShipment(ctx, f.ship(client, cargo, item(o.ID, 5, 4)), cargo))
+	arrived := f.shipImporter(cargo, importer, item(o.ID, 5, 4))
+	must(repo.AcceptMarkingImporterShipment(ctx, arrived, importer, 0, nil, ""))
+	f.operate(importer, MarkingOperationCirculate, item(o.ID, 5, 4))
+	handOver := func(shipment int64) int64 { // накладная клиенту на один код; shipment 0 — «из всех принятых»
+		t.Helper()
+		operation, err := repo.CreateMarkingImporterOperation(ctx, importer, MarkingOperationHandover, shipment, "", []MarkingShipmentItem{item(o.ID, 5, 1)}, nil, nil)
+		must(err)
+		return f.clientShipments(operation)[0].ID
+	}
+	from, whole, recalled := handOver(arrived), handOver(0), handOver(arrived)
+	must(repo.RecallMarkingClientShipment(ctx, recalled, importer))
+
+	for _, tc := range []struct {
+		name, kind string
+		bill       *int64
+		want       int64
+	}{
+		{"принял", "client_bill_accepted", &from, arrived},
+		{"отклонил", "client_bill_rejected", &from, arrived},
+		{"другой вид", "importer_bill", &from, 0},
+		{"склад импортёра", "importer_stock", &from, 0},
+		{"из всех принятых", "client_bill_accepted", &whole, 0},
+		{"накладную отозвали", "client_bill_rejected", &recalled, 0},
+		{"накладной не было", "client_bill_accepted", new(int64(1) << 60), 0},
+		{"без накладной", "client_bill_accepted", nil, 0},
+	} {
+		must(repo.CreateMarkingNotifications(ctx, []string{RoleImporter},
+			[]MarkingNotification{{UserID: importer, Kind: tc.kind, Title: tc.name, BillID: tc.bill, ImporterBillID: 555}}))
+		got := f.notices(importer)[0]
+		if got.Title != tc.name || got.Kind != tc.kind || got.ImporterBillID != tc.want || (got.BillID == nil) != (tc.bill == nil) || got.BillID != nil && *got.BillID != *tc.bill {
+			t.Errorf("%s: %+v, ждали накладную логистики %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Удаление по виду и накладной: у всех получателей, и прочитанные; другая накладная, другой вид и без накладной — на месте.
+// Удалять нечего — не ошибка.
+func TestDeleteMarkingNotifications(t *testing.T) {
+	f := newShipmentsFixture(t)
+	first, second := f.user("first", "", RoleAdmin).ID, f.user("second", "", RoleAdmin).ID
+	bill, other := f.user("importer", "", RoleImporter).ID, f.user("importer2", "", RoleImporter).ID
+	const kind = "importer_stock"
+	var batch []MarkingNotification
+	for _, user := range []int64{first, second} {
+		batch = append(batch, MarkingNotification{UserID: user, Kind: kind, Title: "лишнее", BillID: &bill},
+			MarkingNotification{UserID: user, Kind: kind, Title: "лишнее ещё", BillID: &bill},
+			MarkingNotification{UserID: user, Kind: kind, Title: "другой импортёр", BillID: &other},
+			MarkingNotification{UserID: user, Kind: "cargo_bill_accepted", Title: "другой вид", BillID: &bill},
+			MarkingNotification{UserID: user, Kind: kind, Title: "без накладной"})
+	}
+	if err := f.repo.CreateMarkingNotifications(f.ctx, []string{RoleAdmin}, batch); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.repo.ReadMarkingNotifications(f.ctx, second, nil); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, want ...string) {
+		t.Helper()
+		for _, user := range []int64{first, second} {
+			var titles []string
+			for _, item := range f.notices(user) {
+				titles = append(titles, item.Title)
+			}
+			if !slices.Equal(titles, want) {
+				t.Errorf("%s, получатель %d: %q, ждали %q", name, user, titles, want)
+			}
+		}
+	}
+	all := []string{"без накладной", "другой вид", "другой импортёр", "лишнее ещё", "лишнее"}
+	check("до удаления", all...)
+	for _, tc := range []struct {
+		name, kind string
+		bill       int64
+		want       []string
+	}{
+		{"такого вида нет", "importer_bill", bill, all},
+		{"такой накладной нет", kind, 1 << 60, all},
+		{"удалены", kind, bill, all[:3]},
+		{"второй раз", kind, bill, all[:3]},
+	} {
+		if err := f.repo.DeleteMarkingNotifications(f.ctx, tc.kind, tc.bill); err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		check(tc.name, tc.want...)
+	}
+	f.unread("непрочитанные", first, 3)
+	f.unread("прочитанные", second, 0)
+}
+
 // Каскад: удалили заказ — нет его уведомлений ни у кого, остальные на месте; удалили получателя — нет его уведомлений, у других
 // — на месте.
 func TestMarkingNotificationsCascade(t *testing.T) {

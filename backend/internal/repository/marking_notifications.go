@@ -19,7 +19,17 @@ type MarkingNotification struct {
 	BillID    *int64     `json:"billId"`
 	CreatedAt time.Time  `json:"createdAt" gorm:"default:now()"`
 	ReadAt    *time.Time `json:"readAt"`
+	// ImporterBillID — только в списке (MarkingNotifications): накладная логистики, из которой импортёр передал коды
+	// накладной клиенту BillID, — по ней сайт ведёт с ответа клиента прямо в накладную «Приёмки». 0 — у других видов, у
+	// передачи «из всех принятых» и если накладной клиенту уже нет.
+	ImporterBillID int64 `json:"importerBillId,omitempty" gorm:"->;-:migration"`
 }
+
+// noticeImporterBill — ImporterBillID. Виды — ответ клиента импортёру (service/marking: NoticeClientBillAccepted и
+// NoticeClientBillRejected); номер накладной логистики записан в операции передачи, как у MarkingClientShipment.
+const noticeImporterBill = `CASE WHEN marking_notifications.kind IN ('client_bill_accepted', 'client_bill_rejected') THEN COALESCE((
+	SELECT (o.items->0->>'importerShipmentId')::bigint FROM marking_client_shipments s JOIN marking_importer_operations o ON o.id = s.operation_id
+	WHERE s.id = marking_notifications.bill_id), 0) ELSE 0 END`
 
 // CreateMarkingNotifications — записать те уведомления items, получатель которых сейчас действующий сотрудник с одной из
 // ролей roles; остальные молча пропускаются, записывать нечего — ничего. Закрепление и накладная остаются за человеком и после
@@ -135,8 +145,14 @@ func (r *Repository) MarkingNotifications(ctx context.Context, userID, before in
 	if before > 0 {
 		query = query.Where("id < ?", before)
 	}
-	err := query.Order("id DESC").Limit(limit).Find(&items).Error
+	err := query.Select("marking_notifications.*, " + noticeImporterBill + " AS importer_bill_id").Order("id DESC").Limit(limit).Find(&items).Error
 	return items, err
+}
+
+// DeleteMarkingNotifications — удалить уведомления вида kind с накладной billID у всех получателей, и прочитанные: то, на что
+// они вели, больше не открыть. Нет таких — ничего.
+func (r *Repository) DeleteMarkingNotifications(ctx context.Context, kind string, billID int64) error {
+	return r.db.WithContext(ctx).Where("kind = ? AND bill_id = ?", kind, billID).Delete(&MarkingNotification{}).Error
 }
 
 // MarkingNotificationsUnread — сколько у сотрудника userID непрочитанных уведомлений.

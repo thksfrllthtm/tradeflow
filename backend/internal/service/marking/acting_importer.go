@@ -73,6 +73,20 @@ func (s *Service) notifyStockReturned(ctx context.Context, shipment repository.M
 	}
 }
 
+// ForgetImporterStock — импортёр importerID больше не отключённый импортёр (включён обратно, сменил роль или удалён): его
+// склад администратор уже не ведёт (ActingImporter), и уведомления о складе вели бы на отказ — они удаляются, и прочитанные.
+// Сбой — в журнал: правка сотрудника уже сделана.
+func (s *Service) ForgetImporterStock(ctx context.Context, importerID int64) {
+	if s.Notifications == nil {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+	defer cancel()
+	if err := s.Notifications.DeleteMarkingNotifications(writeCtx, NoticeImporterStock, importerID); err != nil {
+		log.Printf("marking notification %s: notices of %d not deleted: %v", NoticeImporterStock, importerID, err)
+	}
+}
+
 // notifyImporterStock — уведомление о складе отключённого импортёра importerID всем действующим администраторам, и тому, кто
 // действует: это не эхо его действия, а дело, которое после него осталось.
 //

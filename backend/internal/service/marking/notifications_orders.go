@@ -6,6 +6,7 @@ package marking
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
@@ -61,9 +62,24 @@ func (s *Service) notifyMarksReady(ctx context.Context, before repository.Markin
 	if !opened {
 		return
 	}
-	n := repository.MarkingNotification{Kind: NoticeMarksReady, Title: "Маркировки готовы — можно наносить", Detail: before.Name, FileID: &before.ID}
-	s.notifyOwner(ctx, n, before)
-	if client := idOrZero(before.ClientID); !repository.OrderAuthorRole(before.CreatedByRole) && client != idOrZero(before.CreatedBy) {
+	s.notifyMarks(ctx, repository.MarkingNotification{Kind: NoticeMarksReady, Title: "Маркировки готовы — можно наносить", Detail: before.Name, FileID: &before.ID}, before)
+}
+
+// notifyMoreMarks — импортёр выдал коды rows строкам заказа before (каким он был до записи), маркировки которого клиенту
+// уже открыты: строку открывали для правки или добавили позже. Без этого владелец узнал бы о новых кодах, только открыв
+// заказ. Открылись этой же записью — скажет notifyMarksReady.
+func (s *Service) notifyMoreMarks(ctx context.Context, before repository.MarkingFile, rows int) {
+	if s.Notifications == nil || before.MarksOpenedAt == nil || rows == 0 {
+		return
+	}
+	s.notifyMarks(ctx, repository.MarkingNotification{Kind: NoticeMarksReady, Title: fmt.Sprintf("Готовы маркировки по строкам: %d", rows),
+		Detail: before.Name, FileID: &before.ID}, before)
+}
+
+// notifyMarks — уведомление n о маркировках заказа file: владельцу и клиенту заказа сотрудника.
+func (s *Service) notifyMarks(ctx context.Context, n repository.MarkingNotification, file repository.MarkingFile) {
+	s.notifyOwner(ctx, n, file)
+	if client := idOrZero(file.ClientID); !repository.OrderAuthorRole(file.CreatedByRole) && client != idOrZero(file.CreatedBy) {
 		s.notify(ctx, 0, toClient, n, client)
 	}
 }
