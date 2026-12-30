@@ -147,7 +147,8 @@ func TestMarkingClientShipmentUndo(t *testing.T) {
 
 // Заказ вернули на доработку с отклонённой строкой: сохранение без изменений отклонения не снимает, исправленная строка — без
 // статуса и причины уже в ответе на сохранение, а после отправки — снова на модерации; возврат прежнего значения отклонение не
-// возвращает. Просьба о правке этой строки, на которую не ответили, уходит вместе с отклонением: править её владелец уже смог.
+// возвращает. Просьбу о правке этой строки, на которую не ответили, снимает уже сам возврат (отзыв): править её владелец
+// теперь может сам.
 func TestMarkingRejectedRowReworked(t *testing.T) {
 	for _, back := range []string{"возврат", "отзыв"} {
 		repo, id := sentOrder(t)
@@ -173,7 +174,7 @@ func TestMarkingRejectedRowReworked(t *testing.T) {
 			if (row.Stage == marking.StageRejected) != (want == 1) || (row.StageNote == "брак") != (want == 1) || repo.files[id].RejectedCount != want {
 				t.Errorf("%s, %s: %q %q, отклонено %d", back, name, row.Stage, row.StageNote, repo.files[id].RejectedCount)
 			}
-			if (row.Edit == marking.EditAsked) != (want == 1) || repo.files[id].EditAskedCount != want {
+			if row.Edit != "" || repo.files[id].EditAskedCount != 0 {
 				t.Errorf("%s, %s: просьба %q, просьб %d", back, name, row.Edit, repo.files[id].EditAskedCount)
 			}
 		}

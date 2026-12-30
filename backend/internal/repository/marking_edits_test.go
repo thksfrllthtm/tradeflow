@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -257,4 +258,79 @@ func TestMarkingCheckedRowsWrites(t *testing.T) {
 			t.Errorf("после отправки (таблица %q): просят %d %q, отпечатки %s", rows, got.RowsAsked, got.RowsNote, got.CheckedRows)
 		}
 	}
+}
+
+// Заказ уходит с модерации — возвратом на доработку или отзывом владельца, — и просьбы владельца без ответа, которые он теперь
+// исполняет сам, закрываются той же записью: просьба о строках и ответ на неё сняты, просьба изменить строку без кодов снята.
+// Просьба изменить строку с кодами остаётся (со временем просьбы); прежний отказ и остальные строки не тронуты, порядок прежний.
+func TestMarkingRequestsClosed(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	client := f.user("client", "Клиент", RoleClient).ID
+	type row struct {
+		SourceRow             int
+		Stage, Edit, EditNote string
+		EditAt                *time.Time
+		Marks                 int
+	}
+	order := func(set string) int64 {
+		t.Helper()
+		id := f.order(client, false, nil).ID
+		f.exec("UPDATE marking_files SET rows_asked = 3, rows_note = 'прежний ответ', assignee_id = NULL, "+set+" WHERE id = ?", id)
+		if access, err := repo.MarkingFileAccess(ctx, id); err != nil || access.RowsAsked != 3 {
+			t.Fatalf("до: %+v, %v", access, err)
+		}
+		return id
+	}
+	asked := time.Date(2031, 3, 2, 0, 0, 0, 0, time.UTC)
+	closed := func(name string, id int64, kept int, want []row) {
+		t.Helper()
+		file, err := repo.MarkingFile(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []row
+		if err := json.Unmarshal(file.TableRows, &rows); err != nil {
+			t.Fatal(err)
+		}
+		for i := range rows { // время просьбы осталось тем же: по нему её возраст считает «Склад»
+			if rows[i].EditAt != nil && rows[i].EditAt.Equal(asked) {
+				rows[i].EditAt, rows[i].EditNote = nil, "с 02.03"
+			}
+		}
+		access, err := repo.MarkingFileAccess(ctx, id)
+		if err != nil || access.RowsAsked != 0 || access.EditAsked != kept || access.Sent || file.RowsAsked != 0 || file.RowsNote != "" || file.EditAskedCount != kept || !slices.Equal(rows, want) {
+			t.Errorf("%s: просят строк %d, ответ %q, просьб о правке %d, строки %+v, доступ %+v, %v", name, file.RowsAsked, file.RowsNote, file.EditAskedCount, rows, access, err)
+		}
+	}
+
+	returned := order(`row_count = 4, sent_count = 4, received_count = 2, rejected_count = 1, edit_asked_count = 2, table_rows = '[
+		{"sourceRow":5,"stage":"received","marks":2,"edit":"asked","editAt":"2031-03-02T00:00:00Z","cells":{"a":{"value":"1"}}},
+		{"sourceRow":6,"stage":"rejected","stageNote":"нет фото","edit":"asked","editAt":"2031-03-02T00:00:00Z"},
+		{"sourceRow":7,"stage":"received","marks":1,"edit":"refused","editNote":"поздно"},{"sourceRow":8}]'`)
+	if err := repo.MarkMarkingReturned(ctx, returned); err != nil {
+		t.Fatal(err)
+	}
+	closed("возврат", returned, 1, []row{
+		{SourceRow: 5, Stage: "received", Edit: "asked", EditNote: "с 02.03", Marks: 2},
+		{SourceRow: 6, Stage: "rejected"}, {SourceRow: 7, Stage: "received", Edit: "refused", EditNote: "поздно", Marks: 1}, {SourceRow: 8}})
+	var cell string
+	if err := repo.db.Raw("SELECT table_rows->0->'cells'->'a'->>'value' FROM marking_files WHERE id = ?", returned).Scan(&cell).Error; err != nil || cell != "1" {
+		t.Errorf("ячейки строки с просьбой: %q, %v", cell, err)
+	}
+
+	recalled := order(`row_count = 2, sent_count = 2, received_count = 0, rejected_count = 1, edit_asked_count = 1, table_rows = '[
+		{"sourceRow":5,"stage":"rejected","edit":"asked","editAt":"2031-03-02T00:00:00Z"},{"sourceRow":6}]'`)
+	if err := repo.WithdrawMarkingFile(ctx, recalled, client); err != nil {
+		t.Fatal(err)
+	}
+	closed("отзыв", recalled, 0, []row{{SourceRow: 5, Stage: "rejected"}, {SourceRow: 6}})
+
+	// Просьб не было — таблица как была.
+	plain := f.order(client, false, nil).ID
+	f.exec(`UPDATE marking_files SET row_count = 1, sent_count = 1, table_rows = '[{"sourceRow":5,"edit":"open"}]' WHERE id = ?`, plain)
+	if err := repo.MarkMarkingReturned(ctx, plain); err != nil {
+		t.Fatal(err)
+	}
+	closed("без просьб", plain, 0, []row{{SourceRow: 5, Edit: "open"}})
 }

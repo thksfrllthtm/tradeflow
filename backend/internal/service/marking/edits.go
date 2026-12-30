@@ -93,12 +93,16 @@ func (s *Service) CancelRowEdit(ctx context.Context, id, userID int64, sourceRow
 // DecideRowEdit — ответ на просьбу изменить строку sourceRow заказа id; кто отвечает, проверяет вызывающий. allow — коды
 // строки удаляются (номер коробки остаётся, как при снятии статуса), строка открыта владельцу, отклонённая — со статусом и
 // причиной отклонения (их снимет отправка, submitOpen); иначе — отказ с причиной
-// note (обязательна). Открытую строку надо проверить заново (dropPrints). Просьбы нет, коды уже нанесены или отправлены,
-// заказ изменился с чтения — ConflictError.
+// note (обязательна). Открытую строку надо проверить заново (dropPrints). Заказ клиента или поставщика не отправлен (его
+// вернули на доработку, а просьба о строке с кодами ждёт отправки — как в SetStages, и администратору), просьбы нет, коды
+// уже нанесены или отправлены, заказ изменился с чтения — ConflictError.
 func (s *Service) DecideRowEdit(ctx context.Context, id int64, sourceRow int, allow bool, note string) (*FileView, error) {
 	file, err := s.files.MarkingFile(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if repository.OrderAuthorRole(file.CreatedByRole) && file.SentCount == 0 {
+		return nil, &ConflictError{Message: "Заказ не отправлен на модерацию"}
 	}
 	table, row, err := tableRow(file, sourceRow)
 	if err != nil {

@@ -126,6 +126,8 @@ func TestWarehouseStuck(t *testing.T) {
 			warehouseOrder(t, 2, nil, nil, ago(4*day), pairsRow(Row{SourceRow: 1, Stage: StageProcessing}, "30"), pairsRow(Row{SourceRow: 2, Edit: EditOpen}, "40")),
 			warehouseOrder(t, 3, nil, importer, ago(2*day), pairsRow(Row{SourceRow: 1}, "1")),
 			warehouseOrder(t, 4, nil, importer, ago(9*day), pairsRow(Row{SourceRow: 1, Edit: EditOpen}, "1")),
+			// Просьба пережила возврат на доработку, заказ отправили снова вчера: срок — с отправки, не завис.
+			warehouseOrder(t, 10, nil, importer, ago(day), Row{SourceRow: 1, Stage: StageReceived, Marks: 5, Edit: EditAsked, EditAt: new(ago(9 * day))}),
 		},
 		stuck: []repository.MarkingStuck{
 			{Kind: "unapplied", FileID: 5, Since: ago(18 * day)}, {Kind: "unapplied", FileID: 6, Since: ago(14 * day)},

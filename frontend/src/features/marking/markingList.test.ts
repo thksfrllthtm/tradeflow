@@ -435,6 +435,8 @@ describe('orderSteps — чей сейчас ход', () => {
     ['просьбы, чужой импортёр', { ...sent, ...led, editAsked: 1, rowsAsked: 5 }, 'importer', 9, []],
     ['просьбы, свободный заказ', { ...sent, free: true, editAsked: 1, rowsAsked: 5 }, 'importer', 8, []],
     ['просьбы, владелец ждёт ответа', { ...sent, editAsked: 1, rowsAsked: 5 }, 'client', 7, []],
+    // Заказ вернули на доработку: просьба о строке с кодами осталась, но ответить на неё можно только после отправки.
+    ['просьба в возвращённом заказе, администратор', { ...led, rows: 10, ready: 10, sent: 0, returnedAt: '2026-12-30T10:00:00Z', editAsked: 1 }, 'admin', 9, []],
     ['просьбы, модератор', { ...sent, editAsked: 1, rowsAsked: 5 }, 'moderator', 9, []],
     ['просьбы, логист', { ...sent, editAsked: 1, rowsAsked: 5 }, 'cargo', 9, []],
   ])('%s', (_, extra, role, id, expected) => {

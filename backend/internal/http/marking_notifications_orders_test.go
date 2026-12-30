@@ -122,10 +122,22 @@ func TestMarkingOrderNoticesReturn(t *testing.T) {
 		disabled        int64
 		moved           int64 // стал логистом: заказов больше не ведёт
 		race            bool
+		asked           int  // владелец просил добавить столько строк, ответа не было
+		coded, plain    bool // и изменить единственную строку заказа: с кодами, без кодов
 		code            int
 		want            []notice
 	}{
 		{name: "администратор", owner: 1, assignee: 2, actor: 5, want: []notice{client, importer}},
+		// Возврат закрывает просьбы владельца без ответа: ему об этом — в том же уведомлении.
+		{name: "с просьбой владельца", owner: 1, assignee: 2, actor: 2, asked: 3,
+			want: []notice{{1, "order_returned", title, "заказ.xlsx · просьбы закрыты: строки добавьте и исправьте сами", 1, 0}}},
+		// Строку с кодами он сам не изменит: просьба о ней остаётся до отправки.
+		{name: "с просьбой о строке с кодами", owner: 1, assignee: 2, actor: 2, coded: true,
+			want: []notice{{1, "order_returned", title, "заказ.xlsx · просьба о строке с кодами остаётся: ответ после отправки", 1, 0}}},
+		{name: "с просьбой о строке без кодов", owner: 1, assignee: 2, actor: 2, plain: true,
+			want: []notice{{1, "order_returned", title, "заказ.xlsx · просьбы закрыты: строки добавьте и исправьте сами", 1, 0}}},
+		{name: "с обеими просьбами", owner: 1, assignee: 2, actor: 2, asked: 1, coded: true, want: []notice{{1, "order_returned", title,
+			"заказ.xlsx · просьбы закрыты: строки добавьте и исправьте сами · просьба о строке с кодами остаётся: ответ после отправки", 1, 0}}},
 		{name: "сам импортёр", owner: 1, assignee: 2, actor: 2, want: []notice{client}},
 		{name: "импортёр отключён", owner: 1, assignee: 2, actor: 5, disabled: 2, want: []notice{client}},
 		{name: "владелец отключён", owner: 1, assignee: 2, actor: 5, disabled: 1, want: []notice{importer}},
@@ -143,7 +155,19 @@ func TestMarkingOrderNoticesReturn(t *testing.T) {
 		repo.nextID = 0
 		id := addFile(t, repo, "заказ.xlsx", ruleAskRow(t), "")
 		file := repo.files[id]
-		file.CreatedBy, file.ClientID, file.SentCount = &tc.owner, new(int64(1)), 1
+		file.CreatedBy, file.ClientID, file.SentCount, file.RowsAsked = &tc.owner, new(int64(1)), 1, tc.asked
+		kept := 0
+		if tc.coded || tc.plain {
+			var rows []marking.Row
+			if err := json.Unmarshal(file.TableRows, &rows); err != nil {
+				t.Fatal(err)
+			}
+			rows[0].Edit, file.EditAskedCount = marking.EditAsked, 1
+			if tc.coded {
+				rows[0].Marks, kept = 2, 1
+			}
+			file.TableRows, _ = json.Marshal(rows)
+		}
 		if tc.assignee != 0 {
 			file.AssigneeID = &tc.assignee
 		}
@@ -160,6 +184,9 @@ func TestMarkingOrderNoticesReturn(t *testing.T) {
 			repo.beforeReturned = func() { file.SentCount = 0 }
 		}
 		ordRun(t, tc.name, notices, id, []ordStep{{"возврат", notices.on(as(repo, tc.actor, repo.users[tc.actor].Role)), http.MethodPost, "/return", "", tc.code, tc.want}})
+		if tc.code == 0 && (file.RowsAsked != 0 || file.EditAskedCount != kept) {
+			t.Errorf("%s: просят строк %d, правок %d", tc.name, file.RowsAsked, file.EditAskedCount)
+		}
 	}
 }
 

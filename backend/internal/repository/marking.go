@@ -341,7 +341,8 @@ func (r *Repository) MarkingClients(ctx context.Context) ([]MarkingClient, error
 
 // MarkingAccess — для проверки доступа к файлу: загрузивший и его роль, отправлен ли заказ на модерацию, возвращён ли на
 // доработку (и ещё не отправлен снова), за кем закреплён, владелец кодов (markingHolder; nil — никто), может ли клиент заказа войти сам (markingNoLogin),
-// есть ли строки, открытые владельцу для правки (EditOpen), открыты ли маркировки (MarksOpened).
+// есть ли строки, открытые владельцу для правки (EditOpen), открыты ли маркировки (MarksOpened), просьбы владельца без ответа —
+// сколько строк он просит добавить (RowsAsked) и сколько строк изменить (EditAsked).
 type MarkingAccess struct {
 	Owner         int64
 	OwnerRole     string
@@ -352,6 +353,8 @@ type MarkingAccess struct {
 	ClientNoLogin bool
 	EditOpen      bool
 	MarksOpened   bool
+	RowsAsked     int
+	EditAsked     int
 }
 
 // MarkingFileAccess — доступ к файлу (MarkingAccess); файла нет или загрузивший неизвестен (created_by NULL) —
@@ -367,10 +370,13 @@ func (r *Repository) MarkingFileAccess(ctx context.Context, id int64) (MarkingAc
 		ClientNoLogin bool
 		EditOpen      bool
 		MarksOpened   bool
+		RowsAsked     int
+		EditAsked     int
 	}
 	err := r.db.WithContext(ctx).Table("marking_files AS f").Joins("LEFT JOIN users u ON u.id = f.created_by LEFT JOIN users cl ON cl.id = f.client_id").
 		Select("f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.returned_at IS NOT NULL AS returned, f.assignee_id, "+markingHolder+" AS holder_id, "+
-			"COALESCE("+markingNoLogin("cl")+", false) AS client_no_login, f.edit_open_count > 0 AS edit_open, f.marks_opened_at IS NOT NULL AS marks_opened").Where("f.id = ?", id).Find(&rows).Error
+			"COALESCE("+markingNoLogin("cl")+", false) AS client_no_login, f.edit_open_count > 0 AS edit_open, f.marks_opened_at IS NOT NULL AS marks_opened, "+
+			"f.rows_asked, f.edit_asked_count AS edit_asked").Where("f.id = ?", id).Find(&rows).Error
 	if err != nil {
 		return MarkingAccess{}, err
 	}
@@ -379,7 +385,7 @@ func (r *Repository) MarkingFileAccess(ctx context.Context, id int64) (MarkingAc
 	}
 	return MarkingAccess{Owner: *rows[0].CreatedBy, OwnerRole: rows[0].OwnerRole, Sent: rows[0].SentCount > 0, Returned: rows[0].Returned,
 		Assignee: rows[0].AssigneeID, Holder: rows[0].HolderID, ClientNoLogin: rows[0].ClientNoLogin, EditOpen: rows[0].EditOpen,
-		MarksOpened: rows[0].MarksOpened}, nil
+		MarksOpened: rows[0].MarksOpened, RowsAsked: rows[0].RowsAsked, EditAsked: rows[0].EditAsked}, nil
 }
 
 func (r *Repository) MarkingFile(ctx context.Context, id int64) (MarkingFile, error) {
@@ -834,8 +840,28 @@ func (r *Repository) markMarkingSent(ctx context.Context, id int64, updatedAt ti
 	return result.Error
 }
 
+// closeMarkingRequests — к записи values «заказ ушёл с модерации» (возврат на доработку, отзыв владельцем): просьбы владельца
+// без ответа, которые он теперь исполняет сам, закрываются той же записью — ответить на них в неотправленном заказе нельзя
+// (просьбу о строках на его странице и не видно), а повторная отправка просьбу о строках молча стирала. Просьба добавить строки и ответ на неё снимаются; просьба
+// изменить строку без кодов (отклонённую) снимается. Просьба изменить строку с кодами остаётся: такую строку владелец не
+// меняет и в неотправленном заказе, а попросить снова смог бы только после отправки и решения по всем строкам — импортёр
+// увидит её сразу после повторной отправки. Значение edit — marking.EditAsked.
+func closeMarkingRequests(values map[string]any) map[string]any {
+	const (
+		rows = `jsonb_array_elements(CASE WHEN jsonb_typeof(table_rows) = 'array' THEN table_rows ELSE '[]' END) WITH ORDINALITY AS t(row, n)`
+		kept = `t.row->>'edit' = 'asked' AND COALESCE((t.row->>'marks')::int, 0) > 0` // просьба о строке с кодами
+	)
+	values["rows_asked"], values["rows_note"] = 0, ""
+	values["edit_asked_count"] = gorm.Expr(`(SELECT count(*) FROM ` + rows + ` WHERE ` + kept + `)`)
+	// Все выражения одной записи видят прежнюю таблицу; без строк jsonb_agg даёт NULL — тогда таблица как была.
+	values["table_rows"] = gorm.Expr(`CASE WHEN edit_asked_count > 0 THEN COALESCE((SELECT jsonb_agg(CASE
+			WHEN t.row->>'edit' = 'asked' AND NOT (` + kept + `) THEN t.row - 'edit' - 'editNote' - 'editAt' ELSE t.row END ORDER BY t.n)
+		FROM ` + rows + `), table_rows) ELSE table_rows END`)
+	return values
+}
+
 // MarkMarkingReturned — заказ возвращён с модерации на доработку (sent_count = 0, returned_at — сейчас, маркировки
-// клиенту закрыты), только если он ещё на модерации, ни один его код не в передаче логистике и ни у одной строки нет отметки
+// клиенту закрыты, просьбы владельца без ответа, кроме просьб о строках с кодами, закрыты — closeMarkingRequests), только если он ещё на модерации, ни один его код не в передаче логистике и ни у одной строки нет отметки
 // «Коды нанесены» (иначе ErrMarkingApplied: клиент перестал бы видеть коды, которые уже наклеил). Ничего не изменено: не на
 // модерации — ErrMarkingNotSent (существование файла вызывающий уже проверил, так что заказ сняли с модерации или удалили
 // между чтением и записью), код в передаче — ErrMarkingCodesShipped. Одной транзакцией, сначала — строка заказа (FOR NO KEY
@@ -866,7 +892,7 @@ func (r *Repository) MarkMarkingReturned(ctx context.Context, id int64) error {
 		}
 		now := time.Now()
 		if err := tx.Model(&MarkingFile{}).Where("id = ?", id).
-			Updates(map[string]any{"sent_count": 0, "returned_at": now, "marks_opened_at": nil, "updated_at": now}).Error; err != nil {
+			Updates(closeMarkingRequests(map[string]any{"sent_count": 0, "returned_at": now, "marks_opened_at": nil, "updated_at": now})).Error; err != nil {
 			return fmt.Errorf("return marking file: %w", err)
 		}
 		return nil
@@ -922,12 +948,12 @@ func (r *Repository) TakeMarkingFile(ctx context.Context, id, userID int64) erro
 }
 
 // WithdrawMarkingFile — владелец userID отзывает свой заказ с модерации на правку (sent_count = 0, маркировки
-// клиенту закрыты; returned_at не трогается — это не возврат на доработку), только пока его никто не взял: из одновременных «взять» и «отозвать»
+// клиенту закрыты, его просьбы без ответа сняты — closeMarkingRequests; returned_at не трогается — это не возврат на доработку), только пока его никто не взял: из одновременных «взять» и «отозвать»
 // побеждает один (условие в UPDATE); у строк есть коды (received_count > 0) — тоже не отзывается. Не изменено: файла нет или владелец другой — ErrNotFound, иначе — ErrMarkingNotFree.
 func (r *Repository) WithdrawMarkingFile(ctx context.Context, id, userID int64) error {
 	result := r.db.WithContext(ctx).Model(&MarkingFile{}).
 		Where("id = ? AND created_by = ? AND sent_count > 0 AND assignee_id IS NULL AND received_count = 0", id, userID).
-		Updates(map[string]any{"sent_count": 0, "marks_opened_at": nil, "updated_at": time.Now()})
+		Updates(closeMarkingRequests(map[string]any{"sent_count": 0, "marks_opened_at": nil, "updated_at": time.Now()}))
 	if result.Error != nil || result.RowsAffected > 0 {
 		return result.Error
 	}

@@ -216,8 +216,30 @@ func (r *markingRepository) WithdrawMarkingFile(_ context.Context, id, userID in
 		return repository.ErrMarkingNotFree
 	}
 	file.SentCount, file.MarksOpenedAt = 0, nil
+	closeRequests(file)
 	file.UpdatedAt = time.Now()
 	return nil
+}
+
+// closeRequests — как repository.closeMarkingRequests: просьба о строках и ответ на неё сняты, просьбы изменить строку без
+// кодов сняты, о строке с кодами остаются (настоящий запрос — TestMarkingRequestsClosed).
+func closeRequests(file *repository.MarkingFile) {
+	file.RowsAsked, file.RowsNote = 0, ""
+	var rows []marking.Row
+	if file.EditAskedCount == 0 || json.Unmarshal(file.TableRows, &rows) != nil {
+		return
+	}
+	file.EditAskedCount = 0
+	for i := range rows {
+		switch {
+		case rows[i].Edit != marking.EditAsked:
+		case rows[i].Marks > 0:
+			file.EditAskedCount++
+		default:
+			rows[i].Edit, rows[i].EditNote, rows[i].EditAt = "", "", nil
+		}
+	}
+	file.TableRows, _ = json.Marshal(rows)
 }
 
 // ReleaseMarkingFile — как UPDATE репозитория: импортеру — только закреплённый за ним и уже отправленный или
@@ -407,7 +429,7 @@ func (r *markingRepository) MarkingFileAccess(_ context.Context, id int64) (repo
 	}
 	return repository.MarkingAccess{Owner: *file.CreatedBy, OwnerRole: r.role(file.CreatedBy), Sent: file.SentCount > 0, Returned: file.ReturnedAt != nil,
 		Assignee: file.AssigneeID, Holder: r.holder(file), ClientNoLogin: r.noLogin(file), EditOpen: file.EditOpenCount > 0,
-		MarksOpened: file.MarksOpenedAt != nil}, nil
+		MarksOpened: file.MarksOpenedAt != nil, RowsAsked: file.RowsAsked, EditAsked: file.EditAskedCount}, nil
 }
 
 // MarkMarkingSent — как условный UPDATE репозитория: только если updated_at файла — updatedAt (прочитанное при
@@ -586,6 +608,7 @@ func (r *markingRepository) MarkMarkingReturned(_ context.Context, id int64) err
 	}
 	now := time.Now()
 	file.SentCount, file.ReturnedAt, file.MarksOpenedAt = 0, &now, nil
+	closeRequests(file)
 	return nil
 }
 

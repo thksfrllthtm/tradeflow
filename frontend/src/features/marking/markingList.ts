@@ -188,9 +188,10 @@ export function orderSteps(item: Stepped, viewer: Viewer): { label: string; tip?
   if (edits) steps.push(...orderAttention({ ...item, aiSkipped: false }))
   if (item.createdBy === viewer.id && orderReturned(item)) steps.push({ label: 'Исправьте и отправьте снова' })
   // Правка после кодов: владельцу — строки, которые ему открыли; тому, кто ведёт заказ (импортёр или администратор), —
-  // просьбы владельца изменить строку и добавить строки.
+  // просьбы владельца изменить строку и добавить строки. Отвечают на них в отправленном заказе: просьба о строке с кодами
+  // переживает возврат на доработку и ждёт повторной отправки — до неё это не ход сотрудника.
   if (owner && item.createdBy === viewer.id && (item.editOpen ?? 0) > 0) steps.push({ label: `Измените строку: ${item.editOpen}` })
-  if (edits && (viewer.role === 'admin' || viewer.role === 'importer')) {
+  if (edits && item.sent > 0 && (viewer.role === 'admin' || viewer.role === 'importer')) {
     if ((item.editAsked ?? 0) > 0) steps.push({ label: `Разрешите правку: ${item.editAsked}` })
     if ((item.rowsAsked ?? 0) > 0) steps.push({ label: `Просят добавить строки: ${item.rowsAsked}` })
   }

@@ -59,7 +59,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	var accessErr error
 	access := run(func() { _, accessErr = repo.MarkingFileAccess(ctx, 7) })
 	// В DryRun строк нет — как файла нет: ErrNotFound. Доступу нужны ещё роль владельца и за кем закреплён заказ.
-	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.returned_at IS NOT NULL AS returned, f.assignee_id, `+markingHolder+` AS holder_id, COALESCE(`+markingNoLogin("cl")+`, false) AS client_no_login, f.edit_open_count > 0 AS edit_open, f.marks_opened_at IS NOT NULL AS marks_opened FROM marking_files AS f `+
+	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.returned_at IS NOT NULL AS returned, f.assignee_id, `+markingHolder+` AS holder_id, COALESCE(`+markingNoLogin("cl")+`, false) AS client_no_login, f.edit_open_count > 0 AS edit_open, f.marks_opened_at IS NOT NULL AS marks_opened, f.rows_asked, f.edit_asked_count AS edit_asked FROM marking_files AS f `+
 		`LEFT JOIN users u ON u.id = f.created_by LEFT JOIN users cl ON cl.id = f.client_id WHERE f.id = 7` || !errors.Is(accessErr, ErrNotFound) {
 		t.Errorf("владелец файла: %v, %v", access, accessErr)
 	}
@@ -688,7 +688,8 @@ func TestReadyMarksShippedRollback(t *testing.T) {
 	}
 }
 
-// Отозвать с модерации — одним условным UPDATE (владелец, отправлен, никем не взят): sent_count = 0, marks_opened_at = NULL и updated_at,
+// Отозвать с модерации — одним условным UPDATE (владелец, отправлен, никем не взят): sent_count = 0, marks_opened_at = NULL, updated_at
+// и закрытие просьб владельца (closeMarkingRequests; что оно делает с таблицей — TestMarkingRequestsClosed),
 // returned_at и assignee_id не трогает. Не изменено — второй запрос: есть ли файл этого владельца (в DryRun нет —
 // ErrNotFound).
 func TestWithdrawMarkingFileQuery(t *testing.T) {
@@ -696,7 +697,9 @@ func TestWithdrawMarkingFileQuery(t *testing.T) {
 	repo.db = repo.db.Session(&gorm.Session{SkipDefaultTransaction: true})
 	err := repo.WithdrawMarkingFile(context.Background(), 7, 3)
 	got := recorder.sql
-	if len(got) != 2 || !strings.HasPrefix(got[0], `UPDATE "marking_files" SET "marks_opened_at"=NULL,"sent_count"=0,"updated_at"=`) ||
+	if len(got) != 2 || !strings.HasPrefix(got[0], `UPDATE "marking_files" SET "edit_asked_count"=(SELECT count(*) FROM jsonb_array_elements(`) ||
+		!strings.Contains(got[0], `,"marks_opened_at"=NULL,"rows_asked"=0,"rows_note"='',"sent_count"=0,"table_rows"=CASE WHEN edit_asked_count > 0 THEN`) ||
+		!strings.Contains(got[0], `,"updated_at"=`) ||
 		!strings.HasSuffix(got[0], `WHERE id = 7 AND created_by = 3 AND sent_count > 0 AND assignee_id IS NULL AND received_count = 0`) ||
 		strings.Contains(got[0], "returned_at") || strings.Contains(got[0], `"assignee_id"=`) ||
 		got[1] != `SELECT "id" FROM "marking_files" WHERE id = 7 AND created_by = 3` || !errors.Is(err, ErrNotFound) {

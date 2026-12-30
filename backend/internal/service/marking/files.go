@@ -1827,7 +1827,8 @@ func (s *Service) submitOpen(ctx context.Context, file repository.MarkingFile, a
 	return err
 }
 
-// Return — вернуть заказ с модерации на доработку (sent_count = 0, returned_at — сейчас); заказ не на модерации —
+// Return — вернуть заказ с модерации на доработку (sent_count = 0, returned_at — сейчас; просьбы владельца без ответа закрываются,
+// кроме просьб о строках с кодами, о чём ему сказано в уведомлении); заказ не на модерации —
 // ConflictError; хоть один код заказа в передаче логистике или строка с отметкой «Коды нанесены» — тоже: возврат закрыл бы
 // маркировки, коды которых уже в пути или на товаре.
 // Закрепление за импортером остаётся: после повторной отправки заказ снова у него (если он к тому времени действующий —
@@ -1854,7 +1855,18 @@ func (s *Service) Return(ctx context.Context, id int64) error {
 	}
 	if file, ok := s.noticeOrder(ctx, id); ok {
 		const title = "Заказ вернули на доработку"
-		s.notifyOwner(ctx, ownerNotice(NoticeOrderReturned, title, file), file)
+		owner := ownerNotice(NoticeOrderReturned, title, file)
+		// Просьбы владельца без ответа (repository.MarkMarkingReturned), о них он узнаёт здесь: о новых строках и о строке без
+		// кодов закрыты — это он теперь делает сам; о строке с кодами остались. Было — access, осталось — file.
+		// ponytail: «было» прочитано до записи возврата — если владелец в эти миллисекунды отзовёт или добавит просьбу, фраза
+		// будет неточной (данные верны); вернуть оба числа из MarkMarkingReturned, если это случится.
+		if access.RowsAsked > 0 || access.EditAsked > file.EditAskedCount {
+			owner.Detail = noticeDetail(owner.Detail, "просьбы закрыты: строки добавьте и исправьте сами")
+		}
+		if file.EditAskedCount > 0 {
+			owner.Detail = noticeDetail(owner.Detail, "просьба о строке с кодами остаётся: ответ после отправки")
+		}
+		s.notifyOwner(ctx, owner, file)
 		// Импортёру — если вернул администратор: сам себя notify пропустит.
 		s.notify(ctx, 0, toImporter, orderNotice(NoticeOrderReturned, title, file), idOrZero(file.AssigneeID))
 	}

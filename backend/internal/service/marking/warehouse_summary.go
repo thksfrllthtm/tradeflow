@@ -191,8 +191,16 @@ func (w *Warehouse) Stuck(ctx context.Context, now time.Time) ([]repository.Mark
 		}
 		for i, row := range rows {
 			if row.Edit == EditAsked && row.EditAt != nil { // у просьб до миграции 000112 времени нет
+				// Просьба о строке с кодами переживает возврат на доработку, а ответить на неё можно только в отправленном
+				// заказе: срок — не раньше последней отправки.
+				// ponytail: отправка исправленной строки (submitOpen) тоже сдвигает sent_at, срок просьбы начнётся заново; отдельное
+				// время возврата в заказе, если это станет заметно.
+				since := *row.EditAt
+				if order.SentAt != nil && order.SentAt.After(since) {
+					since = *order.SentAt
+				}
 				asked := entry
-				asked.Kind, asked.RowNo, asked.Since, asked.Codes, asked.Rows = "edit", i+1, *row.EditAt, row.Marks, 1
+				asked.Kind, asked.RowNo, asked.Since, asked.Codes, asked.Rows = "edit", i+1, since, row.Marks, 1
 				found = append(found, asked)
 			}
 		}

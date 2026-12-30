@@ -313,6 +313,53 @@ func TestMarkingRowEditRequest(t *testing.T) {
 	}
 }
 
+// Заказ вернули на доработку, не ответив на просьбу изменить строку с кодами: просьба (и её время) ждёт повторной отправки,
+// просьба об отклонённой строке закрыта — её владелец правит сам. Пока заказ возвращён, ответить на просьбу нельзя никому,
+// и администратору тоже: коды на месте. После отправки импортёр отвечает как обычно.
+func TestMarkingCodeRowRequestSurvivesReturn(t *testing.T) {
+	o := addedRowOrder(t)
+	o.fillAdded()
+	o.photo("фото", o.client, 3, pngPicture(t, 9), http.StatusOK, "")
+	o.send("отправка", o.client, http.MethodPost, "/submit", "", http.StatusOK, "")
+	readyForCodes(t, o.repo, o.id)
+	o.send("отклонили", o.importer, http.MethodPut, "/stages", `{"rows":[3],"stage":"rejected","note":"плохое фото"}`, http.StatusOK, "")
+	o.send("выдали", o.importer, http.MethodPut, "/stages", `{"rows":[2],"stage":"received"}`, http.StatusOK, "")
+	issued := len(o.repo.codes)
+	if issued == 0 {
+		t.Fatal("кодов нет")
+	}
+	o.send("просьба о строке с кодами", o.client, http.MethodPost, "/rows/2/edit-request", "", http.StatusOK, `"edit":"asked"`)
+	o.send("просьба об отклонённой", o.client, http.MethodPost, "/rows/3/edit-request", "", http.StatusOK, "")
+	o.send("возврат", o.importer, http.MethodPost, "/return", "", http.StatusOK, "")
+	state := func(name string, want string, codes int) {
+		t.Helper()
+		asked := 0
+		if want == marking.EditAsked {
+			asked = 1
+		}
+		rows, file := storedRows(t, o.repo, o.id), o.repo.files[o.id]
+		if rows[2].Edit != want || (rows[2].EditAt != nil) != (asked == 1) || rows[3].Edit != "" || file.EditAskedCount != asked || len(o.repo.codes) != codes {
+			t.Fatalf("%s: строка с кодами %q (время %v), отклонённая %q, просьб %d, кодов %d", name, rows[2].Edit, rows[2].EditAt, rows[3].Edit, file.EditAskedCount, len(o.repo.codes))
+		}
+	}
+	state("после возврата", marking.EditAsked, issued)
+	// Пока заказ возвращён, не отвечает никто — коды не списываются: импортёру заказ закрыт целиком, администратору — ответ.
+	for name, server := range map[string]*Server{"импортёр": o.importer, "администратор": as(o.repo, 5, repository.RoleAdmin)} {
+		for _, body := range []string{`{"allow":true}`, `{"allow":false,"note":"нет"}`} {
+			o.send("ответ в возвращённом заказе, "+name, server, http.MethodPost, "/rows/2/edit-decision", body, http.StatusConflict, "")
+		}
+	}
+	// Владелец сохраняет таблицу (строку с кодами не трогает), проверяет и отправляет: просьба на месте.
+	body := tableBody(t, o.client, o.id, nil)
+	o.send("сохранение", o.client, http.MethodPut, "", strings.TrimSuffix(body, "}")+`,"changed":[3]}`, http.StatusOK, "")
+	state("после сохранения", marking.EditAsked, issued)
+	o.send("проверка", o.client, http.MethodPost, "/check", "", http.StatusOK, "")
+	o.send("отправка снова", o.client, http.MethodPost, "/submit", "", http.StatusOK, "")
+	state("после отправки", marking.EditAsked, issued)
+	o.send("ответ после отправки", o.importer, http.MethodPost, "/rows/2/edit-decision", `{"allow":true}`, http.StatusOK, `"edit":"open"`)
+	state("после ответа", marking.EditOpen, 0)
+}
+
 // Владелец прочитал отказ и убрал его: строка снова обычная, «Получена», коды на месте; второй раз убирать нечего. Открытую
 // строку так не закрыть (409), чужому клиенту заказа нет (404), импортеру — 403: отказ остаётся.
 func TestMarkingRowEditDismissRefusal(t *testing.T) {
