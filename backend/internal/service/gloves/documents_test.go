@@ -459,6 +459,41 @@ func TestSpecDeadline(t *testing.T) {
 	}
 }
 
+// Печати привязаны к пустым строкам над подписями. Без «не отрывать от следующего» страница рвёт
+// блок: печать остаётся на прежней странице обрезанной, а подпись уходит на новую.
+func TestSpecSignaturesStayOnOnePage(t *testing.T) {
+	in := gl60Input(t)
+	in.Items = docItems(12)
+	document, err := readPart(docFile(t, buildDocs(t, in), "Спецификация GL-60.docx"), documentPart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(document)
+	block := docParagraph.FindAllString(text[strings.Index(text, "</w:tbl>"):], -1)
+	first, last := -1, -1
+	for index, paragraph := range block {
+		if strings.Contains(paragraph, "<w:drawing>") {
+			if first < 0 {
+				first = index
+			}
+			last = index
+		}
+	}
+	if first < 0 {
+		t.Fatal("в спецификации нет печатей")
+	}
+	for index, paragraph := range block[first : len(block)-1] {
+		if !strings.Contains(paragraph, "<w:keepNext/>") {
+			t.Errorf("абзац %d блока подписей отрывается от следующего", first+index)
+		}
+	}
+	// Печать покупателя с поворотом кончается на 177 pt ниже своей строки, шаг строк — 23,8 pt:
+	// строки под ней держат это место, иначе у низа страницы печать выйдет за край.
+	if below := len(block) - 1 - last; below < 7 {
+		t.Errorf("под строкой печати покупателя %d строк, нужно не меньше 7", below)
+	}
+}
+
 func TestTransport(t *testing.T) {
 	for _, wagon := range []string{"7701346", ""} {
 		in := gl60Input(t)
