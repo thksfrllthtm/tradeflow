@@ -25,6 +25,9 @@ FROM migrate/migrate:v4.18.3 AS migrate
 FROM alpine:3.21
 # LibreOffice превращает спецификацию партии перчаток из Word в PDF; шрифты — замена Times New Roman и китайский.
 RUN apk add --no-cache su-exec ca-certificates tzdata libreoffice-writer ttf-liberation font-wqy-zenhei && addgroup -S app && adduser -S app -G app
+# Настоящий Times New Roman, как в спецификациях из Word: шрифты Microsoft скачиваются с SourceForge при сборке слоя.
+# Сайт недоступен — сборка падает, а не молча возвращается к замене (Liberation). Отдельный слой: LibreOffice не переставляется.
+RUN apk add --no-cache msttcorefonts-installer && update-ms-fonts && fc-cache -f
 WORKDIR /app
 COPY --from=backend /out/server /out/bootstrap-admin /app/
 COPY --from=migrate /usr/local/bin/migrate /usr/local/bin/migrate
