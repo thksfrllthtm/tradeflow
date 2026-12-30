@@ -87,7 +87,8 @@ a.gl-file:hover { border-color: var(--tf-green); }
 .gl-table .gl-no { color: var(--tf-muted); font-family: var(--tf-num); }
 .gl-table code { font-size: var(--fs-sm); }
 .gl-photos { display: flex; gap: 6px; }
-.gl-photos img { flex: none; width: 30px; height: 30px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); object-fit: cover; }
+.gl-photos button, .gl-photos button:hover:not(:disabled) { flex: none; width: 30px; height: 30px; padding: 0; overflow: hidden; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); background: var(--tf-chip); cursor: zoom-in; }
+.gl-photos img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .gl-model { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; font-weight: 500; }
 .gl-model > span:first-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Наименование — в две строки: высота строки таблицы та же, а видно вдвое больше. */
