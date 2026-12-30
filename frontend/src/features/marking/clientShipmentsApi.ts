@@ -2,7 +2,7 @@ import { request } from '@/shared/api/client'
 import { type ImporterShipment, type MissingRow, forImporter } from './importerShipmentsApi'
 import type { BillRows, RowBoxes } from './shipmentsApi'
 
-// Накладная клиенту от импортёра: поля — как у ImporterShipment, только получатель — клиент заказа.
+// Накладная клиенту от импортёра: поля — как у ImporterShipment, только получатель — клиент заказа (undoable — он может отменить приёмку).
 export type ClientShipment = Omit<ImporterShipment, 'cargoId' | 'cargoName' | 'cargoDeleted' | 'changedAt' | 'progress'> & {
   clientId: number
   // Клиент удалён: clientName — сохранённое имя.
@@ -19,7 +19,7 @@ const shipmentOf = (item: ClientShipment): ClientShipment => ({
   ...item, items: item.items ?? [], rejectedBySystem: item.rejectedBySystem ?? false, importerDeleted: item.importerDeleted ?? false, clientDeleted: item.clientDeleted ?? false,
 })
 
-// Накладные импортёра клиенту (создаёт их importerStockApi.handOver). Приёмка и отказ — только клиенту, отзыв — только
+// Накладные импортёра клиенту (создаёт их importerStockApi.handOver). Приёмка, её отмена и отказ — только клиенту, отзыв — только
 // импортёру; список — каждому свои (импортёру — отправленные им, клиенту — адресованные ему). Администратору — список и отзыв
 // накладных отключённого импортёра importer.
 export const clientShipmentsApi = {
@@ -34,6 +34,8 @@ export const clientShipmentsApi = {
   // что не приехало, тогда причина note обязательна.
   accept: (id: number, count: number, missing?: MissingRow[], note?: string) =>
     request<ClientShipment>(`${shipmentPath(id)}/accept`, { method: 'POST', body: JSON.stringify({ count, missing, note }) }).then(shipmentOf),
+  // Отменить приёмку: накладная снова ждёт решения. Нельзя — 409.
+  undo: (id: number) => request<ClientShipment>(`${shipmentPath(id)}/undo`, { method: 'POST' }).then(shipmentOf),
   // Причина обязательна; count — как у accept.
   reject: (id: number, note: string, count: number) =>
     request<ClientShipment>(`${shipmentPath(id)}/reject`, { method: 'POST', body: JSON.stringify({ note, count }) }).then(shipmentOf),

@@ -196,7 +196,7 @@ func TestMarkingEditAccess(t *testing.T) {
 	decisions := []string{"/rows/5/edit-decision", "/rows-decision"}
 	for _, path := range decisions {
 		for _, body := range []string{`{"allow":true}`, `{"allow":false,"note":"нет"}`} {
-			o.send(path+", владелец", o.client, http.MethodPost, path, body, http.StatusConflict, "Заказ на модерации: изменения недоступны")
+			o.send(path+", владелец", o.client, http.MethodPost, path, body, http.StatusConflict, "Маркировки уже выданы: изменения недоступны")
 			o.send(path+", чужой клиент", stranger, http.MethodPost, path, body, http.StatusNotFound, "Файл не найден")
 			o.send(path+", модератор", moderator, http.MethodPost, path, body, http.StatusNotFound, "Файл не найден")
 			o.send(path+", другой импортер", foreign, http.MethodPost, path, body, http.StatusForbidden, other)
@@ -234,7 +234,7 @@ func TestMarkingEditAccess(t *testing.T) {
 // Владелец отправленного заказа меняет его, только пока есть открытая ему строка, и только сохранением, проверкой, отправкой и
 // фото; остальное — 409 и тогда. Отправил открытую строку — снова 409 на всё.
 func TestMarkingSentChangeNeedsOpenRow(t *testing.T) {
-	const closed = "Заказ на модерации: изменения недоступны"
+	const closed = "Маркировки уже выданы: изменения недоступны"
 	repo, id := markedOrder(t)
 	o := newEditOrder(t, repo, id)
 	refused := func(name string) {
@@ -339,8 +339,8 @@ func TestMarkingRowEditDismissRefusal(t *testing.T) {
 	}
 }
 
-// Просить нельзя (409): строка отклонена или без статуса, маркировки ещё не открыты, коды нанесены или отправлены, заказ не на
-// модерации. Нанесли или отправили уже после просьбы — разрешить нельзя, коды остаются.
+// Просить нельзя (409): строка на обработке или без статуса, маркировки ещё не открыты, коды нанесены или отправлены, заказ не
+// на модерации. Нанесли или отправили уже после просьбы — разрешить нельзя, коды остаются.
 func TestMarkingRowEditRefused(t *testing.T) {
 	const request, decision = "/rows/5/edit-request", "/rows/5/edit-decision"
 	const notReceived = "Коды строки ещё не получены"
@@ -350,7 +350,6 @@ func TestMarkingRowEditRefused(t *testing.T) {
 
 	repo, id = markedOrder(t)
 	o = newEditOrder(t, repo, id)
-	o.send("отклонена", o.client, http.MethodPost, "/rows/7/edit-request", "", http.StatusConflict, notReceived)
 	decodeMarks(t, stagesPut(o.importer, id, `{"rows":[7],"stage":"processing"}`))
 	o.send("на обработке", o.client, http.MethodPost, "/rows/7/edit-request", "", http.StatusConflict, notReceived)
 	applyRows(t, repo, id, 5)
@@ -1257,7 +1256,7 @@ func TestMarkingRowOpenedDuringCheck(t *testing.T) {
 // статуса, владельцу закрыта, его правки больше не принимаются; коды остальных строк целы. Владельцу — 409, другому импортеру
 // и логисту — 403, чужому клиенту и модератору — 404, строки нет — 400, строка не на правке — 409. Отказы ничего не меняют.
 func TestMarkingRowEditClose(t *testing.T) {
-	const path, closed = "/rows/5/edit-decision", "Заказ на модерации: изменения недоступны"
+	const path, closed = "/rows/5/edit-decision", "Маркировки уже выданы: изменения недоступны"
 	for _, name := range []string{"импортер", "администратор"} {
 		repo, id := markedOrder(t)
 		repo.users[shipStranger] = repository.User{ID: shipStranger, Role: repository.RoleClient}

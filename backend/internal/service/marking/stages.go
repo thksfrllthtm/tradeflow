@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
@@ -32,8 +33,9 @@ const (
 // строка без него пропускается, при rows — ошибка проверки; так же — незаполненная строка (codesBlock): с кодами строка
 // закрыта, дозаполнить её уже не выйдет; без отметки «Заполнить по правилу» коды не выдаются никому — ошибка проверки),
 // уже получившая коды пропускается; rejected — с причиной
-// note; любой другой статус у получившей коды строки удаляет её коды. Снятые и новые коды — без отметки «Коды нанесены»
-// (Applied). Строка, получающая коды впервые, получает и номер
+// note; любой другой статус у получившей коды строки удаляет её коды, а строке с отметкой «Коды нанесены» (Applied) не ставится
+// никем — ConflictError (коды уже на товаре; отметку снимает владелец кодов), у отправленной строки —
+// repository.ErrMarkingCodesShipped. Новые коды — без отметки. Строка, получающая коды впервые, получает и номер
 // коробки (BoxNo, по порядку строк таблицы); номер потом не меняется и не снимается. Заказ клиента, ещё не отправленный на модерацию, —
 // ConflictError; изменился между чтением и записью — ConflictError. Замечания, проверку и отправку не трогает. Маркировки
 // клиенту открываются сами, когда у каждой строки есть маркировка или отказ и хоть одна маркировка, и закрываются, только когда
@@ -97,6 +99,25 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 			}
 		}
 	}
+	if stage != StageReceived {
+		var applied, numbers []int // номера строк файла и порядковые, как на странице заказа
+		for _, i := range targets {
+			if table[i].Applied {
+				applied, numbers = append(applied, table[i].SourceRow), append(numbers, i+1)
+			}
+		}
+		if len(applied) > 0 {
+			// Отправленные — первой причиной: их отметку уже не снять.
+			shipped, err := s.files.MarkingRowsShipped(ctx, id, applied)
+			switch {
+			case err != nil:
+				return nil, err
+			case shipped:
+				return nil, repository.ErrMarkingCodesShipped
+			}
+			return nil, appliedRowsError(numbers)
+		}
+	}
 	// ruled — те же строки с ячейками правила, как их видит сотрудник: вопросы перед выдачей кодов ищутся в них (в базе
 	// столбцы правила — на момент последнего сохранения). Сохраняется по-прежнему table. remarked — строки с
 	// неразобранным замечанием проверки.
@@ -129,11 +150,23 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 	issued := map[string]bool{}
 	rejected := 0 // строк, отклонённых сейчас: у отклонённых раньше сменилась только причина
 	given := 0    // строк, получивших коды сейчас
+	revoked := 0  // строк, коды которых стёрты сейчас
+	var written []repository.MarkingWriteoff
 	for _, i := range targets {
 		row := &table[i]
 		if stage != StageReceived {
 			if stage == StageRejected && row.Stage != StageRejected {
 				rejected++
+			}
+			if row.Stage == StageReceived {
+				revoked++
+			}
+			if row.Marks > 0 {
+				event, err := rowWriteoff(ctx, id, table, i, repository.MarkingWriteoffStage)
+				if err != nil {
+					return nil, err
+				}
+				written = append(written, event)
 			}
 			removed = append(removed, row.SourceRow)
 			row.Stage, row.StageNote, row.Marks, row.Applied = stage, note, 0, false
@@ -203,7 +236,7 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 	if err := setRows(&file, table); err != nil {
 		return nil, err
 	}
-	err = s.files.SaveMarkingStages(ctx, &file, updatedAt, removed, codes)
+	err = s.files.SaveMarkingStages(ctx, &file, updatedAt, removed, codes, written...)
 	if errors.Is(err, repository.ErrMarkingChanged) {
 		return nil, &ConflictError{Message: "Таблица изменилась, повторите"}
 	}
@@ -215,9 +248,37 @@ func (s *Service) SetStages(ctx context.Context, id int64, rows []int, all bool,
 		n.Detail = file.Name + " · " + note
 		s.notifyOwner(ctx, n, file)
 	}
+	s.notifyRevoked(ctx, file, revoked)
 	s.notifyMarksReady(ctx, file)
 	s.notifyMoreMarks(ctx, file, given)
 	return s.File(ctx, id)
+}
+
+// rowWriteoff — списание кодов строки table[i] заказа id по причине reason (repository.MarkingWriteoff…): строка — какой она
+// стоит в table, поэтому до её изменения. Правку строки просил её владелец (EditAsked) — платит клиент, что бы сотрудник ни
+// сделал в ответ: разрешил её или сам сменил статус; иначе — компания.
+func rowWriteoff(ctx context.Context, id int64, table []Row, i int, reason string) (repository.MarkingWriteoff, error) {
+	before, err := json.Marshal(table[i])
+	return repository.MarkingWriteoff{FileID: id, SourceRow: new(table[i].SourceRow), RowNo: new(i + 1), RowBefore: before, Reason: reason,
+		ByID: actorOf(ctx), Ours: table[i].Edit != EditAsked}, err
+}
+
+// appliedRowsError — ответ 409 на снятие кодов у строк rows (порядковые номера, как на странице заказа) с отметкой «Коды нанесены».
+func appliedRowsError(rows []int) error {
+	if len(rows) == 1 {
+		return &ConflictError{Message: fmt.Sprintf("Строка %d отмечена «Коды нанесены»: сначала отметку нужно снять", rows[0])}
+	}
+	slices.Sort(rows)
+	const shown = 10 // номеров в тексте
+	names := make([]string, 0, shown)
+	for _, row := range rows[:min(shown, len(rows))] {
+		names = append(names, strconv.Itoa(row))
+	}
+	list := strings.Join(names, ", ")
+	if len(rows) > shown {
+		list += fmt.Sprintf(" и ещё %d", len(rows)-shown)
+	}
+	return &ConflictError{Message: "Строки " + list + " отмечены «Коды нанесены»: сначала отметку нужно снять"}
 }
 
 // codesBlock — сколько кодов выдать строке («Итого пар») или почему их не выдать (reason): вопрос в ячейке, пустое
@@ -250,20 +311,20 @@ func codesBlock(row Row, fields []Field, remarked bool) (pairs int, reason strin
 }
 
 // MarkCodes — коды строки sourceRow заказа по порядку выдачи; нет кодов или клиенту (client) они не открыты —
-// пустой список, нет заказа — repository.ErrNotFound (администратору requireMarkingFile его не проверяет). cargoID > 0 —
-// только коды логиста cargoID (что строка его, проверяет requireMarkingFile с обработчиком).
-func (s *Service) MarkCodes(ctx context.Context, id int64, sourceRow int, client bool, cargoID int64) ([]string, error) {
+// пустой список, нет заказа — repository.ErrNotFound (администратору requireMarkingFile его не проверяет). holderID > 0 —
+// только коды, с которыми работает логист или импортёр holderID (heldCodes), таких нет — ErrRowNotFound.
+func (s *Service) MarkCodes(ctx context.Context, id int64, sourceRow int, client bool, holderID int64) ([]string, error) {
 	// Коды — до доступа: выданные между двумя чтениями в уже закрытый заказ клиенту не попадут.
 	codes, err := s.files.MarkingCodes(ctx, id, sourceRow)
 	if err != nil {
 		return nil, err
 	}
-	if cargoID > 0 {
-		own, err := s.files.MarkingRowsCodes(ctx, id, []int{sourceRow}, cargoID)
+	if holderID > 0 {
+		own, err := s.heldCodes(ctx, id, []int{sourceRow}, holderID)
 		if err != nil {
 			return nil, err
 		}
-		codes = append([]string{}, own[sourceRow]...)
+		codes = own[sourceRow]
 	}
 	state, err := s.files.MarkingFileCheckState(ctx, id)
 	if err != nil {
@@ -273,6 +334,23 @@ func (s *Service) MarkCodes(ctx context.Context, id int64, sourceRow int, client
 		return []string{}, nil
 	}
 	return codes, nil
+}
+
+// ErrRowNotFound — с кодами строки заказа логист или импортёр не работает: для него её нет.
+var ErrRowNotFound = errors.New("Строка не найдена")
+
+// heldCodes — коды строк rows заказа id, с которыми сейчас работает логист или импортёр holderID
+// (repository.MarkingRowsCodes): логист — пока их не принял импортёр, импортёр, который заказ не ведёт, — из накладных ему. Хоть у
+// одной строки таких кодов нет — ErrRowNotFound.
+func (s *Service) heldCodes(ctx context.Context, id int64, rows []int, holderID int64) (map[int][]string, error) {
+	own, err := s.files.MarkingRowsCodes(ctx, id, rows, holderID)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(rows, func(row int) bool { return len(own[row]) == 0 }) {
+		return nil, ErrRowNotFound
+	}
+	return own, nil
 }
 
 // SetApplied — владелец кодов userID (MarkingFile.HolderID: клиент или поставщик, создавший заказ, у заказа сотрудника — его
@@ -354,7 +432,8 @@ func (s *Service) SetApplied(ctx context.Context, id, userID int64, sourceRows [
 		}
 	}
 	for _, sourceRow := range changed {
-		table[index[sourceRow]].Applied = applied
+		row := &table[index[sourceRow]]
+		row.Applied, row.AppliedAt = applied, new(time.Now()) // снятой отметке время обнулит setRows
 	}
 	updatedAt := file.UpdatedAt
 	if err := setRows(&file, table); err != nil {
@@ -382,12 +461,18 @@ func rowBox(row Row) string {
 // RowCodesXLSX — коды строки sourceRow заказа id файлом Excel (codesXLSX) и его имя: «<артикул>.xlsx» (codesFileName), без
 // артикула — «<код коробки>.xlsx», без кода
 // коробки (rowBox) — «строка-<sourceRow>.xlsx». Нет кодов или клиенту (client) маркировки не открыты — nil; нет заказа —
-// repository.ErrNotFound. cargoID > 0 — только коды логиста cargoID (cargoLines), его кодов нет — nil.
-func (s *Service) RowCodesXLSX(ctx context.Context, id int64, sourceRow int, client bool, cargoID int64) ([]byte, string, error) {
+// repository.ErrNotFound. holderID > 0 — только коды, с которыми он работает (heldCodes, cargoLines).
+func (s *Service) RowCodesXLSX(ctx context.Context, id int64, sourceRow int, client bool, holderID int64) ([]byte, string, error) {
 	// Коды — до заказа, как в MarkCodes: выданные между двумя чтениями в уже закрытый заказ клиенту не попадут.
 	codes, err := s.files.MarkingCodes(ctx, id, sourceRow)
 	if err != nil {
 		return nil, "", err
+	}
+	var own map[int][]string
+	if holderID > 0 {
+		if own, err = s.heldCodes(ctx, id, []int{sourceRow}, holderID); err != nil {
+			return nil, "", err
+		}
 	}
 	file, err := s.files.MarkingFile(ctx, id)
 	if err != nil {
@@ -406,21 +491,15 @@ func (s *Service) RowCodesXLSX(ctx context.Context, id int64, sourceRow int, cli
 		name = box + ".xlsx"
 	}
 	lines := codesLines(row, codes)
-	if cargoID > 0 {
-		own, err := s.files.MarkingRowsCodes(ctx, id, []int{sourceRow}, cargoID)
-		if err != nil {
-			return nil, "", err
-		}
-		if lines = cargoLines(lines, own[sourceRow]); len(lines) == 0 {
-			return nil, "", nil
-		}
+	if holderID > 0 {
+		lines = cargoLines(lines, own[sourceRow])
 	}
 	body, err := codesXLSX(lines)
 	return body, codesFileName([]Row{row}, name), err
 }
 
 // cargoLines — из строк файла кодов (codesLines по всем кодам строки: номера коробок — как на этикетках, даже если
-// строка ушла разным логистам) только с кодами own, как накладная ShipmentWaybillXLSX.
+// строка ушла разным логистам или импортёрам) только с кодами own, как накладная ShipmentWaybillXLSX.
 func cargoLines(lines [][]string, own []string) [][]string {
 	set := make(map[string]bool, len(own))
 	for _, code := range own {
@@ -467,8 +546,9 @@ func fileNamePart(text string) string {
 // RowsCodesXLSX — коды строк sourceRows заказа id одним файлом Excel (codesXLSX): строки в порядке таблицы заказа, коды
 // каждой — в порядке выдачи, строки без кодов пропускаются; имя — по артикулам (codesFileName), без них — «коды-<id>.xlsx». Строк в запросе нет или больше
 // maxShipmentItems — ошибка проверки; кодов нет ни у одной или клиенту (client) маркировки не открыты — nil; нет заказа —
-// repository.ErrNotFound. cargoID > 0 — только коды логиста cargoID (cargoLines), строки без его кодов пропускаются.
-func (s *Service) RowsCodesXLSX(ctx context.Context, id int64, sourceRows []int, client bool, cargoID int64) ([]byte, string, error) {
+// repository.ErrNotFound. holderID > 0 — только коды, с которыми он работает (heldCodes, cargoLines): нет их хоть у одной
+// строки — ErrRowNotFound.
+func (s *Service) RowsCodesXLSX(ctx context.Context, id int64, sourceRows []int, client bool, holderID int64) ([]byte, string, error) {
 	rows := slices.Compact(slices.Sorted(slices.Values(sourceRows)))
 	switch {
 	case len(rows) == 0:
@@ -482,8 +562,8 @@ func (s *Service) RowsCodesXLSX(ctx context.Context, id int64, sourceRows []int,
 		return nil, "", err
 	}
 	var own map[int][]string
-	if cargoID > 0 {
-		if own, err = s.files.MarkingRowsCodes(ctx, id, rows, cargoID); err != nil {
+	if holderID > 0 {
+		if own, err = s.heldCodes(ctx, id, rows, holderID); err != nil {
 			return nil, "", err
 		}
 	}
@@ -502,14 +582,14 @@ func (s *Service) RowsCodesXLSX(ctx context.Context, id int64, sourceRows []int,
 	var coded []Row
 	for _, row := range table {
 		rowLines := codesLines(row, codes[row.SourceRow])
-		if cargoID > 0 {
+		if holderID > 0 {
 			rowLines = cargoLines(rowLines, own[row.SourceRow])
 		}
 		if len(rowLines) > 0 {
 			lines, coded = append(lines, rowLines...), append(coded, row)
 		}
 	}
-	if len(lines) == 0 { // коды есть только у строк, которых уже нет в таблице (у логиста — или его кодов нет)
+	if len(lines) == 0 { // коды есть только у строк, которых уже нет в таблице
 		return nil, "", nil
 	}
 	body, err := codesXLSX(lines)

@@ -2,8 +2,8 @@ package marking
 
 // Приёмка клиентом — шаг после склада импортёра (importer_operations.go): накладные, которые создала передача клиенту
 // (repository.CreateMarkingImporterOperation). Клиент принимает накладную (целиком или без не приехавших коробок) или
-// отклоняет с причиной — отклонённое и не приехавшее снова у импортёра в обороте; пока он не решил, импортёр может
-// отозвать её целиком. Клиент видит только накладную, её строки и коробки: доступа к самому заказу она не даёт.
+// отклоняет с причиной — отклонённое и не приехавшее снова у импортёра в обороте; приёмку без недостачи он может отменить.
+// Пока он не решил, импортёр может отозвать её целиком. Клиент видит только накладную, её строки и коробки: доступа к самому заказу она не даёт.
 
 import (
 	"context"
@@ -80,11 +80,23 @@ func (s *Service) AcceptClientShipment(ctx context.Context, id, clientID int64, 
 		if len(missing) > 0 {
 			title += " с недостачей"
 		}
+		s.readBill(ctx, clientID, id, NoticeClientBillSent)
 		s.notify(ctx, clientID, toImporter, repository.MarkingNotification{Kind: NoticeClientBillAccepted, Title: title,
-			Detail: shipment.ClientName, FileID: s.billOrder(ctx, shipment), BillID: &id}, shipment.ImporterID)
+			Detail: noticeDetail(shipment.ClientName, note), FileID: s.billOrder(ctx, shipment), BillID: &id}, shipment.ImporterID)
 		if len(missing) > 0 {
 			s.notifyStockReturned(ctx, shipment, note)
 		}
+		var items []repository.MarkingShipmentItem
+		if err := json.Unmarshal(shipment.Items, &items); err != nil {
+			log.Printf("marking client shipment %d: items not read for notification: %v", id, err)
+		}
+		var files []int64
+		for _, item := range items {
+			if item.Status != repository.MarkingShipmentRejected { // не приехала вся строка
+				files = append(files, item.FileID)
+			}
+		}
+		s.notifyDelivered(ctx, "Клиент принял коды", shipment.ImporterID, clientID, files)
 	}
 	return shipment, err
 }
@@ -102,9 +114,34 @@ func (s *Service) RejectClientShipment(ctx context.Context, id, clientID int64, 
 	shipment, err := s.files.MarkingClientShipment(ctx, id)
 	shipment = clientShipmentView(shipment)
 	if err == nil {
+		s.readBill(ctx, clientID, id, NoticeClientBillSent)
 		s.notify(ctx, clientID, toImporter, repository.MarkingNotification{Kind: NoticeClientBillRejected, FileID: s.billOrder(ctx, shipment), BillID: &id,
 			Title: fmt.Sprintf("Клиент отклонил накладную № %d", id), Detail: shipment.ClientName + " · " + note}, shipment.ImporterID)
 		s.notifyStockReturned(ctx, shipment, note)
+	}
+	return shipment, err
+}
+
+// UndoClientShipment — клиент clientID отменяет ошибочную приёмку адресованной ему накладной id: она снова ждёт его решения
+// (repository.UndoMarkingClientShipment). Нет или чужая — repository.ErrNotFound; не принята, принята с недостачей, импортёра
+// больше нет — ConflictError, ничего не изменено. Возвращает накладную.
+func (s *Service) UndoClientShipment(ctx context.Context, id, clientID int64) (repository.MarkingClientShipment, error) {
+	if err := s.files.UndoMarkingClientShipment(ctx, id, clientID); err != nil {
+		switch {
+		case errors.Is(err, repository.ErrMarkingShipmentNotAccepted):
+			err = &ConflictError{Message: "Передача не принята: обновите страницу"}
+		case errors.Is(err, repository.ErrMarkingShipmentPartial):
+			err = &ConflictError{Message: "Передача принята с недостачей, часть кодов уже вернулась импортёру: приёмку отменить нельзя"}
+		case errors.Is(err, repository.ErrMarkingImporterGone):
+			err = &ConflictError{Message: "Импортёра, который отправил передачу, больше нет: приёмку отменить нельзя"}
+		}
+		return repository.MarkingClientShipment{}, err
+	}
+	shipment, err := s.files.MarkingClientShipment(ctx, id)
+	shipment = clientShipmentView(shipment)
+	if err == nil {
+		s.notify(ctx, clientID, toImporter, repository.MarkingNotification{Kind: NoticeClientBillUndone, FileID: s.billOrder(ctx, shipment), BillID: &id,
+			Title: fmt.Sprintf("Клиент отменил приёмку накладной № %d", id), Detail: shipment.ClientName}, shipment.ImporterID)
 	}
 	return shipment, err
 }
@@ -208,7 +245,8 @@ func (s *Service) RecallClientShipment(ctx context.Context, id, importerID int64
 	if err != nil {
 		return err
 	}
-	// Накладной больше нет — ссылки на неё тоже.
+	// Накладной больше нет — ссылки на неё тоже, а «примите накладную» прочитано.
+	s.readBill(ctx, shipment.ClientID, id, NoticeClientBillSent)
 	s.notify(ctx, importerID, toClient, repository.MarkingNotification{Kind: NoticeClientBillRecalled,
 		Title: fmt.Sprintf("Импортёр отозвал накладную № %d", id)}, shipment.ClientID)
 	if admin {

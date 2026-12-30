@@ -25,7 +25,7 @@ const clientCodesBack = "handover_id = NULL, client_shipment_id = NULL"
 
 // MarkingClientShipment — накладная импортёра клиенту; имена, удалённые стороны, Items и RejectedBySystem (клиент
 // удалён, отключён, сменил роль) — как у MarkingImporterShipment. OperationID — операция handover, которой переданы
-// коды, наружу не отдаётся.
+// коды, наружу не отдаётся. Undoable — клиент может отменить приёмку (markingClientUndoable), только чтение.
 type MarkingClientShipment struct {
 	ID                  int64      `json:"id" gorm:"primaryKey"`
 	OperationID         int64      `json:"-"`
@@ -43,6 +43,7 @@ type MarkingClientShipment struct {
 	CodeCount           int        `json:"codeCount"`
 	CreatedAt           time.Time  `json:"createdAt" gorm:"default:now()"`
 	DecidedAt           *time.Time `json:"decidedAt"`
+	Undoable            bool       `json:"undoable" gorm:"->;-:migration"`
 	Items               JSON       `json:"items" gorm:"type:jsonb"`
 	// ImporterShipmentID — накладная логистики, из которой импортёр передал эти коды (MarkingOperationItem; 0 — из всех
 	// принятых и у старых операций). Колонки нет — из операции; в ответе — только отправителю (marking.ClientShipments).
@@ -156,12 +157,18 @@ func createMarkingClientShipments(tx *gorm.DB, operation MarkingImporterOperatio
 	return shipments, nil
 }
 
-// markingClientShipments — накладные клиентам с именами импортёра и клиента, как markingImporterShipments.
+// markingClientUndoable — условие «приёмку накладной клиенту можно отменить» (s — накладная, m — её импортёр в users; правила —
+// UndoMarkingClientShipment): принята, без недостачи (решения по позициям — только у неё), импортёр не удалён и ещё импортёр.
+const markingClientUndoable = `(s.status = '` + MarkingShipmentAccepted + `' AND s.importer_deleted_name IS NULL AND m.role = '` + RoleImporter + `'
+	AND NOT s.items @> '[{"status":"` + MarkingShipmentAccepted + `"}]' AND NOT s.items @> '[{"status":"` + MarkingShipmentRejected + `"}]')`
+
+// markingClientShipments — накладные клиентам с именами импортёра и клиента, как markingImporterShipments; undoable —
+// markingClientUndoable.
 func (r *Repository) markingClientShipments(ctx context.Context) *gorm.DB {
 	return r.db.WithContext(ctx).Table("marking_client_shipments AS s").
 		Joins("JOIN users m ON m.id = s.importer_id").Joins("JOIN users c ON c.id = s.client_id").
 		Select("s.*, COALESCE(s.importer_deleted_name, " + markingImporterName("m") + ") AS importer_name, s.importer_deleted_name IS NOT NULL AS importer_deleted, " +
-			"COALESCE(s.client_deleted_name, NULLIF(c.name, ''), c.email) AS client_name, s.client_deleted_name IS NOT NULL AS client_deleted, " +
+			"COALESCE(s.client_deleted_name, NULLIF(c.name, ''), c.email) AS client_name, s.client_deleted_name IS NOT NULL AS client_deleted, " + markingClientUndoable + " AS undoable, " +
 			"COALESCE((SELECT (o.items->0->>'importerShipmentId')::bigint FROM marking_importer_operations o WHERE o.id = s.operation_id), 0) AS importer_shipment_id")
 }
 
@@ -247,6 +254,53 @@ func (r *Repository) RejectMarkingClientShipment(ctx context.Context, id, client
 			return fmt.Errorf("reject marking client shipment: %w", err)
 		}
 		return returnClientShipmentCodes(tx, []int64{id})
+	})
+}
+
+// UndoMarkingClientShipment — действующий клиент clientID отменяет свою приёмку накладной id: она снова ждёт его (sent,
+// decided_at NULL), коды остаются в ней. Нет или чужая — ErrNotFound, не принята — ErrMarkingShipmentNotAccepted, принята с
+// недостачей (часть кодов уже вернулась импортёру) — ErrMarkingShipmentPartial, импортёр удалён или сменил роль (после отказа
+// коды вернулись бы не импортёру) — ErrMarkingImporterGone; ничего не изменено. Отключённый импортёр не мешает: за него
+// действует администратор.
+//
+// Сначала клиент и импортёр (KEY SHARE, по id), потом накладная — как UndoMarkingImporterShipment: отключение, смена роли и
+// удаление (FOR UPDATE на сотрудника, затем его накладные) либо закончились раньше и видны здесь, либо ждут и находят
+// накладную уже ждущей: клиента — отклонят её, импортёра — посчитают её коды за ним (markingCodesHeld).
+func (r *Repository) UndoMarkingClientShipment(ctx context.Context, id, clientID int64) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var active []int64
+		if err := tx.Raw(`SELECT id FROM users WHERE id = ? AND role = ? AND disabled_at IS NULL
+				OR id = (SELECT importer_id FROM marking_client_shipments WHERE id = ?) AND role = ?
+			ORDER BY id FOR KEY SHARE`, clientID, RoleClient, id, RoleImporter).Scan(&active).Error; err != nil {
+			return fmt.Errorf("lock marking client and importer: %w", err)
+		}
+		if !slices.Contains(active, clientID) {
+			return ErrNotFound
+		}
+		var shipment MarkingClientShipment
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND client_id = ?", id, clientID).Take(&shipment).Error
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			return ErrNotFound
+		case err != nil:
+			return fmt.Errorf("lock marking client shipment: %w", err)
+		case shipment.Status != MarkingShipmentAccepted:
+			return ErrMarkingShipmentNotAccepted
+		case shipment.ImporterDeletedName != nil || !slices.Contains(active, shipment.ImporterID):
+			return ErrMarkingImporterGone
+		}
+		var items []MarkingShipmentItem
+		if err := json.Unmarshal(shipment.Items, &items); err != nil {
+			return fmt.Errorf("read marking client shipment items: %w", err)
+		}
+		if slices.ContainsFunc(items, func(item MarkingShipmentItem) bool { return !item.Waiting() }) {
+			return ErrMarkingShipmentPartial
+		}
+		if err := tx.Model(&MarkingClientShipment{}).Where("id = ?", id).
+			Updates(map[string]any{"status": MarkingShipmentSent, "decided_at": nil}).Error; err != nil {
+			return fmt.Errorf("undo marking client shipment: %w", err)
+		}
+		return nil
 	})
 }
 

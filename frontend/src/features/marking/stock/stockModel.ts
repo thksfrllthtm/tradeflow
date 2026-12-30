@@ -21,6 +21,8 @@ export const dateTimeText = (iso: string | null) => iso ? `${dateText(iso)}, ${f
 // Подписи с числом: «1 код», «2 кода», «5 кодов».
 export const codesText = (count: number) => `${formatRuNumber(count)} ${plural(count, 'код', 'кода', 'кодов')}`
 export const rowsText = (count: number) => `${formatRuNumber(count)} ${plural(count, 'строка', 'строки', 'строк')}`
+// Номера накладных (bills — через «, »): «накладная № 20588», «накладные № 20588, 20589»; to — кому: «накладная импортёру № 20588».
+export const billNote = (bills: string, to = '') => `${bills.includes(',') ? 'накладные' : 'накладная'}${to && ` ${to}`} № ${bills}`
 
 // Кодов у позиции передачи: «120», приехало не всё — принято из отправленных: «108 из 120».
 export const itemCountText = (item: ShipmentItem) => item.missing ? `${formatRuNumber(item.count - item.missing)} из ${formatRuNumber(item.count)}` : formatRuNumber(item.count)

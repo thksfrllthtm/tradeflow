@@ -278,14 +278,15 @@ export function scopeCounts(items: Scoped[], userId: number): Record<OrderScope,
 }
 
 // Заказ в списке логиста. file — нет, если все его строки отклонены: такой заказ сервер в списке не отдаёт. bills — его
-// накладные (новые сверху), в составе — только строки этого заказа; senders — отправители, кроме самого клиента.
+// накладные (ждущие приёмки, затем новые сверху), в составе — только строки этого заказа; sentAt — когда отправлена первая из bills:
+// её номер в списке стоит первым (накладных нет — когда создан заказ); senders — отправители, кроме самого клиента.
 // Числа — строк: rows — всего (и отклонённые), waiting — ждут приёмки, returned — вернул импортёр (они же в toSend),
 // sent — ждут импортёра, accepted — принял импортёр. toSend — строки с кодами у логиста, count — кодов. stock — строки склада
-// заказа; importers — кому отправлено и кто принял; at — кодов заказа в каждом месте, codes — всего (заказ отклонён целиком —
+// заказа; importers — кому отправлено и кто принял, importerBills — номера этих накладных импортёру; at — кодов заказа в каждом месте, codes — всего (заказ отклонён целиком —
 // кодов в отклонённых строках).
 export type CargoOrder = {
-  fileId: number; name: string; client: string; createdAt: string; file?: MarkingFileSummary
-  bills: Shipment[]; senders: string[]; stock: CargoStockRow[]; importers: string[]
+  fileId: number; name: string; client: string; sentAt: string; file?: MarkingFileSummary
+  bills: Shipment[]; senders: string[]; stock: CargoStockRow[]; importers: string[]; importerBills: string[]
   rows: number; waiting: number; returned: number; sent: number; accepted: number; rejected: number
   toSend: { sourceRow: number; count: number }[]
   at: Record<HeldPlace, number>; codes: number
@@ -305,6 +306,9 @@ export const CARGO_PLACES: { place: CargoPlace; title: string; group: string }[]
 ]
 
 export const sum = <T>(items: T[], count: (item: T) => number) => items.reduce((total, item) => total + count(item), 0)
+
+// Имена или номера, которые сервер отдаёт строками через «, », — списком без повторов и пустых.
+export const listed = (texts: (string | undefined)[]) => [...new Set(texts.flatMap((text) => text?.split(', ') ?? []))].filter(Boolean)
 
 // Заказы логиста из его списка заказов, накладных и склада: ждущие приёмки — первыми, дальше — как отдал сервер.
 export function cargoOrders(files: MarkingFileSummary[], shipments: Shipment[], stock: CargoStockRow[]): CargoOrder[] {
@@ -338,10 +342,11 @@ export function cargoOrders(files: MarkingFileSummary[], shipments: Shipment[], 
     const at = { take, stock: sum(own, (row) => row.atCargo), way: sum(own, (row) => row.sent), importer: sum(own, (row) => row.accepted - (row.handed ?? 0)), client: sum(own, (row) => row.handed ?? 0) }
     const client = file ? file.clientName : items.find((item) => item.orderClient)?.orderClient || bills[0].clientName
     return {
-      fileId, name: file?.name ?? items[0].fileName, client, createdAt: file?.createdAt ?? bills[0].createdAt, file, bills,
+      fileId, name: file?.name ?? items[0].fileName, client, sentAt: bills[0]?.createdAt ?? file!.createdAt, file, bills,
       senders: [...new Set(bills.map((bill) => bill.clientName))].filter((name) => name && name !== client),
       stock: own,
-      importers: [...new Set(own.flatMap((row) => [row.sentTo, row.acceptedBy].flatMap((names) => names?.split(', ') ?? [])))].filter(Boolean),
+      importers: listed(own.flatMap((row) => [row.sentTo, row.acceptedBy])),
+      importerBills: listed(own.flatMap((row) => [row.sentBills, row.acceptedBills])),
       rows: Math.max(file?.rows ?? 0, last.size),
       waiting: waiting.size,
       returned: own.filter((row) => row.atCargo > 0 && row.returned).length,
@@ -559,14 +564,14 @@ export function placeGroupPage<P, T>(places: Places<P>, placeOf: (item: T) => P,
 export const cargoGroups = (orders: CargoOrder[], closed: ReadonlySet<CargoPlace>, page: number, size: number) => placeGroups(CARGO_PLACES, cargoPlace, orders, closed, page, size)
 export const cargoGroupPage = (orders: CargoOrder[], closed: ReadonlySet<CargoPlace>, place: CargoPlace, size: number) => placeGroupPage(CARGO_PLACES, cargoPlace, orders, closed, place, size)
 
-// Поиск логиста: клиент, отправитель, файл, № накладной, артикул и код коробки — строки (15271-003) или одной коробки
+// Поиск логиста: клиент, отправитель, файл, № накладной (от клиента и импортёру), артикул и код коробки — строки (15271-003) или одной коробки
 // (15271-003-002).
 export function cargoMatches(order: CargoOrder, query: string): boolean {
   const items = order.bills.flatMap((bill) => bill.items)
   const box = query.trim().toLowerCase()
   return items.some((item) => item.boxCode && box.startsWith(`${item.boxCode.toLowerCase()}-`)) || orderMatches({
     clientName: [order.client, ...order.senders].join('\n'),
-    name: [order.name, ...order.bills.flatMap((bill) => [`№ ${bill.id}`, `№${bill.id}`]), ...items.flatMap((item) => [item.article, item.boxCode ?? ''])].join('\n'),
+    name: [order.name, ...[...order.bills.map((bill) => bill.id), ...order.importerBills].flatMap((id) => [`№ ${id}`, `№${id}`]), ...items.flatMap((item) => [item.article, item.boxCode ?? ''])].join('\n'),
   }, query)
 }
 

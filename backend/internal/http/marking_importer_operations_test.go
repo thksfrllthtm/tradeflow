@@ -911,7 +911,10 @@ func TestMarkingHandOverRedirectHTTP(t *testing.T) {
 			}
 			want := repository.MarkingRowCodePath{Shipped: 3, Accepted: 3, Importer: 3, Circulated: 2, ClientWaiting: waiting, Handed: handed}
 			if tc.sees {
-				want.Recipient, want.OtherWaiting = "Другой клиент", waiting
+				want.Recipient, want.OtherWaiting, want.ClientBills = "Другой клиент", waiting, "1"
+			}
+			if tc.role != repository.RoleClient && tc.role != repository.RoleSupplier {
+				want.ImporterBills = "1"
 			}
 			if got := codePathOf(t, response)["5"]; got != want {
 				t.Errorf("%s, %s: %+v, ждали %+v", name, tc.role, got, want)

@@ -71,7 +71,8 @@ func ordRun(t *testing.T, name string, notices *noticeMemory, id int64, steps []
 	}
 }
 
-// Закрепление заказа и возврат — владельцу любого вида: кто и что сделал, вторая строка — файл и клиент, если это не он сам.
+// Закрепление заказа и возврат — владельцу любого вида: кто и что сделал, вторая строка — файл и клиент, если это не он сам;
+// взял импортёр — файл и он.
 // Отказ в действии, закрепление за тем же и снятие незакреплённого — никому; администраторам — ничего.
 func TestMarkingOrderNoticesOwner(t *testing.T) {
 	for _, owner := range ordOwners {
@@ -89,7 +90,7 @@ func TestMarkingOrderNoticesOwner(t *testing.T) {
 		const post, put = http.MethodPost, http.MethodPut
 		ordRun(t, owner.name, notices, id, []ordStep{
 			{"взять владельцу нельзя", self, post, "/take", "", http.StatusForbidden, nil},
-			{"взять", ivan, post, "/take", "", 0, []notice{own("order_taken", "Импортёр взял заказ в работу")}},
+			{"взять", ivan, post, "/take", "", 0, []notice{{owner.user.ID, "order_taken", "Импортёр взял заказ в работу", "заказ.xlsx · Иван", id, 0}}},
 			{"взять взятый", petr, post, "/take", "", http.StatusConflict, nil},
 			{"снять чужое", petr, post, "/release", "", http.StatusForbidden, nil},
 			{"закрепить за тем же", admin, put, "/assignee", `{"userId":2}`, 0, nil},
@@ -219,7 +220,7 @@ func TestMarkingOrderNoticesDecided(t *testing.T) {
 			owner.set(repo, id)
 			author, petr, answer := notices.on(as(repo, 1, owner.user.Role)), notices.on(as(repo, 3, repository.RoleImporter)), notices.on(as(repo, actor, repo.users[actor].Role))
 			own := func(kind, title, detail string) []notice { return []notice{{1, kind, title, detail, id, 0}} }
-			asked := []notice{{2, "edit_asked", "Просят изменить строку", owner.staff, id, 0}}
+			asked := []notice{{2, "edit_asked", "Просят изменить строку 1", owner.staff + " · Сандалии", id, 0}}
 			rowsAsked := []notice{{2, "rows_asked", "Просят добавить строки: 2", owner.staff, id, 0}}
 			ordRun(t, name, notices, id, []ordStep{
 				{"ответ без просьбы", answer, post, decision, yes, http.StatusConflict, nil},
@@ -249,17 +250,35 @@ func TestMarkingOrderNoticesDecided(t *testing.T) {
 	}
 }
 
-// ordReady — «маркировки готовы» заказа id сотрудникам users: вторая строка — только имя файла.
+// ordReady — «маркировки готовы» заказа id сотрудникам users: вторая строка — только имя файла. Автору-сотруднику (не импортёру)
+// вместе с клиентом заказа — что наносить может клиент: сам он не может.
 func ordReady(id int64, users ...int64) (list []notice) {
 	for _, user := range users {
-		list = append(list, notice{user, "marks_ready", "Маркировки готовы — можно наносить", "заказ.xlsx", id, 0})
+		title := "Маркировки готовы — можно наносить"
+		if user == 4 && slices.Contains(users, orderClient) {
+			title = "Маркировки готовы — клиент может наносить"
+		}
+		list = append(list, notice{user, "marks_ready", title, "заказ.xlsx", id, 0})
+	}
+	return list
+}
+
+// ordRevoked — «отозваны маркировки по строкам: rows» заказа id тем же, кому «готовы»; closed — кодов в заказе не осталось: клиенту
+// заказа сотрудника он больше не открыт, и ссылки у него нет.
+func ordRevoked(id int64, rows int, closed bool, users ...int64) (list []notice) {
+	for _, user := range users {
+		link := id
+		if closed && user == orderClient {
+			link = 0
+		}
+		list = append(list, notice{user, "marks_revoked", fmt.Sprintf("Отозваны маркировки по строкам: %d", rows), "заказ.xlsx · прежние коды недействительны", link, 0})
 	}
 	return list
 }
 
 // Коды получила последняя строка — маркировки открылись: узнают владелец заказа и клиент заказа сотрудника (клиент заказа
-// поставщика — нет), кроме того, кто выдал коды, и отключённых. Повторная выдача — никому; закрылись и открылись снова — ещё
-// раз. Гонка и заказ сотрудника без клиента (маркировки не открываются) — никому.
+// поставщика — нет), кроме того, кто выдал коды, и отключённых. Повторная выдача — никому; коды сняли — отозваны, тем же; выдали
+// снова — ещё раз. Гонка и заказ сотрудника без клиента (маркировки не открываются) — никому.
 func TestMarkingOrderNoticesMarksReady(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -305,14 +324,15 @@ func TestMarkingOrderNoticesMarksReady(t *testing.T) {
 			stage("на обработке", "processing", http.StatusOK, nil),
 			stage("получена", "received", http.StatusOK, ordReady(id, tc.want...)),
 			stage("получена ещё раз", "received", http.StatusOK, nil),
-			stage("снята — закрылись", "", http.StatusOK, nil),
+			stage("снята — закрылись", "", http.StatusOK, ordRevoked(id, 1, true, tc.want...)),
 			stage("получена снова", "received", http.StatusOK, ordReady(id, tc.want...)),
 		})
 	}
 }
 
 // Маркировки открывает не только выдача кодов: отказ последней строке, удаление последней строки без решения, повторная отправка
-// возвращённого заказа и клиент, указанный заказу сотрудника. Уже открытые — правка таблицы, отказ и новая строка — никому.
+// возвращённого заказа и клиент, указанный заказу сотрудника. Уже открытые — правка таблицы и новая строка — никому,
+// а отказ строке с кодами — ещё и отзыв кодов.
 func TestMarkingOrderNoticesMarksReadyOther(t *testing.T) {
 	// remove — тело PUT, которое удаляет из таблицы строку 7.
 	remove := func(server *Server, id int64) string {
@@ -328,7 +348,7 @@ func TestMarkingOrderNoticesMarksReadyOther(t *testing.T) {
 			append(ordReady(id, 1), notice{1, "rows_rejected", "Отклонены строки: 1", "заказ.xlsx · нет пар", id, 0})},
 		{"та же таблица", ivan, put, "", tableBody(t, ivan, id, nil), http.StatusOK, nil},
 		{"отказ другой", ivan, put, "/stages", `{"rows":[6],"stage":"rejected","note":"брак"}`, http.StatusOK,
-			[]notice{{1, "rows_rejected", "Отклонены строки: 1", "заказ.xlsx · брак", id, 0}}},
+			append(ordRevoked(id, 1, false, 1), notice{1, "rows_rejected", "Отклонены строки: 1", "заказ.xlsx · брак", id, 0})},
 		{"новая строка", ivan, post, "/rows", "", http.StatusOK, nil},
 	})
 
@@ -411,9 +431,9 @@ func TestMarkingOrderNoticesMoreMarksAfterEdit(t *testing.T) {
 		o := newEditOrder(t, repo, id)
 		notices.on(o.client)
 		notices.on(o.importer)
-		staff := func(kind, title string) []notice { return []notice{{2, kind, title, owner.staff, id, 0}} }
+		staff := func(kind, title, detail string) []notice { return []notice{{2, kind, title, detail, id, 0}} }
 		ordRun(t, owner.name, notices, id, []ordStep{
-			{"просьба", o.client, post, "/rows/5/edit-request", "", http.StatusOK, staff("edit_asked", "Просят изменить строку")},
+			{"просьба", o.client, post, "/rows/5/edit-request", "", http.StatusOK, staff("edit_asked", "Просят изменить строку 1", owner.staff+" · Сандалии")},
 			{"разрешение", o.importer, post, "/rows/5/edit-decision", `{"allow":true}`, http.StatusOK,
 				[]notice{{1, "edit_decided", "Вам разрешили изменить строку", owner.detail, id, 0}}},
 		})
@@ -424,7 +444,7 @@ func TestMarkingOrderNoticesMoreMarksAfterEdit(t *testing.T) {
 		ordRun(t, owner.name, notices, id, []ordStep{
 			{"правка", o.client, put, "", edited, http.StatusOK, nil},
 			{"проверка", o.client, post, "/check", "", http.StatusOK, nil},
-			{"отправка", o.client, post, "/submit", "", http.StatusOK, staff("rows_resent", "Исправленные строки снова на модерации")},
+			{"отправка", o.client, post, "/submit", "", http.StatusOK, staff("rows_resent", "Исправленные строки снова на модерации", owner.staff)},
 			{"коды снова", o.importer, put, "/stages", `{"rows":[5],"stage":"received"}`, http.StatusOK, ordMore(id, 1, 1)},
 			{"ещё раз", o.importer, put, "/stages", `{"rows":[5],"stage":"received"}`, http.StatusOK, nil},
 		})
@@ -432,7 +452,8 @@ func TestMarkingOrderNoticesMoreMarksAfterEdit(t *testing.T) {
 }
 
 // Коды строкам при открытых маркировках: число — только строки, получившие коды сейчас; узнают владелец и клиент заказа
-// сотрудника, кроме выдавшего. Гонка — никому; сняли все коды (закрылись) и выдали снова — одно «маркировки готовы».
+// сотрудника, кроме выдавшего. Гонка — никому; сняли коды — отозваны, тем же; сняли все (закрылись) и выдали снова — одно
+// «маркировки готовы».
 func TestMarkingOrderNoticesMoreMarks(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -463,14 +484,14 @@ func TestMarkingOrderNoticesMoreMarks(t *testing.T) {
 		stage := func(name, rows, stage string, code int, want []notice) ordStep {
 			return ordStep{name, server, http.MethodPut, "/stages", `{"rows":` + rows + `,"stage":"` + stage + `"}`, code, want}
 		}
-		ordRun(t, tc.name, notices, id, []ordStep{stage("снята одна", "[5]", "", http.StatusOK, nil)})
+		ordRun(t, tc.name, notices, id, []ordStep{stage("снята одна", "[5]", "", http.StatusOK, ordRevoked(id, 1, false, tc.want...))})
 		repo.beforeStages = func() { repo.files[id].UpdatedAt = repo.files[id].UpdatedAt.Add(time.Microsecond) }
 		ordRun(t, tc.name, notices, id, []ordStep{stage("гонка", "[5]", "received", http.StatusConflict, nil)})
 		repo.beforeStages = nil
 		ordRun(t, tc.name, notices, id, []ordStep{
 			stage("две новые и одна с кодами", "[5,6,7]", "received", http.StatusOK, ordMore(id, 2, tc.want...)),
 			stage("новых нет", "[5,6,7]", "received", http.StatusOK, nil),
-			stage("сняты все — закрылись", "[5,6,7]", "", http.StatusOK, nil),
+			stage("сняты все — закрылись", "[5,6,7]", "", http.StatusOK, ordRevoked(id, 3, true, tc.want...)),
 			stage("часть, ещё закрыты", "[5,6]", "received", http.StatusOK, nil),
 			stage("последняя — открылись", "[7]", "received", http.StatusOK, ordReady(id, tc.want...)),
 		})

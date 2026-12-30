@@ -50,7 +50,8 @@ func TestMarkingFileQueries(t *testing.T) {
 	var sheetErr error
 	sheet := run(func() { sheetErr = repo.replaceMarkingSheet(ctx, file) })
 	check := run(func() { _ = repo.SaveMarkingCheck(ctx, file) })
-	deleted := run(func() { _ = repo.DeleteMarkingFile(ctx, 7, 0) })
+	// Снимок и списание кодов — в той же транзакции (TestDeleteMarkingFileKeepsSnapshot).
+	deleted := run(func() { _ = repo.deleteMarkingFile(ctx, 7, 0) })
 	empty := *file
 	empty.RowCount = 0
 	emptyTable := run(func() { _ = repo.saveMarkingTable(ctx, &empty, false, false) })
@@ -58,7 +59,7 @@ func TestMarkingFileQueries(t *testing.T) {
 	var accessErr error
 	access := run(func() { _, accessErr = repo.MarkingFileAccess(ctx, 7) })
 	// В DryRun строк нет — как файла нет: ErrNotFound. Доступу нужны ещё роль владельца и за кем закреплён заказ.
-	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.returned_at IS NOT NULL AS returned, f.assignee_id, `+markingHolder+` AS holder_id, COALESCE(`+markingNoLogin("cl")+`, false) AS client_no_login, f.edit_open_count > 0 AS edit_open FROM marking_files AS f `+
+	if len(access) != 1 || access[0] != `SELECT f.created_by, COALESCE(u.role, '') AS owner_role, f.sent_count, f.returned_at IS NOT NULL AS returned, f.assignee_id, `+markingHolder+` AS holder_id, COALESCE(`+markingNoLogin("cl")+`, false) AS client_no_login, f.edit_open_count > 0 AS edit_open, f.marks_opened_at IS NOT NULL AS marks_opened FROM marking_files AS f `+
 		`LEFT JOIN users u ON u.id = f.created_by LEFT JOIN users cl ON cl.id = f.client_id WHERE f.id = 7` || !errors.Is(accessErr, ErrNotFound) {
 		t.Errorf("владелец файла: %v, %v", access, accessErr)
 	}
@@ -124,8 +125,12 @@ func TestMarkingFileQueries(t *testing.T) {
 		!errors.Is(sheetErr, ErrNotFound) {
 		t.Errorf("смена листа: %v, %v", sheet, sheetErr)
 	}
-	// Удаление — с проверкой автора; в DryRun строк нет — второй запрос ищет заказ: нет его или сменился автор.
-	if len(deleted) != 2 || deleted[0] != `DELETE FROM marking_files WHERE id = 7 AND (0 = 0 OR created_by = 0)` || deleted[1] != `SELECT count(*) FROM marking_files WHERE id = 7` {
+	// Удаление — с проверкой автора, а у автора — и отметок «Коды нанесены» (администратору отметка не мешает; на коды в
+	// передаче откажет триггер); в DryRun строк нет — второй запрос ищет заказ: нет его, сменился автор, коды в передаче или
+	// стоит отметка.
+	if len(deleted) != 2 || deleted[0] != `DELETE FROM marking_files WHERE id = 7 AND (0 = 0 OR created_by = 0 AND NOT table_rows @> '[{"applied": true}]')` ||
+		deleted[1] != `SELECT 0 = 0 OR COALESCE(created_by = 0, false) AS own, `+
+			`EXISTS (SELECT 1 FROM marking_codes c WHERE c.file_id = marking_files.id AND c.shipment_id IS NOT NULL) AS shipped FROM marking_files WHERE id = 7` {
 		t.Errorf("удаление: %v", deleted)
 	}
 	for name, got := range map[string][]string{"список": list, "файл": one,
@@ -250,9 +255,9 @@ func TestMarkingFileQueries(t *testing.T) {
 			t.Errorf("таблица или смена листа без %q:\n%s\n%s", part, table[0], sheet[0])
 		}
 	}
-	// Отправка с таблицей (снято отклонение строк) — та же условная запись ставит таблицу, rejected_count = 0 и закрывает маркировки.
+	// Отправка с таблицей (снято открытие для правки) — та же условная запись ставит таблицу, rejected_count — по ней и закрывает маркировки.
 	withRows := run(func() { _ = repo.markMarkingSent(ctx, 7, at, JSON(`[{"sourceRow":2}]`)) })
-	if len(withRows) != 1 || !strings.Contains(withRows[0], `"table_rows"='[{"sourceRow":2}]'`) || !strings.Contains(withRows[0], `"rejected_count"=0`) ||
+	if len(withRows) != 1 || !strings.Contains(withRows[0], `"table_rows"='[{"sourceRow":2}]'`) || !strings.Contains(withRows[0], `"rejected_count"=(SELECT count(*)`) ||
 		!strings.Contains(withRows[0], `"marks_opened_at"=NULL`) || strings.Contains(sent[0], "marks_opened_at") ||
 		!strings.Contains(withRows[0], `"edit_open_count"=0`) || strings.Contains(sent[0], "edit_open_count") ||
 		!strings.Contains(withRows[0], "WHERE id = 7 AND updated_at = ") || strings.Contains(sent[0], "table_rows") || strings.Contains(sent[0], "rejected_count") {
@@ -607,6 +612,9 @@ func TestReadyMarksWrites(t *testing.T) {
 		{"отправка: отклонение снято", readyMarksCase{role: RoleClient, rows: 2, received: 1, rejected: 1, client: RoleClient, returned: true}, false, func(file *MarkingFile) error {
 			return repo.MarkMarkingSent(ctx, file.ID, readyMarksOld, JSON("[]"))
 		}, nil, false},
+		{"отправка: отклонение осталось", readyMarksCase{role: RoleClient, rows: 2, received: 1, rejected: 1, client: RoleClient, returned: true}, false, func(file *MarkingFile) error {
+			return repo.MarkMarkingSent(ctx, file.ID, readyMarksOld, JSON(`[{"sourceRow":5,"stage":"received"},{"sourceRow":6,"stage":"rejected","stageNote":"брак"}]`))
+		}, nil, true},
 		{"отправка: заказ изменился", readyMarksCases[6], false, func(file *MarkingFile) error {
 			return repo.MarkMarkingSent(ctx, file.ID, stale, nil)
 		}, ErrMarkingChanged, false},

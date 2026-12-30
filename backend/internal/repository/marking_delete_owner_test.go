@@ -9,8 +9,9 @@ import (
 )
 
 // Заказ удаляет его автор (by) или администратор (by = 0), вместе с кодами. Автор другой — заказ успели передать — или
-// неизвестен: ErrMarkingOwnerChanged, заказ и коды целы; коды в передаче логисту — ErrMarkingCodesShipped и автору, заказа нет —
-// ErrNotFound.
+// неизвестен: ErrMarkingOwnerChanged, заказ и коды целы; коды в передаче логисту — ErrMarkingCodesShipped и автору, есть
+// строка «Коды нанесены» — автору ErrMarkingApplied (коды ещё и в передаче — причиной остаётся она), администратор такой заказ
+// удаляет; заказа нет — ErrNotFound.
 func TestDeleteMarkingFileOwner(t *testing.T) {
 	f := newShipmentsFixture(t)
 	author, heir := f.user("author", "Автор", RoleImporter).ID, f.user("heir", "Новый", RoleImporter).ID
@@ -29,7 +30,7 @@ func TestDeleteMarkingFileOwner(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if err := f.guarded(func() error { return f.repo.DeleteMarkingFile(f.ctx, o.ID, by) }); !errors.Is(err, want) {
+		if err := f.guarded(func() error { return f.repo.DeleteMarkingFile(f.ctx, o.ID, by, by) }); !errors.Is(err, want) {
 			t.Errorf("%s: %v, ждали %v", name, err, want)
 		}
 		after, err := f.repo.MarkingFile(f.ctx, o.ID)
@@ -68,10 +69,23 @@ func TestDeleteMarkingFileOwner(t *testing.T) {
 	f.ship(client, cargo, item(shipped.ID, 5, 1))
 	remove("коды в передаче, автор", shipped, author, ErrMarkingCodesShipped)
 	remove("коды в передаче, не автор", shipped, heir, ErrMarkingOwnerChanged)
+	f.setApplied(shipped.ID, true)
+	remove("нанесены и в передаче", shipped, author, ErrMarkingCodesShipped)
+	remove("нанесены и в передаче, администратор", shipped, 0, ErrMarkingCodesShipped)
+
+	applied := order()
+	f.setApplied(applied.ID, true)
+	remove("нанесены, автор", applied, author, ErrMarkingApplied)
+	remove("нанесены, не автор", applied, heir, ErrMarkingOwnerChanged)
+	f.setApplied(applied.ID, false)
+	remove("отметку сняли", applied, author, nil)
+	applied = order()
+	f.setApplied(applied.ID, true)
+	remove("нанесены, администратор", applied, 0, nil)
 
 	for name, by := range map[string]int64{"автор": author, "администратор": 0} {
 		for what, id := range map[string]int64{"заказа нет": -1, "уже удалён": o.ID} {
-			if err := f.repo.DeleteMarkingFile(f.ctx, id, by); !errors.Is(err, ErrNotFound) {
+			if err := f.repo.DeleteMarkingFile(f.ctx, id, by, by); !errors.Is(err, ErrNotFound) {
 				t.Errorf("%s, %s: %v", what, name, err)
 			}
 		}
@@ -91,7 +105,7 @@ func TestDeleteMarkingFileRacesTransfer(t *testing.T) {
 	author, heir := f.user("author", "Автор", RoleImporter).ID, f.user("heir", "Новый", RoleImporter).ID
 	order := func() shipOrder { return f.order(author, true, map[int]int{5: 2, 6: 1}) }
 	transfer := func(repo *Repository, id int64) error { return repo.TransferMarkingFile(ctx, id, heir) }
-	remove := func(repo *Repository, id int64) error { return repo.DeleteMarkingFile(ctx, id, author) }
+	remove := func(repo *Repository, id int64) error { return repo.DeleteMarkingFile(ctx, id, author, author) }
 
 	// check — заказ с кодами цел и у нового автора (kept) или удалён вместе с кодами.
 	check := func(name string, o shipOrder, kept bool) {
@@ -150,7 +164,7 @@ func TestDeleteMarkingFileRacesTransfer(t *testing.T) {
 	}
 
 	o := order()
-	if err := queued("передача первой", o.ID, transfer, remove, "DELETE FROM marking_files"); !errors.Is(err, ErrMarkingOwnerChanged) {
+	if err := queued("передача первой", o.ID, transfer, remove, "SELECT COALESCE(u.role, '') FROM marking_files"); !errors.Is(err, ErrMarkingOwnerChanged) {
 		t.Errorf("удаление после передачи: %v, ждали %v", err, ErrMarkingOwnerChanged)
 	}
 	check("передача первой", o, true)
@@ -161,8 +175,8 @@ func TestDeleteMarkingFileRacesTransfer(t *testing.T) {
 	}
 	check("удаление первым", o, false)
 
-	// Порядок не задан: успевает ровно один, третьего исхода нет. Удаление — один запрос, передача — несколько, поэтому
-	// в каждом втором раунде оно стартует чуть позже: иначе почти всегда успевало бы первым.
+	// Порядок не задан: успевает ровно один, третьего исхода нет. В каждом втором раунде удаление стартует чуть позже: первыми
+	// бывают оба.
 	transferred := 0
 	const rounds = 50
 	for i := range rounds {

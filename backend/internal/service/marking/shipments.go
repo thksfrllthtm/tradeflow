@@ -118,7 +118,11 @@ func (s *Service) ActingClient(ctx context.Context, userID int64, role string, f
 		case role != repository.RoleAdmin && access.Owner != userID && !leads:
 			return 0, repository.ErrNotFound
 		case repository.OrderAuthorRole(access.OwnerRole) || !access.ClientNoLogin && !(role == repository.RoleImporter && access.Owner == userID):
-			return 0, &ForbiddenError{Message: "Коды этого заказа отмечает и отправляет логистике сам клиент"}
+			owner := "клиент"
+			if access.OwnerRole == repository.RoleSupplier {
+				owner = "поставщик"
+			}
+			return 0, &ForbiddenError{Message: "Коды этого заказа отмечает и отправляет логистике сам " + owner}
 		case role != repository.RoleAdmin && access.Owner != userID: // сюда доходит только импортёр, который ведёт чужой заказ
 			return 0, &ForbiddenError{Message: errProcessedOrder}
 		case access.Holder == nil:
@@ -365,12 +369,16 @@ func (s *Service) RecallShipmentRows(ctx context.Context, id, clientID int64, ro
 		return repository.MarkingShipment{}, false, err
 	case deleted:
 		// Накладной больше нет — ссылки на неё тоже.
+		s.readBill(ctx, before.CargoID, id, NoticeCargoBillSent, NoticeCargoBillAdded)
 		s.notify(ctx, clientID, toCargo, repository.MarkingNotification{Kind: NoticeCargoBillRecalled,
 			Title: fmt.Sprintf("Накладную № %d отозвали", id), Detail: before.ClientName}, before.CargoID)
 		return repository.MarkingShipment{}, true, nil
 	}
 	s.notifyCargo(ctx, NoticeCargoBillRecalled, "Из накладной № %d отозвали строки", before)
 	shipment, err = s.files.MarkingShipment(ctx, id)
+	if err == nil {
+		s.readDecidedCargoBill(ctx, shipment) // остальные строки логист мог решить раньше: ждущих больше нет
+	}
 	return clientShipment(shipment), false, err
 }
 
@@ -646,7 +654,8 @@ func (s *Service) AcceptShipment(ctx context.Context, id, cargoID int64, rows []
 	}
 	shipment, err := s.files.MarkingShipment(ctx, id)
 	if err == nil {
-		s.notifySender(ctx, cargoID, NoticeCargoBillAccepted, "Логистика приняла коды по накладной № %d — с недостачей", "", "", shipment, keys)
+		s.readDecidedCargoBill(ctx, shipment)
+		s.notifySender(ctx, cargoID, NoticeCargoBillAccepted, "Логистика приняла коды по накладной № %d — с недостачей", note, nil, shipment, keys)
 	}
 	return shipment, err
 }
@@ -731,18 +740,12 @@ func (s *Service) decideShipment(ctx context.Context, id, cargoID int64, rows []
 	}
 	shipment, err := s.files.MarkingShipment(ctx, id)
 	if err == nil {
-		kind, title, mixed := NoticeCargoBillAccepted, "Логистика приняла коды по накладной № %d", ""
-		if !accept {
-			kind, title = NoticeCargoBillRejected, "Логистика отклонила коды по накладной № %d"
-			mixed = "Логистика приняла часть кодов по накладной № %d, часть отклонила"
-			// Недостача в принятой строке — в объединённом заголовке: он заменит «приняла коды — с недостачей».
-			if items, err := shipmentItems(shipment); err == nil && slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool {
-				return item.Status == repository.MarkingShipmentAccepted && item.Missing > 0
-			}) {
-				mixed = "Логистика приняла часть кодов по накладной № %d с недостачей, часть отклонила"
-			}
+		s.readDecidedCargoBill(ctx, shipment)
+		if accept {
+			s.notifySender(ctx, cargoID, NoticeCargoBillAccepted, "Логистика приняла коды по накладной № %d", "", nil, shipment, rows)
+		} else {
+			s.notifySender(ctx, cargoID, NoticeCargoBillRejected, "Логистика отклонила коды по накладной № %d", note, mixedNotice(shipment, note), shipment, rows)
 		}
-		s.notifySender(ctx, cargoID, kind, title, mixed, note, shipment, rows)
 	}
 	return shipment, err
 }
@@ -774,12 +777,13 @@ func (s *Service) UndoShipmentRows(ctx context.Context, id, cargoID int64, rows 
 	if err := checkShipmentRows(rows); err != nil {
 		return repository.MarkingShipment{}, err
 	}
+	before := s.noticeShipment(ctx, id) // до отмены: после неё недостачи в позициях уже нет
 	if err := s.files.UndoMarkingShipmentRows(ctx, id, cargoID, rows); err != nil {
 		return repository.MarkingShipment{}, shipmentDecisionError(err)
 	}
 	shipment, err := s.files.MarkingShipment(ctx, id)
 	if err == nil {
-		s.notifySender(ctx, cargoID, NoticeCargoBillUndone, "Логистика отменила приёмку по накладной № %d", "", "", shipment, rows)
+		s.notifySender(ctx, cargoID, NoticeCargoBillUndone, "Логистика отменила приёмку по накладной № %d", undoDetail(shipment.CargoName, before, rows), nil, shipment, rows)
 	}
 	return shipment, err
 }
@@ -994,6 +998,26 @@ func (s *Service) boxLines(ctx context.Context, rows map[shipmentItemKey]Row, co
 	return keys, lines, nil
 }
 
+// heldLines — в строках файла кодов lines (boxLines, на месте) остаются только коды, с которыми сейчас работает логист holderID
+// (repository.MarkingRowsCodes). Возвращает те из keys, где они есть.
+func (s *Service) heldLines(ctx context.Context, keys []shipmentItemKey, lines map[shipmentItemKey][][]string, holderID int64) ([]shipmentItemKey, error) {
+	sourceRows := map[int64][]int{}
+	for _, key := range keys {
+		sourceRows[key.file] = append(sourceRows[key.file], key.row)
+	}
+	for file, list := range sourceRows {
+		held, err := s.files.MarkingRowsCodes(ctx, file, list, holderID)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range list {
+			key := shipmentItemKey{file, row}
+			lines[key] = cargoLines(lines[key], held[row])
+		}
+	}
+	return slices.DeleteFunc(keys, func(key shipmentItemKey) bool { return len(lines[key]) == 0 }), nil
+}
+
 // waybillZone — часовой пояс дат накладной: Казахстан, UTC+5 (как kzZone в rates и directory).
 var waybillZone = time.FixedZone("UTC+5", 5*60*60)
 
@@ -1014,7 +1038,8 @@ var shipmentStatusText = map[string]string{
 // (отметка на бумаге); итог — сумма принятых, если решена хоть одна строка. «Коробок» строки с недостачей — вместе с не
 // приехавшими. Есть отклонённые строки или недостача — в конце колонка «Причина отказа» (строки, отклонённой системой, —
 // «Отклонила система: …», с недостачей — «Не приехали: <коробки>. <причина>»). Лист «Коды» — по коду с кодом коробки
-// (boxLines: как на этикетках), только если у передачи есть коды (принятых и ждущих строк).
+// (boxLines: как на этикетках), только если у передачи есть коды (принятых и ждущих строк); логистике — кроме кодов, которые
+// уже принял импортёр (как в заказе, heldCodes).
 // Видят отправитель (ClientID) и логистика (CargoID), любой статус; нет или чужая — repository.ErrNotFound.
 func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]byte, string, error) {
 	shipment, err := s.files.MarkingShipment(ctx, id)
@@ -1211,7 +1236,12 @@ func (s *Service) ShipmentWaybillXLSX(ctx context.Context, id, userID int64) ([]
 	_ = book.SetColWidth(sheet, "H", "I", 10)
 	_ = book.SetPanes(sheet, &excelize.Panes{Freeze: true, YSplit: head, TopLeftCell: "A" + strconv.Itoa(head+1), ActivePane: "bottomLeft"})
 
-	if len(codes) > 0 {
+	if shipment.ClientID != userID {
+		if codeKeys, err = s.heldLines(ctx, codeKeys, codeLines, userID); err != nil {
+			return nil, "", err
+		}
+	}
+	if len(codeKeys) > 0 {
 		const codesSheet = "Коды"
 		if _, err := book.NewSheet(codesSheet); err != nil {
 			return nil, "", err

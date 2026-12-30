@@ -1,6 +1,10 @@
 package goods
 
-import "github.com/east-trans-logistic/import-calculator/backend/internal/service/calculation"
+import (
+	"encoding/json"
+
+	"github.com/east-trans-logistic/import-calculator/backend/internal/service/calculation"
+)
 
 // Данные смет товаров: ввод и результат расчёта, сметы и черновики, результат разбора Excel.
 
@@ -52,6 +56,9 @@ type GlovesBatch struct {
 	InvoiceDate string            `json:"invoiceDate"` // ГГГГ-ММ-ДД
 	Wagon       string            `json:"wagon"`
 	Brands      map[string]string `json:"brands,omitempty"` // id строки сметы → марка
+	Models      map[string]string `json:"models,omitempty"` // id строки сметы → модель поставщика
+	// WagonTotals — разобранный файл вагона (JSON gloves.Wagon) для сверки старой партии. Сырой: gloves импортирует goods.
+	WagonTotals json.RawMessage `json:"wagonTotals,omitempty"`
 }
 
 // GoodsResultTools — подбор цен под бюджет и сверка по ИТП этапа «Результат».

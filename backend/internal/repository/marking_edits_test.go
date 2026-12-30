@@ -136,6 +136,11 @@ func TestMarkingEditCounts(t *testing.T) {
 	if err := repo.SaveMarkingRowsRequest(ctx, &current, false); err != nil {
 		t.Fatal(err)
 	}
+	// Время просьбы — для «Склада» администратора («Зависло»).
+	var askedAt *time.Time
+	if err := repo.db.Raw("SELECT rows_asked_at FROM marking_files WHERE id = ?", file.ID).Scan(&askedAt).Error; err != nil || askedAt == nil || time.Since(*askedAt).Abs() > time.Minute {
+		t.Errorf("время просьбы о строках: %v, %v", askedAt, err)
+	}
 	stale.RowsAsked, stale.RowsNote = 9, "устарело"
 	if err := repo.SaveMarkingRowsRequest(ctx, &stale, true); !errors.Is(err, ErrMarkingChanged) {
 		t.Errorf("устаревшее чтение: %v", err)

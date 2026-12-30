@@ -124,7 +124,7 @@ export function vatRateText(snapshot?: Record<string, unknown>) {
 }
 
 // Растаможка к оплате в USD по курсу сметы; null — нет суммы или курса.
-export function customsPaymentsUsd(result: GoodsCalculationResult) {
+export function customsPaymentsUsd(result: { usdKzt: string; totals: { customsPaymentsKzt: string } }) {
   const kzt = parseCalculatorNumber(result.totals.customsPaymentsKzt)
   const rate = parseCalculatorNumber(result.usdKzt)
   return kzt !== null && rate !== null && rate > 0 ? kzt / rate : null

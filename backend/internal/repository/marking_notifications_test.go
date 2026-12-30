@@ -439,6 +439,8 @@ func TestMarkingNotificationImporterBill(t *testing.T) {
 	}{
 		{"принял", "client_bill_accepted", &from, arrived},
 		{"отклонил", "client_bill_rejected", &from, arrived},
+		{"отменил приёмку", "client_bill_undone", &from, arrived},
+		{"отменил приёмку из всех принятых", "client_bill_undone", &whole, 0},
 		{"другой вид", "importer_bill", &from, 0},
 		{"склад импортёра", "importer_stock", &from, 0},
 		{"из всех принятых", "client_bill_accepted", &whole, 0},
@@ -509,6 +511,60 @@ func TestDeleteMarkingNotifications(t *testing.T) {
 	f.unread("прочитанные", second, 0)
 }
 
+// Прочитанные сами собой: только непрочитанные этого получателя, этих видов, об этой накладной (или заказе); номера накладных
+// разных таблиц совпадают, поэтому другой вид с тем же номером — на месте. Прочитанное раньше сохраняет своё время.
+func TestReadMarkingTaskNotifications(t *testing.T) {
+	f := newShipmentsFixture(t)
+	user, other := f.user("cargo", "", RoleCargo).ID, f.user("cargo2", "", RoleCargo).ID
+	order, order2 := f.order(user, false, nil).ID, f.order(user, false, nil).ID
+	bill, bill2 := order, order2 // номер накладной может совпасть и с номером заказа
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(user int64, kind, title string, bill, file *int64) {
+		t.Helper()
+		must(f.repo.CreateMarkingNotifications(f.ctx, []string{RoleCargo}, []MarkingNotification{{UserID: user, Kind: kind, Title: title, BillID: bill, FileID: file}}))
+	}
+	check := func(name string, want ...string) {
+		t.Helper()
+		var got []string
+		for _, id := range []int64{user, other} {
+			for _, item := range f.notices(id) {
+				if item.ReadAt == nil {
+					got = append(got, item.Title)
+				}
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: непрочитанные %q, ждали %q", name, got, want)
+		}
+	}
+	add(user, "sent", "прочитано раньше", &bill, nil)
+	must(f.repo.ReadMarkingNotifications(f.ctx, user, nil))
+	early := f.notices(user)[0].ReadAt
+
+	add(user, "ready", "готовы", nil, &order)
+	add(user, "ready", "готовы, другой заказ", nil, &order2)
+	add(user, "sent", "отправили", &bill, nil)
+	add(user, "added", "дослали", &bill, nil)
+	add(user, "sent", "другая накладная", &bill2, nil)
+	add(user, "recalled", "другой вид", &bill, &order)
+	add(other, "sent", "чужое", &bill, nil)
+	add(other, "ready", "чужое, заказ", nil, &order)
+
+	must(f.repo.ReadMarkingBillNotifications(f.ctx, user, []string{"sent", "added"}, bill))
+	check("накладная", "другой вид", "другая накладная", "готовы, другой заказ", "готовы", "чужое, заказ", "чужое")
+	must(f.repo.ReadMarkingFileNotifications(f.ctx, user, "ready", order))
+	check("заказ", "другой вид", "другая накладная", "готовы, другой заказ", "чужое, заказ", "чужое")
+	items := f.notices(user)
+	if last := items[len(items)-1]; early == nil || last.ReadAt == nil || !last.ReadAt.Equal(*early) {
+		t.Errorf("прочитанное раньше: время %v, было %v", last.ReadAt, early)
+	}
+}
+
 // Каскад: удалили заказ — нет его уведомлений ни у кого, остальные на месте; удалили получателя — нет его уведомлений, у других
 // — на месте.
 func TestMarkingNotificationsCascade(t *testing.T) {
@@ -526,7 +582,7 @@ func TestMarkingNotificationsCascade(t *testing.T) {
 	if err := repo.CreateMarkingNotifications(ctx, []string{RoleImporter}, batch); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DeleteMarkingFile(ctx, removed.ID, 0); err != nil {
+	if err := repo.DeleteMarkingFile(ctx, removed.ID, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	for _, user := range []int64{ivan, petr} {
@@ -562,7 +618,7 @@ func TestRecallMarkingImporterShipmentRowsDeletedImporter(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := f.repo.RecallMarkingImporterShipmentRows(f.ctx, cargo, rowsOf(o.ID, 5))
-	if want := []MarkingRecalledShipment{{ID: id, Deleted: true}}; err != nil || !slices.Equal(got, want) {
+	if want := []MarkingRecalledShipment{{ID: id, Count: 1, Deleted: true}}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("%+v %v, ждали %+v", got, err, want)
 	}
 }

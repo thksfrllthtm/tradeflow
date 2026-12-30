@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/xuri/excelize/v2"
@@ -116,9 +117,9 @@ func TestMarkingRowApplied(t *testing.T) {
 	}
 }
 
-// Сохранение таблицы переносит отметку из сохранённой строки: присланные applied не действуют. Смена статуса строки
-// снимает её отметку, отметки остальных строк владелец видит и дальше (доступ не закрывается); маркировки закрыты (заказ
-// вернули) — отметок не видно ни в файле, ни в списке владельца (сотрудникам — видно).
+// Сохранение таблицы переносит отметку из сохранённой строки: присланные applied не действуют. Отметку сняли, статус строки
+// сменили — отметки остальных строк владелец видит и дальше (доступ не закрывается); маркировки закрыты — отметок не видно
+// ни в файле, ни в списке владельца (сотрудникам — видно).
 func TestMarkingRowAppliedKept(t *testing.T) {
 	repo, id := markedOrder(t)
 	applyRows(t, repo, id, 5)
@@ -140,11 +141,12 @@ func TestMarkingRowAppliedKept(t *testing.T) {
 	}
 
 	applyRows(t, repo, id, 6)
+	client := as(repo, 1, repository.RoleClient)
+	decodeMarks(t, setApplied(client, id, 5, false))
 	decodeFile(t, stagesPut(importer, id, `{"rows":[5],"stage":"processing"}`), http.StatusOK)
 	if stored := storedRows(t, repo, id); stored[5].Applied || !stored[6].Applied || repo.files[id].MarksOpenedAt == nil {
 		t.Fatalf("смена статуса: 5 %v, 6 %v, открыт %v", stored[5].Applied, stored[6].Applied, repo.files[id].MarksOpenedAt)
 	}
-	client := as(repo, 1, repository.RoleClient)
 	if view := decodeMarks(t, markingGet(client, markingPath(id))); view.row(5).Applied || !view.row(6).Applied || appliedCount(t, client, id) != 1 {
 		t.Errorf("клиенту после смены статуса строки 5: 5 %v, 6 %v", view.row(5).Applied, view.row(6).Applied)
 	}
@@ -154,9 +156,8 @@ func TestMarkingRowAppliedKept(t *testing.T) {
 		t.Error("новые коды строки — с отметкой")
 	}
 
-	if response := markingSend(importer, http.MethodPost, markingPath(id)+"/return", ""); !markingDone(response) || repo.files[id].MarksOpenedAt != nil {
-		t.Fatalf("возврат: %d %s", response.Code, response.Body.String())
-	}
+	// С отметкой заказ не вернуть (TestMarkingReturnApplied): маркировки закрыты, как у заказов, возвращённых раньше.
+	repo.files[id].SentCount, repo.files[id].ReturnedAt, repo.files[id].MarksOpenedAt = 0, new(time.Now()), nil
 	response := markingGet(client, markingPath(id))
 	if view := decodeMarks(t, response); view.row(6).Applied || strings.Contains(response.Body.String(), `"applied"`) {
 		t.Errorf("клиенту при закрытых маркировках видна отметка: %s", response.Body.String())

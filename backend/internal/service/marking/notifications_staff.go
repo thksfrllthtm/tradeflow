@@ -80,7 +80,7 @@ func (s *Service) NotifyStaffLeft(ctx context.Context, work StaffWork) {
 	for _, id := range work.Bills.Cargo {
 		shipment := s.noticeShipment(ctx, id)
 		if last := lastDecided(shipment); last != nil && last.BySystem && shipment.Status != repository.MarkingShipmentSent {
-			s.notifySender(ctx, 0, NoticeCargoBillRejected, "Коды по накладной № %d вернулись на склад", "", last.Note, shipment, nil)
+			s.notifySender(ctx, 0, NoticeCargoBillRejected, "Коды по накладной № %d вернулись на склад", last.Note, nil, shipment, nil)
 		}
 	}
 	// Срок чтения — на каждую накладную свой; накладные — в виде для ответа: id удалённого раньше логиста или импортёра — 0,

@@ -36,6 +36,11 @@ func TestDraftPatchKeepsGloves(t *testing.T) {
 	if got := patched(`{"input":{"gloves":{"number":"GL-61","invoiceDate":"2026-12-29","wagon":"","brands":{"row-1":"Капкан"}}}}`); !reflect.DeepEqual(got, want) {
 		t.Fatalf("gloves = %+v", got)
 	}
+	want.Models, want.WagonTotals = map[string]string{"row-1": "K点"}, json.RawMessage(`{"lines":[{"places":"10"}],"total":null}`)
+	if got := patched(`{"input":{"gloves":{"number":"GL-61","invoiceDate":"2026-12-29","wagon":"","brands":{"row-1":"Капкан"},
+		"models":{"row-1":"K点"},"wagonTotals":{"lines":[{"places":"10"}],"total":null}}}}`); !reflect.DeepEqual(got, want) {
+		t.Fatalf("модели и файл вагона: %+v", got)
+	}
 	if got := patched(`{"input":{"gloves":null}}`); got != nil {
 		t.Fatalf("после null остались %+v", got)
 	}

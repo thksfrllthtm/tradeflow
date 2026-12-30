@@ -64,6 +64,8 @@ function switchUser(userId: number) {
   update(empty(userId))
 }
 
+// Ответы клиента по накладной импортёра: принял, отклонил, отменил приёмку.
+const clientAnswerKinds = ['client_bill_accepted', 'client_bill_rejected', 'client_bill_undone']
 // Накладные, которые получатель видит в своей «Приёмке»: клиент — от импортёра, логист — от клиента или поставщика.
 const acceptanceKinds = ['client_bill_sent', 'client_bill_recalled', 'cargo_bill_sent', 'cargo_bill_added', 'cargo_bill_recalled']
 
@@ -74,7 +76,7 @@ const acceptanceKinds = ['client_bill_sent', 'client_bill_recalled', 'cargo_bill
 // остальное, в том числе решение по своей накладной, — в заказ (нет его — в список заказов).
 function noteHref({ kind, fileId, billId, importerBillId }: AppNotification) {
   if (kind === 'importer_bill' || kind === 'importer_bill_recalled') return paths.importerShipments({ id: billId ?? undefined })
-  if ((kind === 'client_bill_accepted' || kind === 'client_bill_rejected') && !fileId) return paths.importerShipments({ id: importerBillId || undefined })
+  if (clientAnswerKinds.includes(kind) && !fileId) return paths.importerShipments({ id: importerBillId || undefined })
   if (acceptanceKinds.includes(kind)) return paths.acceptance({ id: billId ?? undefined })
   if (kind === 'importer_stock' && billId) return paths.importerShipments({ importer: billId })
   return paths.marking(fileId)

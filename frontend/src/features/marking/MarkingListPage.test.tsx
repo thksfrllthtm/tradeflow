@@ -673,6 +673,22 @@ describe('MarkingListPage', () => {
     })
   })
 
+  describe('кнопка «Склад»', () => {
+    it('администратору — есть, ведёт на склад маркировок', async () => {
+      const { user } = await openList()
+
+      await user.click(screen.getByRole('button', { name: 'Склад' }))
+
+      expect(window.location.pathname).toBe('/marking/warehouse')
+    })
+
+    it('импортёру кнопки нет', async () => {
+      await openList(importer)
+
+      expect(screen.queryByRole('button', { name: 'Склад' })).toBeNull()
+    })
+  })
+
   describe('чей ход и поиск', () => {
     it('импортёр: заказ, где у него только коды, — в «Моих», но чужие вопросы не ждут его; взятый им и отправленный — ждут', async () => {
       const extra = { rows: 5, ready: 5, waiting: 2, sent: 5, ask: 4, remarks: 1, createdBy: 3, holdsCodes: true }
@@ -1166,6 +1182,18 @@ describe('MarkingListPage', () => {
       await user.click(within(screen.getByRole('dialog', { name: 'Удалить заказ?' })).getByRole('button', { name: 'Удалить заказ' }))
 
       expect(await screen.findByText('нет доступа')).toBeTruthy()
+      expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
+    })
+
+    it('в заказе есть строки «Коды нанесены» (409) — текст сервера как есть, заказ остаётся в списке', async () => {
+      const text = 'В заказе есть строки с отметкой «Коды нанесены»: удалить заказ нельзя, пока отметку не сняли'
+      deleteFile.mockRejectedValue(Object.assign(new Error(text), { status: 409 }))
+      const { user } = await openList()
+      await user.click(within(row('заказ.xlsx')).getByRole('button', { name: 'Удалить заказ' }))
+      await user.click(within(screen.getByRole('dialog', { name: 'Удалить заказ?' })).getByRole('button', { name: 'Удалить заказ' }))
+      expect(await screen.findByText(text)).toBeTruthy()
+      expect(files).toHaveBeenCalledTimes(2)
+      expect(screen.getByText(text)).toBeTruthy()
       expect(screen.getByRole('link', { name: 'заказ.xlsx' })).toBeTruthy()
     })
 

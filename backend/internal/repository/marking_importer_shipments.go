@@ -114,7 +114,7 @@ type MarkingImporterProgress struct {
 // у импортёра). ClientName — владелец заказа (имя или email). Name, Article, Sizes — ячейки строки, колонок нет:
 // заполняет сервис по таблице заказа (MarkingStockCells). Returned — что вернул импортёр (nil — не возвращал, строка
 // снова отправлена или у карго её кодов нет). SentTo, AcceptedBy — импортёры (markingImporterName), у которых коды строки
-// ждут приёмки и приняты, через «, » без повторов (нет — ""). Circulated — из Accepted: введены в оборот (и переданные
+// ждут приёмки и приняты, через «, » без повторов (нет — ""); SentBills, AcceptedBills — номера этих накладных, так же, по возрастанию. Circulated — из Accepted: введены в оборот (и переданные
 // клиенту), Handed — из Circulated: у клиента (markingHanded). Даты — самые поздние по кодам строки, нет — nil: SentAt —
 // отправлена передача импортёру, которая ждёт приёмки или принята, AcceptedAt — импортёр принял передачу, CirculatedAt —
 // ввод в оборот, HandedAt — коды у клиента: он принял накладную, а без неё — передача клиенту. SentSince — с какого времени
@@ -133,6 +133,8 @@ type MarkingCargoStockRow struct {
 	Accepted      int       `json:"accepted"`
 	SentTo        string    `json:"sentTo"`
 	AcceptedBy    string    `json:"acceptedBy"`
+	SentBills     string    `json:"sentBills,omitempty"`
+	AcceptedBills string    `json:"acceptedBills,omitempty"`
 
 	Circulated   int        `json:"circulated"`
 	Handed       int        `json:"handed"`
@@ -174,6 +176,7 @@ func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]Ma
 			COALESCE(sum(c.n) FILTER (WHERE i.status = ?), 0)::bigint AS accepted,
 			COALESCE(string_agg(DISTINCT COALESCE(i.importer_deleted_name, `+markingImporterName("m")+`), ', ') FILTER (WHERE i.status = ?), '') AS sent_to,
 			COALESCE(string_agg(DISTINCT COALESCE(i.importer_deleted_name, `+markingImporterName("m")+`), ', ') FILTER (WHERE i.status = ?), '') AS accepted_by,
+			`+markingBillNumbers("i.id", "i.status = ?")+` AS sent_bills, `+markingBillNumbers("i.id", "i.status = ?")+` AS accepted_bills,
 			COALESCE(sum(c.n) FILTER (WHERE c.circulation_id IS NOT NULL), 0)::bigint AS circulated,
 			COALESCE(sum(c.n) FILTER (WHERE `+markingHanded+`), 0)::bigint AS handed,
 			max(i.created_at) FILTER (WHERE i.status IN (?, ?)) AS sent_at,
@@ -196,6 +199,7 @@ func (r *Repository) MarkingCargoStock(ctx context.Context, cargoID int64) ([]Ma
 		LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
 		GROUP BY c.file_id, f.name, f.created_at, c.source_row, u.role, u.name, u.email, cl.name, cl.email
 		ORDER BY f.created_at DESC, c.file_id DESC, c.source_row`, MarkingShipmentSent, MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted,
+		MarkingShipmentSent, MarkingShipmentAccepted,
 		MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted, MarkingShipmentAccepted,
 		cargoID, MarkingShipmentAccepted).
 		Scan(&rows).Error
@@ -775,19 +779,21 @@ func deleteMarkingDirectShipment(tx *gorm.DB, id int64) error {
 	return nil
 }
 
-// MarkingRecalledShipment — передача импортёру ImporterID (0 — он удалён), из которой карго вернуло строки; Deleted — строк
-// в ней не осталось, и она удалена.
+// MarkingRecalledShipment — передача импортёру ImporterID (0 — он удалён), из которой карго вернуло строки, Count — их кодов;
+// Deleted — строк в ней не осталось, и она удалена.
 type MarkingRecalledShipment struct {
 	ID         int64
 	ImporterID int64
+	Count      int
 	Deleted    bool
 }
 
 // RecallMarkingImporterShipmentRows — карго cargoID возвращает себе строки rows (повтор — один раз) из всех своих
 // передач импортёрам, ещё ждущих приёмки, одной транзакцией: коды — снова у карго (importer_shipment_id NULL), позиции
 // удаляются из items, code_count — минус их count, changed_at — сейчас; передача без позиций удаляется. Хоть у одной
-// строки нет ждущих кодов у импортёра (принял, отклонил или не отправляли) — ErrMarkingShipmentDecided, ничего не
-// изменено. Возвращает затронутые передачи — для уведомлений их импортёрам.
+// строки нет ждущих кодов у импортёра — ничего не изменено: ErrMarkingShipmentDecided (принял или отклонил), а когда таких
+// строк нет ни в одной передаче карго (не отправляли или уже вернуло) — ErrMarkingShipmentRowMissing. Возвращает затронутые
+// передачи — для уведомлений их импортёрам.
 //
 // Блокировки — по порядку: замок передач карго (как CreateMarkingImporterShipment), передачи с этими строками (FOR
 // UPDATE по id: с решением импортёра — по очереди), коды.
@@ -836,7 +842,7 @@ func (r *Repository) RecallMarkingImporterShipmentRows(ctx context.Context, carg
 			if shipment.ImporterDeletedName != nil {
 				importer = 0 // импортёр удалён, importer_id — наследник: уведомлять некого
 			}
-			recalled = append(recalled, MarkingRecalledShipment{ID: shipment.ID, ImporterID: importer, Deleted: len(kept) == 0})
+			recalled = append(recalled, MarkingRecalledShipment{ID: shipment.ID, ImporterID: importer, Count: shipment.CodeCount - count, Deleted: len(kept) == 0})
 			if len(kept) == 0 {
 				if err := tx.Delete(&MarkingImporterShipment{}, shipment.ID).Error; err != nil {
 					return fmt.Errorf("delete marking importer shipment: %w", err)
@@ -852,10 +858,23 @@ func (r *Repository) RecallMarkingImporterShipmentRows(ctx context.Context, carg
 				return fmt.Errorf("recall marking importer shipment rows: %w", err)
 			}
 		}
-		for _, ok := range found {
-			if !ok {
+		missing := false
+		for key, ok := range found {
+			if ok {
+				continue
+			}
+			missing = true
+			var decided bool
+			if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM marking_importer_shipments WHERE cargo_id = ? AND items @> ?::jsonb)`, cargoID,
+				fmt.Sprintf(`[{"fileId":%d,"sourceRow":%d}]`, key.FileID, key.SourceRow)).Scan(&decided).Error; err != nil {
+				return fmt.Errorf("find decided marking importer shipment: %w", err)
+			}
+			if decided {
 				return ErrMarkingShipmentDecided
 			}
+		}
+		if missing {
+			return ErrMarkingShipmentRowMissing
 		}
 		return nil
 	})

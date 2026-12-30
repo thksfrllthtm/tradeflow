@@ -96,7 +96,8 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
   const importerId = decision?.importerId
   // null — ещё не пришли.
   const [items, setItems] = useState<SideBill[] | null>(null)
-  // Накладные клиенту отключённого импортёра — только администратору: ждущие он отзывает на странице накладной (BillPage).
+  // Накладные импортёра клиенту: их номера — у переданных строк на странице накладной (BillPage); за отключённого импортёра
+  // администратор там же отзывает ждущие.
   const [clientBills, setClientBills] = useState<ClientShipment[]>([])
   const [loadError, setLoadError] = useState('')
   // Ошибка действия, начатого в накладной: ушли в список раньше ответа — тостом здесь (на странице накладной её показывает BillPage).
@@ -127,9 +128,9 @@ function SidePage({ side, user, onLogout }: { side: Side; user: User; onLogout: 
     const failed = (reason: unknown) => { if (current === request.current) setLoadError(errorMessage(reason)) }
     await Promise.all([
       side.load().then((next) => { if (current === request.current) setItems(next) }, failed),
-      // Не пришли — страница работает без кнопок отзыва.
-      importerId && clientShipmentsApi.shipments(importerId).then((next) => { if (current === request.current) setClientBills(next) },
-        (reason) => { if (current === request.current) setClientBills([]); failed(reason) }),
+      // Не пришли — страница работает без номеров и кнопок отзыва; об ошибке — только администратору: без кнопок ему не отозвать.
+      importer && clientShipmentsApi.shipments(importerId).then((next) => { if (current === request.current) setClientBills(next) },
+        (reason) => { if (current === request.current) setClientBills([]); if (importerId) failed(reason) }),
     ])
   }
   useEffect(() => {

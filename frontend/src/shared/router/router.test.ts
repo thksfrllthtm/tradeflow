@@ -11,6 +11,16 @@ describe('router: склада клиента нет', () => {
   })
 })
 
+describe('router: перчатки', () => {
+  it.each([[paths.gloves, null], [paths.glovesNew, 'new'], [paths.glovesBatch(12), 12], ['/gloves/12/', 12]])('%s — партия %s', (path, batch) => {
+    expect(parseRoute(path)).toEqual({ page: 'gloves', batch })
+  })
+
+  it('не число и не new — неизвестный адрес', () => {
+    expect(parseRoute('/gloves/abc')).toBeNull()
+  })
+})
+
 describe('router: приёмка', () => {
   it('адреса приёмки логиста и импортёра — со строкой запроса', () => {
     expect(paths.acceptance()).toBe('/marking/acceptance')
@@ -42,6 +52,16 @@ describe('router: приёмка', () => {
     expect(parseRoute('/marking/acceptance')).toEqual({ page: 'acceptance' })
     expect(parseRoute('/marking/importer-shipments')).toEqual({ page: 'importerShipments' })
     expect(parseRoute('/marking/importer-shipments/3')).toBeNull()
+  })
+})
+
+describe('router: склад маркировок', () => {
+  it('страница склада и удалённый заказ; номер — по-прежнему заказ, прочее — неизвестный адрес', () => {
+    expect(parseRoute(paths.markingWarehouse)).toEqual({ page: 'markingWarehouse' })
+    expect(parseRoute(paths.markingDeleted(7))).toEqual({ page: 'markingDeleted', deletedId: 7 })
+    expect(parseRoute('/marking/12')).toEqual({ page: 'marking', fileId: 12 })
+    expect(parseRoute('/marking/warehouse/deleted')).toBeNull()
+    expect(parseRoute('/marking/warehouse/deleted/x')).toBeNull()
   })
 })
 

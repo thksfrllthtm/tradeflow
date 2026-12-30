@@ -215,6 +215,8 @@ describe('NotificationsBell: щелчок по уведомлению', () => {
     ['client_bill_rejected', 12, 7, '/marking/12'],
     ['client_bill_accepted', null, 7, '/marking/importer-shipments'],
     ['client_bill_rejected', null, 7, '/marking/importer-shipments'],
+    ['client_bill_undone', 12, 7, '/marking/12'],
+    ['client_bill_undone', null, 7, '/marking/importer-shipments'],
     ['order_sent', 12, null, '/marking/12'],
     ['order_resent', 12, null, '/marking/12'],
     ['order_free', 12, null, '/marking/12'],
@@ -255,6 +257,7 @@ describe('NotificationsBell: щелчок по уведомлению', () => {
   it.each([
     ['client_bill_accepted', null, 7, 19420, '/marking/importer-shipments?id=19420'],
     ['client_bill_rejected', null, 7, 19420, '/marking/importer-shipments?id=19420'],
+    ['client_bill_undone', null, 7, 19420, '/marking/importer-shipments?id=19420'],
     ['client_bill_accepted', null, 7, 0, '/marking/importer-shipments'],
     ['client_bill_rejected', null, 7, 0, '/marking/importer-shipments'],
     ['client_bill_accepted', 12, 7, 19420, '/marking/12'],

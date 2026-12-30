@@ -48,9 +48,13 @@ func newCommittedShipmentsFixture(t *testing.T) *shipmentsFixture {
 				`UPDATE marking_codes SET shipment_id = NULL WHERE shipment_id IN (SELECT id FROM marking_shipments WHERE client_id IN @ids OR cargo_id IN @ids)`,
 				`DELETE FROM marking_shipments WHERE client_id IN @ids OR cargo_id IN @ids`,
 				`DELETE FROM marking_files WHERE created_by IN @ids`,
+				// Удалённые заказы и коды остались складу администратора (миграция 000112).
+				`DELETE FROM marking_deleted_files WHERE file_id IN (SELECT file_id FROM marking_written_codes WHERE position(@suffix IN code) > 0)`,
+				`DELETE FROM marking_writeoffs WHERE file_id IN (SELECT file_id FROM marking_written_codes WHERE position(@suffix IN code) > 0)`,
+				`DELETE FROM marking_written_codes WHERE position(@suffix IN code) > 0`,
 				`DELETE FROM users WHERE id IN @ids`,
 			} {
-				if err := db.Exec(sql, map[string]any{"ids": f.users}).Error; err != nil {
+				if err := db.Exec(sql, map[string]any{"ids": f.users, "suffix": f.suffix}).Error; err != nil {
 					t.Errorf("уборка: %v", err)
 				}
 			}
@@ -166,6 +170,15 @@ func (f *shipmentsFixture) setOpened(id int64, opened bool) {
 		at = &now
 	}
 	if err := f.repo.db.Model(&MarkingFile{}).Where("id = ?", id).Update("marks_opened_at", at).Error; err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// setApplied — таблица заказа: строка 5 с отметкой «Коды нанесены» или без неё.
+func (f *shipmentsFixture) setApplied(id int64, applied bool) {
+	f.t.Helper()
+	table := JSON(fmt.Sprintf(`[{"sourceRow":5,"applied":%v},{"sourceRow":6}]`, applied))
+	if err := f.repo.db.Model(&MarkingFile{}).Where("id = ?", id).Update("table_rows", table).Error; err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -792,7 +805,7 @@ func TestMarkingShippedCounts(t *testing.T) {
 	check := func(name string, wantA map[int]path, wantRows map[int64]MarkingRowsProgress) {
 		t.Helper()
 		for id, want := range map[int64]map[int]path{a.ID: wantA, empty.ID: {}, -1: {}} {
-			if got, err := repo.MarkingCodePaths(ctx, id, 0); err != nil || got == nil || !maps.Equal(got, want) {
+			if got, err := repo.MarkingCodePaths(ctx, id, 0); err != nil || got == nil || !maps.Equal(pathCounts(got), want) {
 				t.Errorf("%s: MarkingCodePaths(%d) %v, %v; ждали %v", name, id, got, err, want)
 			}
 		}
@@ -855,7 +868,7 @@ func TestMarkingCodesShippedTrigger(t *testing.T) {
 		act  func(id int64) error
 	}{
 		{"удаление кодов строк", func(id int64) error { return repo.DeleteMarkingCodes(ctx, id, []int{6, 5}) }},
-		{"удаление заказа", func(id int64) error { return repo.DeleteMarkingFile(ctx, id, 0) }},
+		{"удаление заказа", func(id int64) error { return repo.DeleteMarkingFile(ctx, id, 0, 0) }},
 		{"смена листа", func(id int64) error {
 			return repo.ReplaceMarkingSheet(ctx, &MarkingFile{ID: id, Sheets: JSON(`["Sheet1","Второй"]`), Sheet: "Второй", TableRows: JSON("[]")})
 		}},
@@ -976,7 +989,8 @@ func TestDeleteUserMarkingShipments(t *testing.T) {
 		t.Fatalf("удаление поставщика: %v", err)
 	}
 	for _, id := range []int64{accepted, waiting, rejected, elsewhere} {
-		if got := f.shipment(id); got.ClientID != heir.ID {
+		// Отправитель — по-прежнему поставщик (без имени — email), а не наследник.
+		if got := f.shipment(id); got.ClientID != heir.ID || got.ClientName != supplier.Email {
 			t.Errorf("передача %d поставщика: %+v", id, got)
 		}
 	}
@@ -999,7 +1013,7 @@ func TestDeleteUserMarkingShipments(t *testing.T) {
 	}
 	deletedCargo(elsewhere, true, cargo2.Email)
 	for _, id := range []int64{accepted, waiting, rejected, elsewhere} {
-		if got := f.shipment(id); got.ClientID != heir2.ID || got.CargoID != heir2.ID {
+		if got := f.shipment(id); got.ClientID != heir2.ID || got.CargoID != heir2.ID || got.ClientName != supplier.Email {
 			t.Errorf("передача %d после удаления наследника: %+v", id, got)
 		}
 	}
@@ -1691,7 +1705,8 @@ func TestMarkingOrderBoxes(t *testing.T) {
 // (частично отклонённая остаётся, решение строки — в items), fileID — только передачи со строками заказа; чужие — нет.
 // MarkingRowsCodes, MarkingCodePaths и MarkingRowsProgress с cargoID — только коды его передач (код другого логиста и
 // отклонённой строки — нет), «всего» у строки — тоже его коды в ней (2 его из 6 — строка целиком); cargoID 0 — по
-// всем кодам, «всего» — все коды строки (2 из 6 — «частью»); коды, переданные им импортёру, остаются его и принятыми. MarkingFilesByID — строки списка заказов ids, новые сверху.
+// всем кодам, «всего» — все коды строки (2 из 6 — «частью»); коды, переданные им импортёру, в ходе работы остаются его и
+// принятыми, а сами (MarkingRowsCodes) — пока импортёр их не принял; импортёру они видны, пока ждут его или приняты. MarkingFilesByID — строки списка заказов ids, новые сверху.
 func TestMarkingCargoRows(t *testing.T) {
 	type path = MarkingRowCodePath
 	f := newShipmentsFixture(t)
@@ -1785,7 +1800,7 @@ func TestMarkingCargoRows(t *testing.T) {
 
 	paths := func(name string, fileID, cargo int64, want map[int]path) {
 		t.Helper()
-		if got, err := repo.MarkingCodePaths(ctx, fileID, cargo); err != nil || got == nil || !maps.Equal(got, want) {
+		if got, err := repo.MarkingCodePaths(ctx, fileID, cargo); err != nil || got == nil || !maps.Equal(pathCounts(got), want) {
 			t.Errorf("MarkingCodePaths, %s: %v, %v; ждали %v", name, got, err, want)
 		}
 	}
@@ -1807,11 +1822,24 @@ func TestMarkingCargoRows(t *testing.T) {
 
 	// Принятые логистом A коды строки 5, переданные импортёру и принятые им, — по-прежнему его.
 	must(repo.AcceptMarkingShipment(ctx, s1, cargoA.ID))
-	must(repo.AcceptMarkingImporterShipment(ctx, f.shipImporter(cargoA.ID, importer.ID, item(a.ID, 5, 2)), importer.ID, 0, nil, ""))
-	paths("логист A после импортёра", a.ID, cargoA.ID, map[int]path{5: {Shipped: 2, Accepted: 2, Importer: 2}, 8: {Shipped: 2, Accepted: 2}})
-	if got := codes(cargoA.ID, a.ID, 5); !slices.Equal(got[5], a.codes[5][:2]) {
-		t.Errorf("коды логиста A после импортёра: %v", got)
+	held := func(name string, user int64, want map[int][]string) {
+		t.Helper()
+		if got := codes(user, a.ID, 5, 6, 7, 8); !maps.EqualFunc(got, want, slices.Equal) {
+			t.Errorf("%s: %v, ждали %v", name, got, want)
+		}
 	}
+	mine := map[int][]string{5: a.codes[5][:2], 8: a.codes[8]}
+	bill := f.shipImporter(cargoA.ID, importer.ID, item(a.ID, 5, 2))
+	held("импортёр, накладная ждёт", importer.ID, map[int][]string{5: a.codes[5][:2]})
+	held("логист A, накладная ждёт", cargoA.ID, mine)
+	must(repo.RejectMarkingImporterShipment(ctx, bill, importer.ID, 0, "брак"))
+	held("импортёр отклонил", importer.ID, map[int][]string{})
+	held("логист A, импортёр отклонил", cargoA.ID, mine)
+	must(repo.AcceptMarkingImporterShipment(ctx, f.shipImporter(cargoA.ID, importer.ID, item(a.ID, 5, 2)), importer.ID, 0, nil, ""))
+	held("импортёр принял", importer.ID, map[int][]string{5: a.codes[5][:2]})
+	held("логист A, импортёр принял", cargoA.ID, map[int][]string{8: a.codes[8]})
+	held("логист B, импортёр принял у A", cargoB.ID, map[int][]string{5: a.codes[5][2:3]})
+	paths("логист A после импортёра", a.ID, cargoA.ID, map[int]path{5: {Shipped: 2, Accepted: 2, Importer: 2}, 8: {Shipped: 2, Accepted: 2}})
 	progress("логист A после импортёра", cargoA.ID, map[int64]MarkingRowsProgress{a.ID: {Shipped: 2, Accepted: 2, Importer: 1}, b.ID: {Shipped: 1}})
 
 	list, err := repo.MarkingFilesByID(ctx, []int64{a.ID, b.ID, -1})
@@ -1848,7 +1876,7 @@ func TestMarkingAcceptedProgress(t *testing.T) {
 	}
 	check := func(name string, fileID, cargo int64, wantPaths map[int]path, want MarkingRowsProgress) {
 		t.Helper()
-		if got, err := repo.MarkingCodePaths(ctx, fileID, cargo); err != nil || !maps.Equal(got, wantPaths) {
+		if got, err := repo.MarkingCodePaths(ctx, fileID, cargo); err != nil || !maps.Equal(pathCounts(got), wantPaths) {
 			t.Errorf("%s: MarkingCodePaths %v, %v; ждали %v", name, got, err, wantPaths)
 		}
 		if got, err := repo.MarkingRowsProgress(ctx, []int64{fileID}, cargo); err != nil || got[fileID] != want {
@@ -2494,14 +2522,102 @@ func (f *shipmentsFixture) clientStock(client, fileID int64) map[int][3]int {
 	return out
 }
 
-// codePaths — MarkingCodePaths заказа fileID по всем кодам.
+// pathCounts — paths без номеров накладных и держателя: их проверяет TestMarkingCodePathBills.
+func pathCounts(paths map[int]MarkingRowCodePath) map[int]MarkingRowCodePath {
+	out := make(map[int]MarkingRowCodePath, len(paths))
+	for row, path := range paths {
+		path.ImporterBills, path.ClientBills, path.Holder = "", "", ""
+		out[row] = path
+	}
+	return out
+}
+
+// codePaths — MarkingCodePaths заказа fileID по всем кодам, без номеров накладных и держателя (pathCounts).
 func (f *shipmentsFixture) codePaths(fileID int64) map[int]MarkingRowCodePath {
 	f.t.Helper()
 	paths, err := f.repo.MarkingCodePaths(f.ctx, fileID, 0)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return paths
+	return pathCounts(paths)
+}
+
+// Номера накладных в группе — без повторов, по возрастанию как числа, через «, »; нет ни одной — "".
+func TestMarkingBillNumbers(t *testing.T) {
+	f := newShipmentsFixture(t)
+	for where, want := range map[string]string{"": "9, 10, 100", "i.id < 100": "9, 10", "i.id < 0": ""} {
+		var got string
+		if err := f.repo.db.Raw(`SELECT ` + markingBillNumbers("i.id", where) + ` FROM (VALUES (100), (10), (9), (10), (NULL)) AS i(id)`).Scan(&got).Error; err != nil || got != want {
+			t.Errorf("%q: %q, %v; ждали %q", where, got, err, want)
+		}
+	}
+}
+
+// Номера накладных и держатель в пути кодов: ImporterBills — ждущие и принятые накладные импортёрам (отклонённая — нет: коды из
+// неё ушли), ClientBills — накладные клиенту, Holder — импортёры, принявшие коды, кроме закреплённого и автора заказа; ждущая
+// накладная держателя не даёт. По кодам логиста — только его накладные.
+func TestMarkingCodePathBills(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	client, cargo, cargo2 := f.user("client", "", RoleClient).ID, f.user("cargo", "", RoleCargo).ID, f.user("cargo2", "", RoleCargo).ID
+	lead, other, third := f.user("lead", "Ведущий", RoleImporter).ID, f.user("other", "Второй", RoleImporter).ID, f.user("third", "Третий", RoleImporter).ID
+	o := f.order(client, true, map[int]int{5: 6, 6: 1})
+	f.setClient(o.ID, client)
+	must(repo.db.Model(&MarkingFile{}).Where("id = ?", o.ID).Update("assignee_id", lead).Error)
+	must(repo.AcceptMarkingShipment(ctx, f.ship(client, cargo, item(o.ID, 5, 5), item(o.ID, 6, 1)), cargo))
+	must(repo.AcceptMarkingShipment(ctx, f.ship(client, cargo2, item(o.ID, 5, 1)), cargo2))
+	bills := func(ids ...int64) string { return strings.Trim(strings.ReplaceAll(fmt.Sprint(ids), " ", ", "), "[]") }
+	check := func(name string, cargoID int64, importerBills, clientBills, holder string) {
+		t.Helper()
+		paths, err := repo.MarkingCodePaths(ctx, o.ID, cargoID)
+		must(err)
+		if got := paths[5]; got.ImporterBills != importerBills || got.ClientBills != clientBills || got.Holder != holder {
+			t.Errorf("%s: %q %q %q, ждали %q %q %q", name, got.ImporterBills, got.ClientBills, got.Holder, importerBills, clientBills, holder)
+		}
+		if got := paths[6]; got.ImporterBills != "" || got.ClientBills != "" || got.Holder != "" {
+			t.Errorf("%s, строка 6: %+v", name, got)
+		}
+	}
+	check("у логиста", 0, "", "", "")
+	first, second := f.shipImporter(cargo, lead, item(o.ID, 5, 1)), f.shipImporter(cargo, other, item(o.ID, 5, 2))
+	check("ждут", 0, bills(first, second), "", "")
+	must(repo.AcceptMarkingImporterShipment(ctx, first, lead, 0, nil, ""))
+	check("принял ведущий", 0, bills(first, second), "", "")
+	must(repo.AcceptMarkingImporterShipment(ctx, second, other, 0, nil, ""))
+	check("принял не ведущий", 0, bills(first, second), "", "Второй")
+	refused := f.shipImporter(cargo, other, item(o.ID, 5, 1))
+	must(repo.RejectMarkingImporterShipment(ctx, refused, other, 0, "нет"))
+	check("отклонённая", 0, bills(first, second), "", "Второй")
+	foreign := f.shipImporter(cargo2, third, item(o.ID, 5, 1))
+	must(repo.AcceptMarkingImporterShipment(ctx, foreign, third, 0, nil, ""))
+	check("все", 0, bills(first, second, foreign), "", "Второй, Третий")
+	check("логист 1", cargo, bills(first, second), "", "Второй")
+	check("логист 2", cargo2, bills(foreign), "", "Третий")
+
+	f.operate(other, MarkingOperationCirculate, item(o.ID, 5, 2))
+	one, two := f.handOver(other, item(o.ID, 5, 1)), f.handOver(other, item(o.ID, 5, 1))
+	check("переданы клиенту", 0, bills(first, second, foreign), bills(one, two), "Второй, Третий")
+	must(repo.RecallMarkingClientShipment(ctx, one, other))
+	check("одну отозвали", 0, bills(first, second, foreign), bills(two), "Второй, Третий")
+
+	must(repo.db.Model(&MarkingFile{}).Where("id = ?", o.ID).Updates(map[string]any{"assignee_id": nil, "created_by": third}).Error)
+	check("автор — импортёр", 0, bills(first, second, foreign), bills(two), "Ведущий, Второй")
+
+	stock, err := repo.MarkingCargoStock(ctx, cargo)
+	must(err)
+	waiting := f.shipImporter(cargo, third, item(o.ID, 5, 1))
+	after, err := repo.MarkingCargoStock(ctx, cargo)
+	must(err)
+	if stock[0].SentBills != "" || stock[0].AcceptedBills != bills(first, second) || after[0].SentBills != bills(waiting) || after[0].AcceptedBills != bills(first, second) ||
+		after[1].SentBills != "" || after[1].AcceptedBills != "" {
+		t.Errorf("склад логиста: %+v, затем %+v", stock, after)
+	}
 }
 
 // rowsOf — строки sources заказа fileID без Count.
@@ -3146,12 +3262,13 @@ func TestMarkingStaffOrderHolder(t *testing.T) {
 	sees("клиент сменил роль", o.ID, nil, map[int64]bool{client.ID: false})
 }
 
-// Возврат на доработку, когда хоть один код заказа в передаче логистике, — ErrMarkingCodesShipped, заказ не тронут; коды
-// вернулись (отзыв) — возвращается.
+// Возврат на доработку, когда хоть один код заказа в передаче логистике, — ErrMarkingCodesShipped (и со строкой «Коды
+// нанесены»), заказ не тронут; коды вернулись (отзыв) — ErrMarkingApplied, пока отметка стоит, без неё — возвращается.
 func TestMarkMarkingReturnedShipped(t *testing.T) {
 	f := newShipmentsFixture(t)
 	client, cargo := f.user("client", "", RoleClient), f.user("cargo", "", RoleCargo)
 	o := f.order(client.ID, true, map[int]int{5: 2})
+	f.setApplied(o.ID, true)
 	shipment := f.ship(client.ID, cargo.ID, item(o.ID, 5, 1))
 	state := func() MarkingFile {
 		file, err := f.repo.MarkingFile(f.ctx, o.ID)
@@ -3160,15 +3277,21 @@ func TestMarkMarkingReturnedShipped(t *testing.T) {
 		}
 		return file
 	}
-	if err := f.repo.MarkMarkingReturned(f.ctx, o.ID); !errors.Is(err, ErrMarkingCodesShipped) {
-		t.Errorf("код в передаче: %v", err)
+	refused := func(name string, want error) {
+		t.Helper()
+		if err := f.guarded(func() error { return f.repo.MarkMarkingReturned(f.ctx, o.ID) }); !errors.Is(err, want) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if file := state(); file.SentCount == 0 || file.MarksOpenedAt == nil || file.ReturnedAt != nil {
+			t.Errorf("%s: заказ изменён: %+v", name, file)
+		}
 	}
-	if file := state(); file.SentCount == 0 || file.MarksOpenedAt == nil || file.ReturnedAt != nil {
-		t.Errorf("заказ изменён: %+v", file)
-	}
+	refused("код в передаче", ErrMarkingCodesShipped)
 	if _, err := f.repo.RecallMarkingShipmentRows(f.ctx, shipment, client.ID, []MarkingShipmentRow{{FileID: o.ID, SourceRow: 5}}); err != nil {
 		t.Fatal(err)
 	}
+	refused("строка нанесена", ErrMarkingApplied)
+	f.setApplied(o.ID, false)
 	if err := f.repo.MarkMarkingReturned(f.ctx, o.ID); err != nil {
 		t.Errorf("коды на складе: %v", err)
 	}

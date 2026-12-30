@@ -25,9 +25,9 @@ type MarkingNotification struct {
 	ImporterBillID int64 `json:"importerBillId,omitempty" gorm:"->;-:migration"`
 }
 
-// noticeImporterBill — ImporterBillID. Виды — ответ клиента импортёру (service/marking: NoticeClientBillAccepted и
-// NoticeClientBillRejected); номер накладной логистики записан в операции передачи, как у MarkingClientShipment.
-const noticeImporterBill = `CASE WHEN marking_notifications.kind IN ('client_bill_accepted', 'client_bill_rejected') THEN COALESCE((
+// noticeImporterBill — ImporterBillID. Виды — ответ клиента импортёру (service/marking: NoticeClientBillAccepted,
+// NoticeClientBillRejected и NoticeClientBillUndone); номер накладной логистики записан в операции передачи, как у MarkingClientShipment.
+const noticeImporterBill = `CASE WHEN marking_notifications.kind IN ('client_bill_accepted', 'client_bill_rejected', 'client_bill_undone') THEN COALESCE((
 	SELECT (o.items->0->>'importerShipmentId')::bigint FROM marking_client_shipments s JOIN marking_importer_operations o ON o.id = s.operation_id
 	WHERE s.id = marking_notifications.bill_id), 0) ELSE 0 END`
 
@@ -160,6 +160,19 @@ func (r *Repository) MarkingNotificationsUnread(ctx context.Context, userID int6
 	var count int64
 	err := r.db.WithContext(ctx).Model(&MarkingNotification{}).Where("user_id = ? AND read_at IS NULL", userID).Count(&count).Error
 	return int(count), err
+}
+
+// ReadMarkingBillNotifications — отметить прочитанными непрочитанные уведомления сотрудника userID видов kinds о накладной
+// billID. Номера накладных из разных таблиц совпадают: чья она, решают kinds.
+func (r *Repository) ReadMarkingBillNotifications(ctx context.Context, userID int64, kinds []string, billID int64) error {
+	return r.db.WithContext(ctx).Model(&MarkingNotification{}).Where("user_id = ? AND kind IN ? AND bill_id = ? AND read_at IS NULL", userID, kinds, billID).
+		Update("read_at", time.Now()).Error
+}
+
+// ReadMarkingFileNotifications — отметить прочитанными непрочитанные уведомления сотрудника userID вида kind о заказе fileID.
+func (r *Repository) ReadMarkingFileNotifications(ctx context.Context, userID int64, kind string, fileID int64) error {
+	return r.db.WithContext(ctx).Model(&MarkingNotification{}).Where("user_id = ? AND kind = ? AND file_id = ? AND read_at IS NULL", userID, kind, fileID).
+		Update("read_at", time.Now()).Error
 }
 
 // ReadMarkingNotifications — отметить непрочитанные уведомления сотрудника userID прочитанными: ids, а пусто — все. Чужие id

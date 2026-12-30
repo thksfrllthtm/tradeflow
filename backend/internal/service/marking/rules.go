@@ -32,8 +32,10 @@ const fromRule = "по правилу"
 const smallMaxSize = 37
 
 const (
-	rulesSetting  = "marking.rules"
-	maxRuleGroups = 100
+	rulesSetting = "marking.rules"
+	// rulesPrevSetting — прежнее правило, которое заменило последнее SaveRules: одна запасная копия, читать её — руками в БД.
+	rulesPrevSetting = "marking.rules.prev"
+	maxRuleGroups    = 100
 	// maxMoreProfiles — сколько документов можно добавить к первому, отдельно для взрослой и детской обуви.
 	maxMoreProfiles = 20
 )
@@ -175,7 +177,7 @@ func (s *Service) Rules(ctx context.Context) (Rules, error) {
 	return rules, nil
 }
 
-// SaveRules — проверить (validate) и сохранить правило; вернуть сохранённое.
+// SaveRules — проверить (validate) и сохранить правило, прежнее — в rulesPrevSetting; вернуть сохранённое.
 func (s *Service) SaveRules(ctx context.Context, rules Rules, userID int64) (Rules, error) {
 	// Под мьютексом списков: удаление значения (DeleteOption) не разминётся с правилом, где оно появилось.
 	s.optionsMu.Lock()
@@ -183,12 +185,18 @@ func (s *Service) SaveRules(ctx context.Context, rules Rules, userID int64) (Rul
 	if err := rules.validate(); err != nil {
 		return Rules{}, err
 	}
-	if rules.Groups == nil {
-		rules.Groups = []RuleGroup{}
-	}
 	encoded, err := json.Marshal(rules)
 	if err != nil {
 		return Rules{}, err
+	}
+	prev, err := s.repository.Setting(ctx, rulesSetting)
+	if err != nil {
+		return Rules{}, err
+	}
+	if prev != "" && prev != string(encoded) { // повторное сохранение того же правила копию не затирает
+		if err := s.repository.SaveSetting(ctx, rulesPrevSetting, prev, userID); err != nil {
+			return Rules{}, err
+		}
 	}
 	if err := s.repository.SaveSetting(ctx, rulesSetting, string(encoded), userID); err != nil {
 		return Rules{}, err
@@ -474,6 +482,9 @@ var (
 func (r *Rules) validate() error {
 	fail := func(format string, args ...any) error {
 		return &service.ValidationError{Field: "rules", Message: fmt.Sprintf(format, args...)}
+	}
+	if len(r.Groups) == 0 {
+		return fail("В правиле нет ни одной строки: пустое правило сохранить нельзя")
 	}
 	if len(r.Groups) > maxRuleGroups {
 		return fail("В правиле больше %d строк", maxRuleGroups)

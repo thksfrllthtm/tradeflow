@@ -553,8 +553,8 @@ func TestMarkingBoxNo(t *testing.T) {
 	}
 }
 
-// Повторная отправка снимает отклонение строк (статус, причину, счётчик), полученные остаются; возврат и отзыв статусы не
-// трогают.
+// Повторная отправка статусов строк не меняет: полученная остаётся, отклонённая, которую владелец не менял, — отклонена с той
+// же причиной; возврат и отзыв статусы тоже не трогают.
 func TestMarkingStagesSubmit(t *testing.T) {
 	repo, id := sentOrder(t)
 	readyForCodes(t, repo, id)
@@ -591,8 +591,8 @@ func TestMarkingStagesSubmit(t *testing.T) {
 		t.Errorf("возврат снял отклонение: %+v", row)
 	}
 	send(client, path+"/submit")
-	if row := storedRows(t, repo, id)[2]; row.Stage != "" || row.StageNote != "" || repo.files[id].RejectedCount != 0 || repo.files[id].SentCount != 1 {
-		t.Errorf("повторная отправка не сняла отклонение: %+v, rejected %d", row, repo.files[id].RejectedCount)
+	if row := storedRows(t, repo, id)[2]; row.Stage != marking.StageRejected || row.StageNote != "брак" || repo.files[id].RejectedCount != 1 || repo.files[id].SentCount != 1 {
+		t.Errorf("повторная отправка сняла отклонение нетронутой строки: %+v, rejected %d", row, repo.files[id].RejectedCount)
 	}
 
 	stage(`{"rows":[2],"stage":"processing"}`)

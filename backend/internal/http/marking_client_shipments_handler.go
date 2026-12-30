@@ -1,7 +1,7 @@
 package httpapi
 
 // Накладные импортёра клиенту (роли — на маршрутах): список — клиенту адресованные ему, импортёру отправленные им;
-// принять, отклонить, строки с фото и коробки — клиенту, отозвать — импортёру. Список отправленных и отзыв — ещё
+// принять, отклонить, отменить приёмку, строки с фото и коробки — клиенту, отозвать — импортёру. Список отправленных и отзыв — ещё
 // администратору за отключённого импортёра (actingImporter).
 
 import (
@@ -74,6 +74,21 @@ func (s *Server) rejectMarkingClientShipment(c *gin.Context) {
 		return
 	}
 	shipment, err := s.marking.RejectClientShipment(c.Request.Context(), id, currentUser(c).ID, input.Count, input.Note)
+	if err != nil {
+		shipmentError(c, err, "Передача не найдена")
+		return
+	}
+	c.JSON(http.StatusOK, shipment)
+}
+
+// undoMarkingClientShipment — клиент отменяет ошибочную приёмку накладной :id целиком (тела нет): она снова ждёт его решения;
+// ответ — накладная. Нет или чужая — 404; не принята, принята с недостачей или импортёра больше нет — 409.
+func (s *Server) undoMarkingClientShipment(c *gin.Context) {
+	id, ok := nctID(c)
+	if !ok {
+		return
+	}
+	shipment, err := s.marking.UndoClientShipment(c.Request.Context(), id, currentUser(c).ID)
 	if err != nil {
 		shipmentError(c, err, "Передача не найдена")
 		return

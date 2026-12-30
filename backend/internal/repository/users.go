@@ -205,6 +205,11 @@ func (r *Repository) DeleteUser(ctx context.Context, id, heirID int64) (int64, e
 			WHERE cargo_id = ? AND cargo_deleted_name IS NULL`, id, id).Error; err != nil {
 			return err
 		}
+		// Так же — имя удаляемого клиента в его накладных: логист и «Склад» администратора видят, чья накладная, а не наследника.
+		if err := tx.Exec(`UPDATE marking_shipments SET client_deleted_name = (SELECT COALESCE(NULLIF(name, ''), email) FROM users WHERE id = ?)
+			WHERE client_id = ? AND client_deleted_name IS NULL`, id, id).Error; err != nil {
+			return err
+		}
 		// Остальные передачи кодов карго (клиент и карго — NOT NULL без ON DELETE) — тоже heirID: история передач не теряется.
 		// Ключ запроса удалённого клиента больше не нужен, а у наследника столкнулся бы с таким же ключом передач другого
 		// удалённого клиента (уникален по client_id, request_key) — обнуляется.

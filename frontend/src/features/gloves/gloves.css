@@ -1,17 +1,152 @@
-/* «Перчатки»: каркас — .directory-page и .dir-table (list-page.css), поля — .drawer-field (drawer.css). Прокручивается страница. */
-.app-shell.gl-shell { height: auto; min-height: 100vh; }
-.gl-files { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
-.gl-files .drop-zone.filled { align-self: start; }
-.gl-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; }
-.gl-warnings { margin: 0; padding-left: 16px; }
-.gl-table-wrap { flex: none; }
+/* «Перчатки»: список партий, новая и сохранённая партия. Каркас — .directory-page и .dir-table (list-page.css), карточки и
+   кнопки — base.css. Страница партии — на высоту окна: прокручиваются таблица и колонка итога, а на низком экране — вся страница. */
+
+.gl-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: var(--h-md); }
+.gl-head h1 { margin: 0; color: var(--tf-text); font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-tight); }
+.gl-head > span { color: var(--tf-muted); font-size: var(--fs-md); }
+.gl-head > span a { color: var(--tf-green); }
+.gl-head > :is(button, .gl-actions) { margin-left: auto; }
+/* Кнопки шага — в строке заголовка: видны при любой высоте окна. */
+.gl-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.gl-failed { color: var(--tf-error); font-weight: 600; }
+
+/* Метка: «новая», статус остатка кассы. */
+.gl-tag { display: inline-block; flex: none; padding: 1px 8px; border: 1px solid var(--tf-warn-border); border-radius: 999px; background: var(--tf-warn-bg); color: var(--tf-warn-text); font-family: var(--tf-font); font-size: var(--fs-xs); font-weight: 600; line-height: var(--lh-xs); white-space: nowrap; }
+.gl-tag.ok { border-color: var(--tf-ok-border); background: var(--tf-card); color: var(--tf-ok); }
+
+/* ── Список партий ── */
+.gl-list-wrap { flex: 0 1 auto; }
+.gl-list { min-width: 1180px; }
+.gl-list :is(td, th):first-child { padding-left: 16px; }
+.gl-list .gl-num { font-family: var(--tf-num); white-space: nowrap; }
+.gl-list td.c-num { white-space: nowrap; }
+.gl-list .gl-menu { width: 48px; padding-block: 0; text-align: right; }
+.gl-open { color: var(--tf-green); font-weight: 600; text-decoration: none; }
+.gl-open:hover { text-decoration: underline; }
+.gl-payment { font-weight: 500; }
+.gl-text { font-family: var(--tf-font); }
+.gl-rest-cell { display: inline-flex; align-items: center; gap: 8px; color: var(--tf-warn-text); }
+.gl-rest-cell.ok { color: var(--tf-ok); }
+.gl-rest-cell b { font-weight: 600; }
+
+/* ── Страница партии ── */
+.gl-page { overflow: auto; }
+.gl-page > * { flex-shrink: 0; }
+/* Обёртка отключает все поля разом, пока партия сохраняется или подбираются цены. */
+.gl-lock { display: contents; }
+
+/* Полоса «Партия»: два файла и поля в строку. */
+.gl-bar { display: flex; flex: none; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 12px 16px 14px; }
+.gl-field { flex: 0 1 120px; min-width: 0; margin: 0; font-weight: 400; }
+.gl-field:is(.invoiceDate, .wagon) { flex-basis: 140px; }
+.gl-field.cashUsd { color: var(--tf-text); font-weight: 600; }
+.gl-field:is(.deliveryUsd, .cashUsd) input { text-align: right; }
+.gl-field.cashUsd input:not(:disabled) { border-color: var(--tf-green); }
+.gl-file-slot { display: flex; flex: 1.1 1 230px; flex-direction: column; gap: 6px; min-width: 0; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-body); }
+.gl-file-slot.wagon { flex: 1.4 1 280px; }
+/* Зона загрузки — высотой с поле, в одну строку. */
+.gl-bar .drop-zone { flex-direction: row; justify-content: flex-start; gap: 8px; min-height: var(--h-md); padding: 5px 12px; border-width: 1px; border-radius: var(--tf-radius); background: transparent; line-height: var(--lh-ui); text-align: left; }
+.gl-bar .drop-zone:is(:hover, .dragging) { background: var(--tf-green-soft); }
+.gl-bar .drop-zone.filled { background: var(--tf-bg); }
+.gl-bar .drop-zone b { overflow: hidden; color: var(--tf-text-2); font-size: var(--fs-md); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.gl-bar .drop-zone b:empty { display: none; }
+.gl-bar .drop-zone .drop-zone-icon { width: 16px; height: 16px; margin: 0; background: none; }
+.gl-bar .drop-zone-icon svg { width: 16px; height: 16px; }
+/* Сохранённый файл — ссылка на скачивание. */
+.gl-file { display: flex; align-items: center; gap: 8px; height: var(--h-md); padding: 0 12px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); background: var(--tf-bg); color: var(--tf-text); font-size: var(--fs-md); font-weight: 500; text-decoration: none; }
+a.gl-file:hover { border-color: var(--tf-green); }
+.gl-file svg { color: var(--tf-ok); }
+.gl-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gl-file.none { color: var(--tf-muted); font-weight: 400; }
+
+/* Рабочая область: таблица и «Итог партии» справа; уже 1500px — итог полосой над таблицей. */
+.gl-work { display: flex; flex: 1 0 380px; gap: 12px; min-height: 0; }
+.gl-rows { flex: 1 1 0; min-width: 0; overflow: auto; }
+.gl-side { display: flex; flex: none; flex-direction: column; width: 288px; overflow: auto; }
+
+/* Таблица строк */
+/* Ширины колонок — по самому длинному значению, остаток — наименованию. 1120px встаёт рядом с итогом на экране 1500px. */
+.gl-table { min-width: 1120px; table-layout: fixed; }
 .gl-table tbody tr { cursor: default; }
-.gl-table .gl-photo { width: 64px; }
-.gl-table .gl-photo img { display: block; width: 48px; height: 48px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); object-fit: cover; }
-.gl-table .gl-name { min-width: 320px; }
-.gl-table .gl-name > div { display: flex; align-items: center; gap: 8px; }
-.gl-table .gl-name select { flex: 1 1 auto; min-width: 0; width: 100%; }
-.gl-table .gl-name small { display: block; margin-top: 2px; color: var(--tf-muted); font-size: var(--fs-xs); }
-.gl-table :is(select, input) { margin: 0; }
-.gl-table .gl-brand { width: 160px; }
-.gl-foot { display: flex; justify-content: flex-end; }
+.gl-table :is(th, td) { padding-inline: 8px; }
+.gl-table :is(th, td):first-child { padding-left: 14px; }
+.gl-table :is(th, td):last-child { padding-right: 14px; }
+.gl-table td { padding-block: 4px; }
+.gl-table td.c-num { white-space: nowrap; }
+.gl-col-no { width: 40px; }
+.gl-col-photo { width: 84px; }
+.gl-col-model { width: 94px; }
+.gl-col-code { width: 118px; }
+.gl-col-brand { width: 114px; }
+.gl-col-places { width: 52px; }
+.gl-col-pairs { width: 76px; }
+.gl-col-gross { width: 84px; }
+.gl-col-price { width: 86px; }
+.gl-col-cost { width: 120px; }
+.gl-col-payment { width: 112px; }
+.gl-table .gl-no { color: var(--tf-muted); font-family: var(--tf-num); }
+.gl-table code { font-size: var(--fs-sm); }
+.gl-photos { display: flex; gap: 6px; }
+.gl-photos img { flex: none; width: 30px; height: 30px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); object-fit: cover; }
+.gl-model { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; font-weight: 500; }
+.gl-model > span:first-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Наименование — в две строки: высота строки таблицы та же, а видно вдвое больше. */
+.gl-name { display: -webkit-box; overflow: hidden; font-size: var(--fs-sm); line-height: 16px; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.gl-note { overflow: hidden; color: var(--tf-warn-text); font-size: var(--fs-xs); line-height: var(--lh-xs); text-overflow: ellipsis; white-space: nowrap; }
+/* Поля ячеек — без рамки, пока на них не навели; текст вровень с соседними строками. */
+.gl-table :is(.gl-cell, .rs-price) { height: 30px; margin: 0 0 0 -8px; padding: 0 8px; border-color: transparent; background-color: transparent; }
+.gl-table select.gl-cell { padding-right: 28px; }
+/* Стрелка списка закрывает конец длинного наименования. */
+.gl-table select.gl-cell::picker-icon { background-color: var(--tf-card); }
+.gl-table tr:hover :is(.gl-cell, .rs-price):not(:disabled, :focus) { border-color: var(--tf-border); background-color: var(--tf-card); }
+.gl-table :is(.gl-cell, .rs-price):focus { border-color: var(--tf-green); background-color: var(--tf-card); }
+.gl-table .rs-price { display: inline-block; width: 64px; margin: 0 -8px 0 0; text-align: right; }
+.gl-price .ai-dot { margin-right: 2px; }
+.gl-table .gl-off td { color: var(--tf-muted); }
+.gl-table .gl-off img { opacity: .5; }
+.gl-table tfoot :is(td, th) { position: sticky; top: auto; bottom: 0; z-index: var(--z-raised); height: var(--row-list); border-top: 1px solid var(--tf-border); border-bottom: 0; background: var(--xl-head); font-size: var(--fs-md); font-weight: 600; }
+.gl-table tfoot td.gl-count { color: var(--tf-text-2); font-size: var(--fs-sm); font-weight: 400; }
+
+/* До чтения файла: что делать; пока читается — «Читаем файл…». */
+.gl-intro, .gl-reading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; min-height: 100%; margin: 0; padding: 32px; color: var(--tf-text-2); font-size: var(--fs-md); }
+.gl-reading { flex-direction: row; gap: 8px; }
+.gl-intro h2 { margin: 0; color: var(--tf-text); font-size: var(--fs-lg); font-weight: 600; }
+.gl-intro ol { display: grid; gap: 10px; max-width: 520px; margin: 0; padding: 0; list-style: none; counter-reset: gl-step; }
+.gl-intro li { position: relative; padding-left: 32px; counter-increment: gl-step; }
+.gl-intro li::before { content: counter(gl-step); position: absolute; top: 0; left: 0; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--tf-chip); color: var(--tf-text-2); font: 600 var(--fs-xs)/1 var(--tf-num); }
+.gl-intro li:first-child::before { background: var(--tf-green); color: var(--tf-on-green); }
+
+/* «Итог партии» */
+.gl-side > :not(:last-child) { flex: none; border-bottom: 1px solid var(--tf-border-inner); }
+.gl-rest { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; color: var(--tf-text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.gl-rest p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 0; }
+.gl-rest b { color: var(--tf-faint); font-family: var(--tf-num); font-size: var(--fs-2xl); font-weight: 600; line-height: var(--lh-tight); }
+.gl-rest i { font-size: var(--fs-md); font-style: normal; font-weight: 600; }
+.gl-rest.ok { background: var(--tf-ok-bg); }
+.gl-rest.ok :is(b, i) { color: var(--tf-ok); }
+.gl-rest.warn { background: var(--tf-warn-bg); }
+.gl-rest.warn :is(b, i) { color: var(--tf-warn-text); }
+.gl-rest.warn .gl-tag { background: var(--tf-card); }
+.gl-rest > span:last-child { font-family: var(--tf-num); }
+.gl-sums { margin: 0; padding: 10px 16px; font-size: var(--fs-md); }
+.gl-sums > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 24px; color: var(--tf-text-2); }
+.gl-sums dd { margin: 0; color: var(--tf-text); font-family: var(--tf-num); white-space: nowrap; }
+.gl-sums .total { min-height: 30px; color: var(--tf-text); font-weight: 600; }
+.gl-sums .cost { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--tf-border); color: var(--tf-text); }
+.gl-sums .cost dd { font-weight: 600; }
+.gl-check { display: grid; align-content: start; gap: 6px; padding: 12px 16px; color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.gl-check h2 { margin: 0; color: var(--tf-text); font-size: var(--fs-md); font-weight: 600; }
+.gl-check p { margin: 0; }
+.gl-check .ok { color: var(--tf-ok); }
+.gl-check ul { display: grid; gap: 4px; margin: 0 -8px; padding: 0; list-style: none; }
+.gl-check li { padding: 6px 8px; border: 1px solid var(--tf-warn-border); border-radius: var(--tf-radius); background: var(--tf-warn-bg); color: var(--tf-warn-text); overflow-wrap: anywhere; }
+.gl-steps { display: flex; flex: none; flex-direction: column; gap: 8px; margin-top: auto; padding: 12px 16px; }
+.gl-steps > span { color: var(--tf-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+
+@media (max-width: 1499px) {
+  .gl-work { flex: 1 0 auto; flex-direction: column; }
+  .gl-side { flex-flow: row wrap; order: -1; width: auto; }
+  .gl-side > :nth-child(n) { flex: 1 1 260px; border-bottom: 0; }
+  .gl-steps { margin-top: 0; }
+  .gl-rows { flex: 1 0 300px; }
+}

@@ -174,3 +174,12 @@
   .app-header { min-height: 66px; }
   .app-header, .app-header-nav { flex-wrap: nowrap; }
 }
+/* Три группы разделов — только у администратора: на ноутбуке меню налезало бы на курс. Промежутки меньше, а до 1400px — ещё и
+   без названия рядом с логотипом. */
+@media (min-width: 1280px) and (max-width: 1500px) {
+  .app-header:has(.app-menu-button ~ .app-menu-button ~ .app-menu-button) { column-gap: 12px; padding-inline: 16px; }
+  .app-header-nav:has(> .app-menu-button ~ .app-menu-button ~ .app-menu-button) > :is(a, .app-menu-button) { padding-inline: 8px; }
+}
+@media (min-width: 1280px) and (max-width: 1400px) {
+  .app-header:has(.app-menu-button ~ .app-menu-button ~ .app-menu-button) .app-header-name { display: none; }
+}

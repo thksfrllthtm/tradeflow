@@ -59,8 +59,11 @@ export type GoodsItemInput = {
 }
 export type GoodsCalculationInput = { assessmentDate: string; origin: string; usdKzt: string; eurKzt: string; deliveryMode: '' | 'none' | 'wagons' | 'total'; wagons: string; wagonTariffUsd: string; deliveryTotalUsd: string; packageWeightKg: string; customsFeeKzt: string; mrp: string; feeMultiplier: string; cashUsd: string; items: GoodsItemInput[]; source?: GoodsSourceSnapshot; directoryCoefficientOnly?: boolean; genericItems?: boolean; resultTools?: GoodsResultTools; gloves?: GlovesBatch } & SirParams
 // Партия перчаток (раздел «Перчатки»): реквизиты документов — номер и дата инвойса (ГГГГ-ММ-ДД), номер вагона (пусто — ещё
-// нет) — и марки по id строки. Расчёт их не читает.
-export type GlovesBatch = { number: string; invoiceDate: string; wagon: string; brands?: Record<string, string> }
+// нет) — и марки по id строки. models — модель поставщика по id строки, wagonTotals — разобранный файл вагона (для сверки); у
+// старых партий их нет. Расчёт этого не читает.
+export type GlovesBatch = { number: string; invoiceDate: string; wagon: string; brands?: Record<string, string>; models?: Record<string, string>; wagonTotals?: GloveWagon }
+type GloveWagonLine = { group: string; name: string; places: string; pairs: string; grossKg: string }
+export type GloveWagon = { lines: GloveWagonLine[]; total: GloveWagonLine | null }
 // Инструменты этапа «Результат», сохраняемые со сметой: подбор цен под бюджет (бюджет, разница,
 // итог, сообщения, пояснения к ценам «По товарам» по номеру строки). Расчёт их не читает.
 export type BudgetSummary = { status: 'ok' | 'closest'; budget: number; total: number; gap: number; fixedRows: number; evaluations: number }

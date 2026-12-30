@@ -49,6 +49,18 @@ describe('clientShipmentsApi', () => {
     expect(JSON.parse(sent().body as string)).toEqual({ note: 'Не тот товар', count: 300 })
   })
 
+  it('undo — POST без тела: накладная снова ждёт решения; нельзя — 409 с сообщением сервера; undoable из списка доходит до страницы', async () => {
+    fetchMock.mockResolvedValue(json({ shipments: [{ ...shipment, status: 'accepted', undoable: true }] }))
+    expect((await clientShipmentsApi.shipments())[0].undoable).toBe(true)
+
+    fetchMock.mockResolvedValue(json({ ...shipment, items: null }))
+    expect(await clientShipmentsApi.undo(4)).toEqual({ ...shipment, items: [] })
+    expect(sent()).toEqual({ url: '/api/marking/client-shipments/4/undo', method: 'POST', body: undefined })
+
+    fetchMock.mockResolvedValue(json({ error: { message: 'Приёмку уже не отменить' } }, 409))
+    await expect(clientShipmentsApi.undo(4)).rejects.toMatchObject({ status: 409, message: 'Приёмку уже не отменить' })
+  })
+
   it('boxes — GET коробок из rows; пустой ответ — пустой список', async () => {
     const rows = [{ fileId: 1, sourceRow: 5, boxes: [{ code: '15271-010', count: 12 }] }]
     fetchMock.mockResolvedValue(json({ rows }))

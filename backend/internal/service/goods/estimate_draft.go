@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
 	"github.com/east-trans-logistic/import-calculator/backend/internal/service"
@@ -17,7 +18,11 @@ import (
 // Список, открытие и автосохранение сметы товаров частями: фото строк хранятся отдельно
 // и передаются, только когда изменились.
 
-const maxPhotosPerRow = 20
+const (
+	maxPhotosPerRow      = 20
+	maxGloveModelRunes   = 200
+	maxGlovesWagonTotals = 64 << 10 // байт JSON
+)
 
 func (s *GoodsEstimateService) ListEstimates(ctx context.Context, userID int64) ([]GoodsEstimateSummary, error) {
 	if s.repository == nil {
@@ -229,6 +234,9 @@ func prepareInputPatch(fields map[string]json.RawMessage, change *repository.Goo
 		fields["items"] = items
 		change.ItemIDs = ids
 	}
+	if err := validateGloves(input.Gloves); err != nil {
+		return err
+	}
 	if _, ok := fields["assessmentDate"]; ok {
 		date, err := parseGoodsEstimateDate(input.AssessmentDate)
 		if err != nil {
@@ -241,6 +249,24 @@ func prepareInputPatch(fields map[string]json.RawMessage, change *repository.Goo
 		return invalid
 	}
 	change.Input = repository.JSON(data)
+	return nil
+}
+
+// validateGloves ограничивает модели строк и разобранный файл вагона партии перчаток.
+func validateGloves(gloves *GlovesBatch) error {
+	if gloves == nil {
+		return nil
+	}
+	for _, model := range gloves.Models {
+		if utf8.RuneCountInString(model) > maxGloveModelRunes {
+			return &service.ValidationError{Field: "gloves", Message: fmt.Sprintf("Модель перчаток длиннее %d символов", maxGloveModelRunes)}
+		}
+	}
+	// null — файла вагона нет.
+	if totals := bytes.TrimSpace(gloves.WagonTotals); len(totals) > maxGlovesWagonTotals ||
+		len(totals) > 0 && totals[0] != '{' && string(totals) != "null" {
+		return &service.ValidationError{Field: "gloves", Message: "Проверьте данные файла вагона"}
+	}
 	return nil
 }
 

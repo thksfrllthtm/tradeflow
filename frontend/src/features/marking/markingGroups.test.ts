@@ -353,6 +353,11 @@ describe('rowStage', () => {
     expect(rowStage({ ...received, edit: 'asked' }, true, undefined, undefined, undefined, true)).toEqual({ label: 'Просит правку', tone: 'warn', tip: 'Ждёт ответа импортёра' })
     expect(rowStage({ ...asked, edit: 'open' }, true)).toEqual({ label: 'На правке', tone: 'info' })
     expect(rowStage({ ...asked, edit: 'open' }, true, new Set([2]), undefined, undefined, true)).toEqual({ label: 'На правке', tone: 'warn' })
+    // Отклонённая строка: просьба и правка её отклонения не снимают — причина в подсказке.
+    const rejected = { ...filled, stage: 'rejected' as const, stageNote: 'нет фото' }
+    expect(rowStage({ ...rejected, edit: 'asked' }, true, undefined, undefined, undefined, true)).toEqual({ label: 'Просит правку', tone: 'warn', tip: 'Ждёт ответа импортёра. Причина отклонения: нет фото' })
+    expect(rowStage({ ...rejected, edit: 'asked' }, true)).toEqual({ label: 'Просит правку', tone: 'warn', tip: 'Причина отклонения: нет фото' })
+    expect(rowStage({ ...rejected, edit: 'open' }, true, undefined, undefined, undefined, true)).toEqual({ label: 'На правке', tone: 'warn', tip: 'Причина отклонения: нет фото' })
   })
 
   it('в правке отказано — обычный статус строки, причина — в подсказке после своей', () => {

@@ -219,6 +219,7 @@ function OrdersPage({ user, onLogout }: { user: User; onLogout: () => void }) {
     <section className="directory-page mkl-page">
       <PageHead title="Маркировки"
         actions={<>
+          {admin && <Button variant="secondary" onClick={() => navigate(paths.markingWarehouse)}>Склад</Button>}
           {canMarkingRules(user) && <Button variant="secondary" icon={<DocumentIcon />} onClick={() => navigate(paths.markingRules)}>Правила маркировок</Button>}
           <Button icon={<PlusIcon />} onClick={pick} loading={uploading !== ''} loadingText="Загружаем файл…">Создать заказ</Button>
         </>} />

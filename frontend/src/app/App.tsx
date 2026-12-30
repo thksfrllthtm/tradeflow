@@ -8,6 +8,8 @@ import { TrademarksPage } from '@/features/directories/trademarks/TrademarksPage
 import { ProductDirectoryPage } from '@/features/directories/products/ProductDirectoryPage'
 import { GoodsEstimatesPage } from '@/features/goods/GoodsEstimatesPage'
 import { GlovesPage } from '@/features/gloves/GlovesPage'
+import { GloveNewPage } from '@/features/gloves/GloveNewPage'
+import { GloveBatchPage } from '@/features/gloves/GloveBatchPage'
 import { EmployeesPage } from '@/features/employees/EmployeesPage'
 import { AgentLogPage } from '@/features/agentLog/AgentLogPage'
 import { UserActionsPage } from '@/features/userActions/UserActionsPage'
@@ -17,6 +19,8 @@ import { MarkingRulesPage } from '@/features/markingRules/MarkingRulesPage'
 import { MarkingPage } from '@/features/marking/MarkingPage'
 import { AcceptancePage } from '@/features/marking/AcceptancePage'
 import { MarkingListPage } from '@/features/marking/MarkingListPage'
+import { WarehousePage } from '@/features/marking/warehouse/WarehousePage'
+import { DeletedOrderPage } from '@/features/marking/warehouse/DeletedOrderPage'
 import { CeramicsPage } from '@/features/ceramics/CeramicsPage'
 import { DecisionsPage } from '@/features/decisions/DecisionsPage'
 import { HomePage } from '@/features/home/HomePage'
@@ -56,12 +60,12 @@ export function App() {
   // Куда вернуться после входа, если страницу открыли без сессии.
   const returnTo = useRef<string | null>(null)
   const authPage = route?.page === 'login' || route?.page === 'register'
-  // Сотрудники и журнал агента — только администратору, «Переводчик» — переводчику и администратору, сметы,
+  // Сотрудники, журнал агента и склад маркировок — только администратору, «Переводчик» — переводчику и администратору, сметы,
   // справочник товаров, база решений и керамика — не переводчику, «Маркировки» — импортеру, модератору, клиенту и администратору,
   // утильсбор — не импортеру; остальных на главную. Клиенту, поставщику и логисту — только «Маркировки»
   // (их стартовая страница — список заказов), клиенту — ещё «Приёмка», логисту по тому же адресу — только подробности накладной
   // (?id=); «Приёмка» от логистики — импортеру, администратору — только с ?importer=: он действует за отключённого импортёра.
-  const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates']
+  const adminPages: string[] = ['employees', 'agentLog', 'userActions', 'documentsBase', 'dataUpdates', 'markingWarehouse', 'markingDeleted']
   const importerOpen = (user: User) => user.role === 'importer' || isAdmin(user) && Boolean(idOf(new URLSearchParams(search), 'importer'))
   const knownRoute = route !== null && !(user !== null && ((onlyMarking(user) || onlyShipments(user)) && route.page !== 'marking' && route.page !== 'acceptance' || route.page === 'acceptance' && !canAccept(user) || route.page === 'importerShipments' && !importerOpen(user) || adminPages.includes(route.page) && !isAdmin(user) || route.page === 'markingRules' && !canMarkingRules(user) || route.page === 'marking' && !markingOpen(user) || route.page === 'utilFee' && !canUtilFee(user) || route.page === 'translator' && !canTranslate(user) || route.page === 'nct' && !canUseNCT(user) || estimatePages.includes(route.page) && !canEstimate(user) || codeBasePages.includes(route.page) && !canSeeCodeBase(user) || route.page === 'exportCheck' && !canExportCheck(user) || route.page === 'ceramics' && !canCeramics(user)))
 
@@ -127,13 +131,17 @@ export function App() {
     case 'trademarks': return <TrademarksPage user={user} onLogout={() => void logout()} />
     case 'products': return <ProductDirectoryPage user={user} onLogout={() => void logout()} />
     case 'goods': return <GoodsEstimatesPage user={user} estimateId={route.estimateId} onLogout={() => void logout()} />
-    case 'gloves': return <GlovesPage user={user} onLogout={() => void logout()} />
+    case 'gloves': return route.batch === 'new' ? <GloveNewPage user={user} onLogout={() => void logout()} />
+      : route.batch ? <GloveBatchPage key={route.batch} user={user} batchId={route.batch} onLogout={() => void logout()} />
+      : <GlovesPage user={user} onLogout={() => void logout()} />
     case 'employees': return isAdmin(user) ? <EmployeesPage user={user} onLogout={() => void logout()} /> : null
     case 'agentLog': return isAdmin(user) ? <AgentLogPage user={user} onLogout={() => void logout()} /> : null
     case 'userActions': return isAdmin(user) ? <UserActionsPage user={user} onLogout={() => void logout()} /> : null
     case 'documentsBase': return isAdmin(user) ? <DocumentsBasePage user={user} onLogout={() => void logout()} /> : null
     case 'dataUpdates': return isAdmin(user) ? <DataUpdatesPage user={user} onLogout={() => void logout()} /> : null
     case 'markingRules': return canMarkingRules(user) ? <MarkingRulesPage user={user} onLogout={() => void logout()} /> : null
+    case 'markingWarehouse': return isAdmin(user) ? <WarehousePage user={user} onLogout={() => void logout()} /> : null
+    case 'markingDeleted': return isAdmin(user) ? <DeletedOrderPage key={route.deletedId} user={user} deletedId={route.deletedId} onLogout={() => void logout()} /> : null
     case 'marking': return !markingOpen(user) ? null : route.fileId
       ? <MarkingPage key={`${route.fileId}:${fresh}`} user={user} fileId={route.fileId} onLogout={() => void logout()} />
       : <MarkingListPage user={user} onLogout={() => void logout()} />

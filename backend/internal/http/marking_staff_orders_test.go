@@ -552,6 +552,7 @@ func TestMarkingSaveChangedTwoPeople(t *testing.T) {
 	repo, id := shipmentOrder(t)
 	setCells(t, repo, id, "color", map[int]string{5: "Чёрный", 6: "Чёрный", 7: "Чёрный"})
 	importer, admin := as(repo, shipImporter, repository.RoleImporter), as(repo, 5, repository.RoleAdmin)
+	decodeMarks(t, setApplied(as(repo, shipClient, repository.RoleClient), id, 6, false))
 	decodeFile(t, stagesPut(admin, id, `{"rows":[6],"stage":"rejected","note":"нет пар"}`), http.StatusOK) // без кодов, маркировки открыты
 	color := func(row int, value string) string {
 		return tableBody(t, importer, id, func(rows map[int]*marking.Row) { setValue(rows[row], "color", value) })

@@ -102,6 +102,7 @@ func (r *markingRepository) MarkingClientShipment(_ context.Context, id int64) (
 	}
 	out := r.clientShipments[id-1]
 	out.ImporterName, out.ClientName = r.userName(&out.ImporterID), r.userName(&out.ClientID)
+	out.Undoable = out.Status == repository.MarkingShipmentAccepted && r.clientUndoRefused(out) == nil
 	if out.OperationID != 0 { // накладная логистики — из операции передачи
 		var items []repository.MarkingOperationItem
 		if err := json.Unmarshal(r.importerOperations[out.OperationID-1].Items, &items); err != nil {
@@ -215,6 +216,37 @@ func (r *markingRepository) RejectMarkingClientShipment(_ context.Context, id, c
 	return nil
 }
 
+// clientUndoRefused — почему приёмку накладной не отменить (nil — можно), как UndoMarkingClientShipment.
+func (r *markingRepository) clientUndoRefused(shipment repository.MarkingClientShipment) error {
+	var items []repository.MarkingShipmentItem
+	if err := json.Unmarshal(shipment.Items, &items); err != nil {
+		return err
+	}
+	switch {
+	case shipment.Status != repository.MarkingShipmentAccepted:
+		return repository.ErrMarkingShipmentNotAccepted
+	case shipment.ImporterDeleted || r.role(&shipment.ImporterID) != repository.RoleImporter:
+		return repository.ErrMarkingImporterGone
+	case slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool { return !item.Waiting() }):
+		return repository.ErrMarkingShipmentPartial
+	}
+	return nil
+}
+
+func (r *markingRepository) UndoMarkingClientShipment(ctx context.Context, id, clientID int64) error {
+	shipment, err := r.MarkingClientShipment(ctx, id)
+	if err == nil && shipment.ClientID != clientID {
+		err = repository.ErrNotFound
+	}
+	if err == nil {
+		err = r.clientUndoRefused(shipment)
+	}
+	if err == nil {
+		r.clientShipments[id-1].Status, r.clientShipments[id-1].DecidedAt = repository.MarkingShipmentSent, nil
+	}
+	return err
+}
+
 func (r *markingRepository) RecallMarkingClientShipment(_ context.Context, id, importerID int64) error {
 	stored, err := r.waitingClient(id, 0, func(s repository.MarkingClientShipment) bool { return s.ImporterID == importerID })
 	if err != nil {
@@ -227,7 +259,7 @@ func (r *markingRepository) RecallMarkingClientShipment(_ context.Context, id, i
 
 // clientShipmentKeys — ключи накладной клиенту по контракту.
 var clientShipmentKeys = []string{"clientDeleted", "clientId", "clientName", "codeCount", "createdAt", "decidedAt", "id", "importerDeleted", "importerId",
-	"importerName", "items", "note", "rejectedBySystem", "status"}
+	"importerName", "items", "note", "rejectedBySystem", "status", "undoable"}
 
 const clientShipmentsPath = "/api/marking/client-shipments"
 
@@ -350,6 +382,7 @@ func TestMarkingClientShipmentRoutesAccess(t *testing.T) {
 		{http.MethodGet, clientShipmentPath(1, "photos/1/5"), "", client, http.StatusNotFound}, // фото в заказе нет
 		{http.MethodPost, clientShipmentPath(1, "accept"), "", client, http.StatusOK},
 		{http.MethodPost, clientShipmentPath(1, "reject"), `{"note":"брак"}`, client, http.StatusOK},
+		{http.MethodPost, clientShipmentPath(1, "undo"), "", client, http.StatusConflict}, // ещё не принята
 		{http.MethodPost, clientShipmentPath(1, "recall"), "", importer, http.StatusNoContent},
 	} {
 		for role, user := range users {

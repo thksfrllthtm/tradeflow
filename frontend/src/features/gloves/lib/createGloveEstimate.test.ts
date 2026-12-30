@@ -9,15 +9,15 @@ vi.mock('@/features/goods/goodsEstimatesApi', () => ({ goodsEstimatesApi: { usdR
 vi.mock('@/features/goods/lib/nomenclatureRates', async (importOriginal) => ({ ...await importOriginal<object>(), lookupNomenclature: vi.fn() }))
 
 const api = vi.mocked(goodsEstimatesApi)
-const row = (extra: Partial<GloveEstimateRow> = {}): GloveEstimateRow => ({ name: 'Перчатки резиновые', code: '4015190000', brand: '', pairs: '112000', places: '280', pairsPerPlace: '400', grossKg: '10640', glovePhoto: '', packPhoto: '', ...extra })
+const row = (extra: Partial<GloveEstimateRow> = {}): GloveEstimateRow => ({ model: '红玫瑰', name: 'Перчатки резиновые', code: '4015190000', brand: '', pairs: '112000', places: '280', pairsPerPlace: '400', grossKg: '10640', glovePhoto: '', packPhoto: '', ...extra })
 const form: GloveForm = { number: ' GL-61 ', invoiceDate: '2026-12-29', cashUsd: '11000', deliveryUsd: '840', wagon: '' }
-const rows = [row({ brand: ' HUALU ', glovePhoto: 'data:a', packPhoto: 'data:b' }), row({ packPhoto: 'data:c' }), row({ brand: '  ' })]
+const rows = [row({ brand: ' HUALU ', glovePhoto: 'data:a', packPhoto: 'data:b' }), row({ packPhoto: 'data:c' }), row({ brand: '  ', model: ' ' })]
 
 beforeEach(() => { vi.resetAllMocks() })
 
 describe('buildGloveEstimate', () => {
-  it('строки — как из Excel без колонки нетто: нетто пустое, упаковка места 0,3 кг; марки и модели в строке нет', () => {
-    const { items } = buildGloveEstimate(rows, form, '512.3')
+  it('строки — как из Excel без колонки нетто: нетто пустое, упаковка места 0,3 кг; марки и модели в строке сметы нет', () => {
+    const { items } = buildGloveEstimate(rows, form, null, '512.3')
     expect(items).toHaveLength(3)
     expect(items[0]).toMatchObject({
       name: 'Перчатки резиновые', supplierName: 'Перчатки резиновые', code: '4015190000', pairs: '112000', places: '280', pairsPerPlace: '400',
@@ -29,14 +29,19 @@ describe('buildGloveEstimate', () => {
   })
 
   it('параметры: доставка, касса с 4 знаками и реквизиты партии с непустыми марками', () => {
-    const { params, items } = buildGloveEstimate(rows, form, '512.3')
+    const { params, items } = buildGloveEstimate(rows, form, null, '512.3')
     expect(params).toMatchObject({ usdKzt: '512.3', deliveryMode: 'total', deliveryTotalUsd: '840', packageWeightKg: '0.3', mrp: '4325', feeMultiplier: '6' })
     expect(params.resultTools).toEqual({ budget: { amount: '11000', gapMin: '35', gapMax: '45', gapMode: 'under', priceDecimals: 4 } })
-    expect(params.gloves).toEqual({ number: 'GL-61', invoiceDate: '2026-12-29', wagon: '', brands: { [items[0].id!]: 'HUALU' } })
+    expect(params.gloves).toEqual({ number: 'GL-61', invoiceDate: '2026-12-29', wagon: '', brands: { [items[0].id!]: 'HUALU' }, models: { [items[0].id!]: '红玫瑰', [items[1].id!]: '红玫瑰' } })
+  })
+
+  it('разобранный файл вагона сохраняется вместе с партией', () => {
+    const wagon = { lines: [], total: { group: '', name: '', places: '1', pairs: '2', grossKg: '3' } }
+    expect(buildGloveEstimate(rows, form, wagon, '512.3').params.gloves?.wagonTotals).toEqual(wagon)
   })
 
   it('фото: перчатка, затем упаковка, без пустых', () => {
-    const { photos, items } = buildGloveEstimate(rows, form, '512.3')
+    const { photos, items } = buildGloveEstimate(rows, form, null, '512.3')
     expect(photos).toEqual({ [items[0].id!]: ['data:a', 'data:b'], [items[1].id!]: ['data:c'] })
   })
 })
@@ -54,7 +59,7 @@ describe('createGloveEstimate', () => {
   })
 
   it('курс → смета → расчёт → сохранение ввода, результата и фото', async () => {
-    expect(await createGloveEstimate(rows, form)).toBe(7)
+    expect(await createGloveEstimate(rows, form, null)).toBe(7)
     expect(calls).toEqual(['курс', 'смета', 'расчёт', 'сохранение'])
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'GL-61', client: '' }))
     const [id, patch] = api.patchDraft.mock.calls[0]
@@ -72,20 +77,20 @@ describe('createGloveEstimate', () => {
 
   it('большие фото уходят порциями', async () => {
     const big = 'data:' + 'A'.repeat(2_000_000)
-    await createGloveEstimate([row({ glovePhoto: big }), row({ glovePhoto: big })], form)
+    await createGloveEstimate([row({ glovePhoto: big }), row({ glovePhoto: big })], form, null)
     expect(api.patchDraft).toHaveBeenCalledTimes(2)
   })
 
   it('сохранение не удалось — созданная смета удаляется, наружу выходит исходная ошибка', async () => {
     api.patchDraft.mockRejectedValue(new Error('Нет связи'))
     api.remove.mockRejectedValue(new Error('Удаление не удалось'))
-    await expect(createGloveEstimate(rows, form)).rejects.toThrow('Нет связи')
+    await expect(createGloveEstimate(rows, form, null)).rejects.toThrow('Нет связи')
     expect(api.remove.mock.calls).toEqual([[7]])
   })
 
   it('курс не получен — смета не создаётся', async () => {
     api.usdRate.mockRejectedValue(new Error('Курс недоступен'))
-    await expect(createGloveEstimate(rows, form)).rejects.toThrow('Курс недоступен')
+    await expect(createGloveEstimate(rows, form, null)).rejects.toThrow('Курс недоступен')
     expect(api.create).not.toHaveBeenCalled()
   })
 })

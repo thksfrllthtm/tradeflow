@@ -753,6 +753,15 @@ describe('cargoOrders: заказы логиста', () => {
     expect(importers({ atCargo: 8 }, { sentTo: '' })).toEqual([])
   })
 
+  it('importerBills — номера накладных импортёру, ждущих и принятых, без повторов; заказ находится и по ним', () => {
+    const order = cargoOrder(3, [], [stock(1, 1, { sentBills: '20588, 20589' }), stock(1, 2, { sentBills: '20589', acceptedBills: '20101' }), stock(1, 3, { sentBills: '', acceptedBills: '' })])
+    expect(order.importerBills).toEqual(['20588', '20589', '20101'])
+    for (const query of ['20588', '№ 20589', '№20101']) expect(cargoMatches(order, query), query).toBe(true)
+    expect(cargoMatches(order, '20590')).toBe(false)
+    // Старый сервер номеров не отдаёт.
+    expect(cargoOrder(3, [], [stock(1, 1, { sent: 8 })]).importerBills).toEqual([])
+  })
+
   it('поиск: клиент, отправитель, файл, накладная, артикул, код строки и одной коробки', () => {
     const [order] = cargoOrders([item({ clientName: 'Сёмин' })], [bill(86, 12, 'KNR', [line(1, 1, 'sent', { article: 'K23-08', boxCode: '15271-003' })])], [])
     for (const query of ['', 'семин', 'knr', 'заказ.xlsx', '86', '№ 86', '№86', 'k23-08', '15271', '15271-003', ' 15271-003-002 ']) expect(cargoMatches(order, query), query).toBe(true)

@@ -24,6 +24,8 @@ vi.mock('@/features/marking/AcceptancePage', async () => {
   return { AcceptancePage: () => { useEffect(() => { mounted() }, []); return <p>Приёмка</p> } }
 })
 
+vi.mock('@/features/marking/warehouse/WarehousePage', () => ({ WarehousePage: () => <p>Склад</p> }))
+vi.mock('@/features/marking/warehouse/DeletedOrderPage', () => ({ DeletedOrderPage: ({ deletedId }: { deletedId: number }) => <p>Удалённый заказ {deletedId}</p> }))
 vi.mock('@/features/markingRules/MarkingRulesPage', () => ({ MarkingRulesPage: () => <p>Правила</p> }))
 
 const me = vi.mocked(authApi.me)
@@ -216,6 +218,21 @@ describe('App: «Правила маркировок» — импортёру и
     await open('/marking-rules', role)
     expect(await screen.findByText('Главная')).toBeTruthy()
     expect(window.location.pathname).toBe('/')
+  })
+})
+
+describe('App: «Склад маркировок» — только администратору', () => {
+  it.each([['/marking/warehouse', 'Склад'], ['/marking/warehouse/deleted/3', 'Удалённый заказ 3']])('администратору %s — открыт', async (path, text) => {
+    await open(path, 'admin')
+    expect(await screen.findByText(text)).toBeTruthy()
+    expect(window.location.pathname).toBe(path)
+  })
+  it.each([
+    ['importer', '/marking/warehouse', '/'], ['importer', '/marking/warehouse/deleted/3', '/'], ['moderator', '/marking/warehouse', '/'],
+    ['client', '/marking/warehouse', '/marking'], ['supplier', '/marking/warehouse/deleted/3', '/marking'], ['cargo', '/marking/warehouse', '/marking'],
+  ] as [Role, string, string][])('%s на %s — уводит на %s', async (role, path, target) => {
+    await open(path, role)
+    await waitFor(() => expect(window.location.pathname).toBe(target))
   })
 })
 

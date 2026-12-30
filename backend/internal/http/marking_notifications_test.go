@@ -139,6 +139,28 @@ func (n *noticeMemory) ReadMarkingNotifications(_ context.Context, userID int64,
 	return nil
 }
 
+// ReadMarkingBillNotifications, ReadMarkingFileNotifications — как в базе: непрочитанные этого получателя, этих видов, об этой
+// накладной или заказе.
+func (n *noticeMemory) ReadMarkingBillNotifications(_ context.Context, userID int64, kinds []string, billID int64) error {
+	n.markRead(func(item repository.MarkingNotification) bool {
+		return item.UserID == userID && slices.Contains(kinds, item.Kind) && item.BillID != nil && *item.BillID == billID
+	})
+	return nil
+}
+func (n *noticeMemory) ReadMarkingFileNotifications(_ context.Context, userID int64, kind string, fileID int64) error {
+	n.markRead(func(item repository.MarkingNotification) bool {
+		return item.UserID == userID && item.Kind == kind && item.FileID != nil && *item.FileID == fileID
+	})
+	return nil
+}
+func (n *noticeMemory) markRead(match func(repository.MarkingNotification) bool) {
+	for i := range n.items {
+		if item := &n.items[i]; item.ReadAt == nil && match(*item) {
+			item.ReadAt = new(time.Now())
+		}
+	}
+}
+
 // on — server с этими уведомлениями. После withChecker и useSlots: они создают сервис маркировок заново.
 func (n *noticeMemory) on(server *Server) *Server {
 	server.marking.Notifications = n
@@ -470,7 +492,7 @@ func TestMarkingNoticesReleaseDecided(t *testing.T) {
 		{"просит добавить строки", markedOrder, ordStep{path: "/rows-request", body: `{"count":2}`,
 			want: []notice{{2, "rows_asked", "Просят добавить строки: 2", detail, 0, 0}}}, true},
 		{"просит изменить строку", markedOrder, ordStep{path: "/rows/5/edit-request",
-			want: []notice{{2, "edit_asked", "Просят изменить строку", detail, 0, 0}}}, true},
+			want: []notice{{2, "edit_asked", "Просят изменить строку 1", detail + " · Сандалии", 0, 0}}}, true},
 	} {
 		for _, actor := range []int64{2, 5} { // импортёр сам; администратор
 			name := fmt.Sprintf("%s, снял %d", tc.name, actor)
@@ -588,7 +610,7 @@ func TestMarkingNoticesAsk(t *testing.T) {
 	o.send("число 0", o.client, http.MethodPost, rows, `{"count":0}`, http.StatusBadRequest, "")
 	notices.expect(t, "отказы")
 	o.send("просьба", o.client, http.MethodPost, edit, "", http.StatusOK, `"edit":"asked"`)
-	notices.expect(t, "изменить строку", notice{2, "edit_asked", "Просят изменить строку", detail, id, 0})
+	notices.expect(t, "изменить строку", notice{2, "edit_asked", "Просят изменить строку 1", detail + " · Сандалии", id, 0})
 	o.send("просьба о строках", o.client, http.MethodPost, rows, `{"count":12}`, http.StatusOK, `"rowsAsked":12`)
 	notices.expect(t, "добавить строки", notice{2, "rows_asked", "Просят добавить строки: 12", detail, id, 0})
 	o.send("повтор", o.client, http.MethodPost, edit, "", http.StatusConflict, "")
@@ -616,7 +638,7 @@ func TestMarkingNoticesAsk(t *testing.T) {
 		o.send(tc.name+", строки", o.client, http.MethodPost, rows, `{"count":1}`, http.StatusOK, "")
 		var want []notice
 		for _, user := range tc.want {
-			want = append(want, notice{user, "edit_asked", "Просят изменить строку", detail, id, 0}, notice{user, "rows_asked", "Просят добавить строки: 1", detail, id, 0})
+			want = append(want, notice{user, "edit_asked", "Просят изменить строку 1", detail + " · Сандалии", id, 0}, notice{user, "rows_asked", "Просят добавить строки: 1", detail, id, 0})
 		}
 		notices.expect(t, tc.name, want...)
 		o.send(tc.name+", отзыв", o.client, http.MethodDelete, edit, "", http.StatusOK, "")
@@ -625,11 +647,18 @@ func TestMarkingNoticesAsk(t *testing.T) {
 }
 
 // Исправленные строки отправленного заказа снова на модерации — закреплённому импортёру, кто бы их ни отправил (автор или
-// администратор); импортёра нет — администраторам, кроме отправившего; отправить нельзя или нечего — никому.
+// администратор); импортёра нет — администраторам, кроме отправившего, а импортёрам — что свободный заказ снова ждёт
+// импортёра; отправить нельзя или нечего — никому.
 func TestMarkingNoticesRowsResent(t *testing.T) {
 	resent := func(users ...int64) (list []notice) {
 		for _, user := range users {
 			list = append(list, notice{user, "rows_resent", "Исправленные строки снова на модерации", "заказ.xlsx", 1, 0})
+		}
+		return list
+	}
+	free := func(list []notice) []notice {
+		for _, user := range []int64{2, orderImporter} {
+			list = append(list, notice{user, "order_free", "Свободный заказ на модерации", "заказ.xlsx", 1, 0})
 		}
 		return list
 	}
@@ -638,8 +667,8 @@ func TestMarkingNoticesRowsResent(t *testing.T) {
 		admin      bool
 		unassigned bool
 		want       []notice
-	}{{"автор", false, false, resent(2)}, {"администратор", true, false, resent(2)}, {"без импортёра", false, true, resent(5, 6)},
-		{"без импортёра, администратор", true, true, resent(6)}} {
+	}{{"автор", false, false, resent(2)}, {"администратор", true, false, resent(2)}, {"без импортёра", false, true, free(resent(5, 6))},
+		{"без импортёра, администратор", true, true, free(resent(6))}} {
 		o := addedRowOrder(t)
 		o.repo.users[5] = repository.User{ID: 5, Name: "Админ", Role: repository.RoleAdmin}
 		o.repo.users[6] = repository.User{ID: 6, Name: "Второй админ", Role: repository.RoleAdmin}
@@ -665,7 +694,8 @@ func TestMarkingNoticesRowsResent(t *testing.T) {
 	}
 }
 
-// Накладная логиста — только её импортёру и один раз (повтор по ключу — нет); отзыв строк — импортёру каждой затронутой
+// Накладная логиста — её импортёру и один раз (повтор по ключу — нет), а ведущему заказ, если это не он, — что коды ушли другому,
+// без номера накладной; отзыв строк — импортёру каждой затронутой
 // накладной, у опустевшей ссылки нет; отказы — никому.
 func TestMarkingNoticesImporterBill(t *testing.T) {
 	repo, id := cargoOrder(t)
@@ -697,19 +727,20 @@ func TestMarkingNoticesImporterBill(t *testing.T) {
 	send("повтор по ключу", keyed, http.StatusOK)
 	notices.expect(t, "повтор по ключу")
 	send("вторая", importerBody(shipImporter2, id, `[{"fileId":{file},"sourceRow":5,"count":1}]`), http.StatusCreated)
-	notices.expect(t, "вторая", notice{shipImporter2, "importer_bill", "Логистика отправила накладную № 2", "Карго Восток · кодов: 1", 0, 2})
+	notices.expect(t, "вторая", notice{shipImporter2, "importer_bill", "Логистика отправила накладную № 2", "Карго Восток · кодов: 1", 0, 2},
+		notice{shipImporter, "importer_bill_other", "Логистика отправила коды заказа другому импортёру", "заказ.xlsx · petr@test · кодов: 1", id, 0})
 
 	recall("не отправляли", http.StatusConflict, 5, 7)
 	notices.expect(t, "не отозвано")
 	recall("строка из двух накладных", http.StatusNoContent, 5)
-	notices.expect(t, "отзыв", notice{shipImporter, "importer_bill_recalled", "Логистика отозвала строки накладной № 1", "", 0, 1},
-		notice{shipImporter2, "importer_bill_recalled", "Логистика отозвала накладную № 2", "", 0, 0})
+	notices.expect(t, "отзыв", notice{shipImporter, "importer_bill_recalled", "Логистика отозвала строки накладной № 1", "Карго Восток · кодов: 2", 0, 1},
+		notice{shipImporter2, "importer_bill_recalled", "Логистика отозвала накладную № 2", "Карго Восток · кодов: 1", 0, 0})
 	recall("последняя строка", http.StatusNoContent, 6)
-	notices.expect(t, "последняя строка", notice{shipImporter, "importer_bill_recalled", "Логистика отозвала накладную № 1", "", 0, 0})
+	notices.expect(t, "последняя строка", notice{shipImporter, "importer_bill_recalled", "Логистика отозвала накладную № 1", "Карго Восток · кодов: 1", 0, 0})
 }
 
 // Решение клиента по накладной — её импортёру: принял, принял с недостачей, отклонил с причиной; отказы и повтор — никому;
-// импортёр удалён — никому, и наследнику его накладных тоже. Ссылка на заказ — только если импортёр создал его сам: в заказе,
+// импортёр удалён — его накладных решение никому, и наследнику тоже. Ссылка на заказ — только если импортёр создал его сам: в заказе,
 // который он лишь ведёт, накладной нет.
 func TestMarkingNoticesClientBill(t *testing.T) {
 	repo, id, box := supplierOrder(t)
@@ -724,12 +755,16 @@ func TestMarkingNoticesClientBill(t *testing.T) {
 	}
 	bill := handOver(t, repo, id, `[{"fileId":{file},"sourceRow":5,"count":2}]`)
 	title := func(format string, bill int64) string { return fmt.Sprintf(format, bill) }
+	// Автору-поставщику — только итог: что приняли.
+	delivered := func(user int64, bill int64) notice {
+		return notice{user, "order_delivered", "Клиент принял коды", "заказ.xlsx · Другой клиент", id, 0}
+	}
 	decide("чужой принимает", stranger, bill, "accept", "", http.StatusNotFound)
 	decide("чужой отклоняет", stranger, bill, "reject", `{"note":"нет"}`, http.StatusNotFound)
 	decide("другое количество", client, bill, "accept", `{"count":7}`, http.StatusConflict)
 	decide("отклоняет без причины", client, bill, "reject", `{"note":" "}`, http.StatusBadRequest)
 	decide("принял", client, bill, "accept", "", http.StatusOK,
-		notice{shipImporter, "client_bill_accepted", title("Клиент принял накладную № %d", bill), "Другой клиент", 0, bill}) // заказ создал поставщик
+		notice{shipImporter, "client_bill_accepted", title("Клиент принял накладную № %d", bill), "Другой клиент", 0, bill}, delivered(1, bill)) // заказ создал поставщик
 	decide("принял ещё раз", client, bill, "accept", "", http.StatusConflict)
 	decide("отклонил принятую", client, bill, "reject", `{"note":"поздно"}`, http.StatusConflict)
 
@@ -737,7 +772,7 @@ func TestMarkingNoticesClientBill(t *testing.T) {
 	missing := `"missing":[{"fileId":` + strconv.FormatInt(id, 10) + `,"sourceRow":5,"boxes":[` + strconv.Quote(box(5, 2)) + `]}]`
 	decide("недостача без причины", client, bill, "accept", `{`+missing+`}`, http.StatusBadRequest)
 	decide("принял с недостачей", client, bill, "accept", `{"note":"нет коробки",`+missing+`}`, http.StatusOK,
-		notice{shipImporter, "client_bill_accepted", title("Клиент принял накладную № %d с недостачей", bill), "Другой клиент", 0, bill})
+		notice{shipImporter, "client_bill_accepted", title("Клиент принял накладную № %d с недостачей", bill), "Другой клиент · нет коробки", 0, bill}, delivered(1, bill))
 
 	reject := func(name string, link int64) {
 		t.Helper()
@@ -755,7 +790,11 @@ func TestMarkingNoticesClientBill(t *testing.T) {
 	for action, body := range map[string]string{"accept": "", "reject": `{"note":"брак"}`} {
 		bill = handOver(t, repo, id, `[{"fileId":{file},"sourceRow":6,"count":2}]`)
 		repo.clientShipments[bill-1].ImporterDeleted = true
-		decide("импортёр удалён, "+action, client, bill, action, body, http.StatusOK)
+		var want []notice
+		if action == "accept" { // автору заказа — итог, как и при действующем импортёре
+			want = append(want, delivered(shipImporter, bill))
+		}
+		decide("импортёр удалён, "+action, client, bill, action, body, http.StatusOK, want...)
 	}
 }
 

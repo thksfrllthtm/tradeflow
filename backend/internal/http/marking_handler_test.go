@@ -85,6 +85,9 @@ type markingRepository struct {
 	// (client_shipment_id). Методы — marking_client_shipments_test.go.
 	clientShipments []repository.MarkingClientShipment
 	clientShipped   map[string]int64
+	// writeoffs — записанные списания кодов (SaveMarkingStages) по порядку; deletedBy — кто удалил заказ (actor) по его id.
+	writeoffs []repository.MarkingWriteoff
+	deletedBy map[int64]int64
 }
 
 // shippedIn — есть ли среди кодов файла fileID, для которых match — true, переданные карго (как триггер
@@ -403,7 +406,8 @@ func (r *markingRepository) MarkingFileAccess(_ context.Context, id int64) (repo
 		return repository.MarkingAccess{}, repository.ErrNotFound
 	}
 	return repository.MarkingAccess{Owner: *file.CreatedBy, OwnerRole: r.role(file.CreatedBy), Sent: file.SentCount > 0, Returned: file.ReturnedAt != nil,
-		Assignee: file.AssigneeID, Holder: r.holder(file), ClientNoLogin: r.noLogin(file), EditOpen: file.EditOpenCount > 0}, nil
+		Assignee: file.AssigneeID, Holder: r.holder(file), ClientNoLogin: r.noLogin(file), EditOpen: file.EditOpenCount > 0,
+		MarksOpened: file.MarksOpenedAt != nil}, nil
 }
 
 // MarkMarkingSent — как условный UPDATE репозитория: только если updated_at файла — updatedAt (прочитанное при
@@ -416,18 +420,27 @@ func (r *markingRepository) MarkMarkingSent(_ context.Context, id int64, updated
 	if !ok || !file.UpdatedAt.Equal(updatedAt) {
 		return repository.ErrMarkingChanged
 	}
-	file.SentCount, file.ReturnedAt = file.RowCount, nil
+	file.SentCount, file.SentAt, file.ReturnedAt = file.RowCount, new(time.Now()), nil
 	file.RowsAsked, file.RowsNote = 0, ""
 	if rows != nil {
+		var table []marking.Row
+		if err := json.Unmarshal(rows, &table); err != nil {
+			return err
+		}
 		file.TableRows, file.RejectedCount, file.EditOpenCount, file.MarksOpenedAt = rows, 0, 0, nil
+		for _, row := range table {
+			if row.Stage == marking.StageRejected {
+				file.RejectedCount++
+			}
+		}
 	}
 	r.openReady(file)
 	return nil
 }
 
 // SaveMarkingStages — как транзакция репозитория: только если updated_at файла — updatedAt; код уже есть — ошибка,
-// ничего не записано. beforeStages (если задан) выполняется перед сравнением.
-func (r *markingRepository) SaveMarkingStages(_ context.Context, in *repository.MarkingFile, updatedAt time.Time, removed []int, codes []repository.MarkingCode) error {
+// ничего не записано. Списания written запоминаются как пришли. beforeStages (если задан) выполняется перед сравнением.
+func (r *markingRepository) SaveMarkingStages(_ context.Context, in *repository.MarkingFile, updatedAt time.Time, removed []int, codes []repository.MarkingCode, written ...repository.MarkingWriteoff) error {
 	if r.beforeStages != nil {
 		r.beforeStages()
 	}
@@ -458,6 +471,12 @@ func (r *markingRepository) SaveMarkingStages(_ context.Context, in *repository.
 	if in.ReceivedCount == 0 {
 		file.MarksOpenedAt = nil
 	}
+	if in.SentAt != nil {
+		file.SentAt = in.SentAt
+	} else if file.SentAt == nil && in.ProcessingCount+in.ReceivedCount+in.RejectedCount > 0 {
+		file.SentAt = new(time.Now())
+	}
+	r.writeoffs = append(r.writeoffs, written...)
 	r.openReady(file)
 	file.UpdatedAt = time.Now()
 	return nil
@@ -513,10 +532,32 @@ func (r *markingRepository) cargoCode(code string, cargoID int64) bool {
 	return cargoID == 0 || id != 0 && r.shipments[id-1].CargoID == cargoID
 }
 
-func (r *markingRepository) MarkingRowsCodes(_ context.Context, fileID int64, rows []int, cargoID int64) (map[int][]string, error) {
+// heldCode — с кодом code сейчас работает логист или импортёр holderID, как markingHeldCodes репозитория; 0 — любой код.
+func (r *markingRepository) heldCode(code string, holderID int64) bool {
+	if holderID == 0 {
+		return true
+	}
+	accepted := false
+	if id := r.importerShipped[code]; id != 0 {
+		bill := r.importerShipments[id-1]
+		if bill.ImporterID == holderID {
+			return true
+		}
+		accepted = bill.Status == repository.MarkingShipmentAccepted
+	}
+	return r.cargoCode(code, holderID) && !accepted
+}
+
+// applied — хоть у одной строки заказа отметка «Коды нанесены», как markingApplied репозитория.
+func (r *markingRepository) applied(file *repository.MarkingFile) bool {
+	var rows []marking.Row
+	return json.Unmarshal(file.TableRows, &rows) == nil && slices.ContainsFunc(rows, func(row marking.Row) bool { return row.Applied })
+}
+
+func (r *markingRepository) MarkingRowsCodes(_ context.Context, fileID int64, rows []int, holderID int64) (map[int][]string, error) {
 	codes := map[int][]string{}
 	for _, code := range r.codes {
-		if code.FileID == fileID && slices.Contains(rows, code.SourceRow) && r.cargoCode(code.Code, cargoID) {
+		if code.FileID == fileID && slices.Contains(rows, code.SourceRow) && r.heldCode(code.Code, holderID) {
 			codes[code.SourceRow] = append(codes[code.SourceRow], code.Code)
 		}
 	}
@@ -524,7 +565,7 @@ func (r *markingRepository) MarkingRowsCodes(_ context.Context, fileID int64, ro
 }
 
 // MarkMarkingReturned — как транзакция репозитория: только если заказ на модерации, иначе ErrMarkingNotSent, и ни один его
-// код не в передаче — иначе ErrMarkingCodesShipped.
+// код не в передаче — иначе ErrMarkingCodesShipped, и нет отметок «Коды нанесены» — иначе ErrMarkingApplied.
 // beforeReturned (если задан) выполняется перед проверкой — «пока шёл возврат».
 func (r *markingRepository) MarkMarkingReturned(_ context.Context, id int64) error {
 	if r.beforeReturned != nil {
@@ -539,6 +580,9 @@ func (r *markingRepository) MarkMarkingReturned(_ context.Context, id int64) err
 	}
 	if r.shippedIn(id, func(repository.MarkingCode) bool { return true }) {
 		return repository.ErrMarkingCodesShipped
+	}
+	if r.applied(file) {
+		return repository.ErrMarkingApplied
 	}
 	now := time.Now()
 	file.SentCount, file.ReturnedAt, file.MarksOpenedAt = 0, &now, nil
@@ -660,7 +704,7 @@ func (r *markingRepository) MarkMarkingRulesApplied(_ context.Context, id int64,
 	return nil
 }
 
-func (r *markingRepository) DeleteMarkingFile(_ context.Context, id, by int64) error {
+func (r *markingRepository) DeleteMarkingFile(_ context.Context, id, by, actor int64) error {
 	if r.beforeDelete != nil {
 		r.beforeDelete()
 	}
@@ -675,7 +719,14 @@ func (r *markingRepository) DeleteMarkingFile(_ context.Context, id, by int64) e
 	if r.shippedIn(id, func(repository.MarkingCode) bool { return true }) {
 		return repository.ErrMarkingCodesShipped
 	}
+	if by != 0 && r.applied(file) { // администратору отметка не мешает
+		return repository.ErrMarkingApplied
+	}
 	delete(r.files, id)
+	if r.deletedBy == nil {
+		r.deletedBy = map[int64]int64{}
+	}
+	r.deletedBy[id] = actor
 	return nil
 }
 
@@ -1289,8 +1340,14 @@ func (r *markingRepository) MarkingCodePaths(_ context.Context, fileID, cargoID 
 		if r.cargoAccepted[c.Code] {
 			path.Accepted++
 		}
-		if id := r.importerShipped[c.Code]; id != 0 && r.importerShipments[id-1].Status == repository.MarkingShipmentAccepted {
+		id := r.importerShipped[c.Code]
+		path.ImporterBills, path.ClientBills = addBill(path.ImporterBills, id), addBill(path.ClientBills, r.clientShipped[c.Code])
+		if id != 0 && r.importerShipments[id-1].Status == repository.MarkingShipmentAccepted {
 			path.Importer++
+			file, importer := r.files[fileID], r.importerShipments[id-1].ImporterID
+			if (file.AssigneeID == nil || *file.AssigneeID != importer) && (file.CreatedBy == nil || *file.CreatedBy != importer) {
+				path.Holder = r.addImporter(path.Holder, id)
+			}
 		}
 		if r.circulated[c.Code] != 0 {
 			path.Circulated++
@@ -3816,8 +3873,8 @@ func TestMarkingAssigneeAccess(t *testing.T) {
 	}
 }
 
-// Взять в работу: только импортер и только свободный заказ; второй — 409; неотправленный, заказ импортера, уже
-// закреплённый — 409; нет заказа — 404. Взявший правит заказ.
+// Взять в работу: только импортер и только свободный заказ; второй, заказ импортера, уже закреплённый — 409; заказа нет или
+// импортеру он не виден (не отправлен, возвращён другому) — 404. Взявший правит заказ.
 func TestMarkingTake(t *testing.T) {
 	repo, o := assigneeSetup(t)
 	ivan, petr := as(repo, 2, repository.RoleImporter), as(repo, 3, repository.RoleImporter)
@@ -3827,12 +3884,21 @@ func TestMarkingTake(t *testing.T) {
 	if response := take(ivan, o.free); !markingDone(response) || !sameID(repo.files[o.free].AssigneeID, new(int64(2))) {
 		t.Fatalf("взять: %d %s", response.Code, response.Body.String())
 	}
-	for name, id := range map[string]int64{"уже взят": o.free, "не отправлен": o.draft, "заказ другого импортера": o.own,
-		"возвращён, закреплён за другим": o.returned, "взят другим": o.mine} {
-		before := *repo.files[id]
-		if response := take(petr, id); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "Заказ уже взят или не на модерации") ||
-			!reflectEqualFile(before, *repo.files[id]) {
-			t.Errorf("%s: %d %s", name, response.Code, response.Body.String())
+	const taken, unseen = "Заказ уже взят или не на модерации", "Файл не найден"
+	for _, tc := range []struct {
+		name    string
+		id      int64
+		code    int
+		message string
+	}{
+		{"уже взят", o.free, http.StatusConflict, taken}, {"заказ другого импортера", o.own, http.StatusConflict, taken},
+		{"взят другим", o.mine, http.StatusConflict, taken}, {"не отправлен", o.draft, http.StatusNotFound, unseen},
+		{"возвращён, закреплён за другим", o.returned, http.StatusNotFound, unseen},
+	} {
+		before := *repo.files[tc.id]
+		if response := take(petr, tc.id); response.Code != tc.code || !strings.Contains(response.Body.String(), tc.message) ||
+			!reflectEqualFile(before, *repo.files[tc.id]) {
+			t.Errorf("%s: %d %s", tc.name, response.Code, response.Body.String())
 		}
 	}
 	if response := take(petr, 99); response.Code != http.StatusNotFound {
@@ -3856,7 +3922,7 @@ func TestMarkingTake(t *testing.T) {
 const withdrawConflict = "Заказ уже взят в работу или не на модерации"
 
 // Отозвать с модерации: клиент-владелец, пока заказ никто не взял, — 204, sent_count = 0, пометки о возврате нет,
-// заказ ни за кем не закреплён; в файле клиенту free было true, стало false. После отзыва импортер заказ не берёт (409),
+// заказ ни за кем не закреплён; в файле клиенту free было true, стало false. После отзыва импортер заказа не видит (404),
 // повторный отзыв — 409, клиент снова правит и отправляет.
 func TestMarkingWithdraw(t *testing.T) {
 	repo, id := sentOrder(t)
@@ -3878,8 +3944,8 @@ func TestMarkingWithdraw(t *testing.T) {
 		t.Errorf("список после отзыва: %+v", item)
 	}
 	before := *repo.files[id]
-	if response := markingSend(importer, http.MethodPost, path+"/take", ""); response.Code != http.StatusConflict ||
-		!strings.Contains(response.Body.String(), "Заказ уже взят или не на модерации") || !reflectEqualFile(before, *repo.files[id]) {
+	if response := markingSend(importer, http.MethodPost, path+"/take", ""); response.Code != http.StatusNotFound ||
+		!strings.Contains(response.Body.String(), "Файл не найден") || !reflectEqualFile(before, *repo.files[id]) {
 		t.Errorf("взять отозванный: %d %s", response.Code, response.Body.String())
 	}
 	if response := markingSend(client, http.MethodPost, path+"/withdraw", ""); response.Code != http.StatusConflict ||

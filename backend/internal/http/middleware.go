@@ -115,7 +115,7 @@ func (s *Server) requireTranslator(c *gin.Context) {
 }
 
 // cargoMarkingRoutes — маршруты «Маркировок» (c.FullPath()), открытые логистике, только GET: список заказов с его
-// строками, заказ, фото и коды его строк (что строки его, проверяют requireMarkingFile и обработчики). Любой другой
+// строками, заказ, фото и коды его строк (что строки его, проверяют requireMarkingFile, обработчики и сервис). Любой другой
 // (и новый) маршрут ему закрыт.
 var cargoMarkingRoutes = []string{
 	"/api/marking/files", "/api/marking/files/:id", "/api/marking/files/:id/photos", "/api/marking/files/:id/photos/:row",
@@ -150,7 +150,8 @@ func (s *Server) requireMarking(c *gin.Context) {
 // deletes it nor changes its sheet (403); assigned but returned to the client — reads only (changes 409); assigned but never
 // sent (a supplier or a client chose him on upload) — not visible yet, 404. Another importer's own order and any order sent for moderation the importer
 // only reads: changes answer 403 (taken by another importer, or free — take it first); so does any other order whose codes the
-// importer accepted from cargo (marking.Service.ImporterHolds). Any other file (or one without
+// importer accepted from cargo (marking.Service.ImporterHolds). The codes themselves are narrower than the order:
+// requireMarkingCodes. Any other file (or one without
 // an uploader) answers 404 like a missing one. The client of an order uploaded by staff who holds its codes
 // (repository.MarkingAccess.Holder: marks are opened to him or his codes are already shipped) only reads it: any change
 // answers 409; before that — 404. Cargo (reads only — requireMarking) sees an order only with own rows
@@ -158,6 +159,15 @@ func (s *Server) requireMarking(c *gin.Context) {
 // still being parsed in the background any change that passed these checks answers 409 to everyone, administrators too;
 // only the deletion is allowed (markingParsed).
 func (s *Server) requireMarkingFile(c *gin.Context) {
+	s.markingFileAccess(c, c.Request.Method == http.MethodGet)
+}
+
+// requireMarkingVisible — requireMarkingFile on a change that decides itself who may make it (taking an order, releasing it):
+// only whether the user sees the order at all, 404 when he does not.
+func (s *Server) requireMarkingVisible(c *gin.Context) { s.markingFileAccess(c, true) }
+
+// markingFileAccess — requireMarkingFile; read — check the access as for reading.
+func (s *Server) markingFileAccess(c *gin.Context, read bool) {
 	user := currentUser(c)
 	id, ok := nctID(c)
 	if !ok {
@@ -165,7 +175,7 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 		return
 	}
 	if user.IsAdmin() {
-		if s.markingParsed(c, id) {
+		if read || s.markingParsed(c, id) {
 			c.Next()
 		}
 		return
@@ -185,12 +195,15 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 		return
 	}
 	access, err := s.marking.FileAccess(c.Request.Context(), id)
-	read := c.Request.Method == http.MethodGet
 	switch {
 	case err != nil:
 	case access.Owner == user.ID:
 		if repository.OrderAuthorRole(user.Role) && access.Sent && !read && !markingSentChange(c, access.EditOpen) {
-			err = &marking.ConflictError{Message: "Заказ на модерации: изменения недоступны"}
+			message := "Заказ на модерации: изменения недоступны"
+			if access.MarksOpened {
+				message = "Маркировки уже выданы: изменения недоступны"
+			}
+			err = &marking.ConflictError{Message: message}
 		}
 	case access.Holder != nil && *access.Holder == user.ID:
 		if !read {
@@ -198,7 +211,7 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 		}
 	case user.Role != repository.RoleImporter:
 		err = repository.ErrNotFound
-	case access.Assignee != nil && *access.Assignee == user.ID && (access.Sent || access.Returned):
+	case leadsMarking(access, user.ID):
 		if !access.Sent && !read {
 			err = &marking.ConflictError{Message: "Заказ на доработке у клиента"}
 		} else if path := c.FullPath(); c.Request.Method == http.MethodDelete && path == "/api/marking/files/:id" || path == "/api/marking/files/:id/sheet" {
@@ -209,7 +222,7 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 		if !read {
 			message := "Заказ ведёт другой импортер: только просмотр"
 			if access.OwnerRole != repository.RoleImporter && access.Assignee == nil {
-				message = "Сначала возьмите заказ в работу"
+				message = markingTakeFirst
 			}
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"message": message, "code": "forbidden"}})
 			return
@@ -229,9 +242,61 @@ func (s *Server) requireMarkingFile(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	if s.markingParsed(c, id) {
+	if read || s.markingParsed(c, id) {
 		c.Next()
 	}
+}
+
+// markingTakeFirst — an importer needs a free order to be his first.
+const markingTakeFirst = "Сначала возьмите заказ в работу"
+
+// leadsMarking reports whether the importer userID works with the order: uploaded it himself or has it assigned, once it was
+// sent for moderation.
+func leadsMarking(access repository.MarkingAccess, userID int64) bool {
+	return access.Owner == userID || access.Assignee != nil && *access.Assignee == userID && (access.Sent || access.Returned)
+}
+
+// requireMarkingCodes follows requireMarkingFile on the routes that return the codes themselves: seeing an order is not enough.
+// The importer who works with the order (leadsMarking) reads all its codes; any other importer only the codes of the bills cargo
+// sent him, waiting or accepted (marking.Service.ImporterHasCodes), and with none of them — 403. Cargo reads own codes until the
+// importer accepts them. For both the user goes to the context (markingHolderKey): the service leaves only his codes and
+// answers 404 to a row without them. Everyone else — as requireMarkingFile and the handlers decide.
+func (s *Server) requireMarkingCodes(c *gin.Context) {
+	user := currentUser(c)
+	if user.Role != repository.RoleImporter && user.Role != repository.RoleCargo {
+		c.Next()
+		return
+	}
+	id, ok := nctID(c)
+	if !ok {
+		c.Abort()
+		return
+	}
+	if user.Role == repository.RoleImporter {
+		access, err := s.marking.FileAccess(c.Request.Context(), id)
+		has := false
+		if err == nil {
+			if leadsMarking(access, user.ID) {
+				c.Next()
+				return
+			}
+			has, err = s.marking.ImporterHasCodes(c.Request.Context(), user.ID, id)
+		}
+		if err == nil && !has {
+			message := "Коды заказа видит только импортёр, который его ведёт"
+			if access.OwnerRole != repository.RoleImporter && access.Assignee == nil {
+				message = markingTakeFirst
+			}
+			err = &marking.ForbiddenError{Message: message}
+		}
+		if err != nil {
+			markingError(c, err)
+			c.Abort()
+			return
+		}
+	}
+	c.Set(markingHolderKey, user.ID)
+	c.Next()
 }
 
 // markingSentChange reports whether a client or a supplier may send this change to an own order already sent for moderation:

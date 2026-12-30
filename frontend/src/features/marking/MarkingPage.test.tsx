@@ -7,7 +7,7 @@ import { iconPaths } from '@/shared/components/icons'
 import { savedAtText } from '@/shared/lib/dates'
 import { mayLeave, navigate } from '@/shared/router/router'
 import { User } from '@/shared/types/user'
-import { MarkingCell, MarkingCheck, MarkingFile, MarkingRemark, MarkingRow, markingApi } from './markingApi'
+import { CodePath, MarkingCell, MarkingCheck, MarkingFile, MarkingRemark, MarkingRow, markingApi } from './markingApi'
 import { MarkingPage } from './MarkingPage'
 import { SendError, Shipment, ShipmentItem, shipmentsApi } from './shipmentsApi'
 import { ClientShipment, clientShipmentsApi } from './clientShipmentsApi'
@@ -9027,16 +9027,23 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     } finally { vi.useRealTimers() }
   })
 
-  it('повторная отправка снимает отклонение строки и на странице, как на сервере, — без перечитывания файла', async () => {
+  it('отклонение снимается с сохранением правки строки (статус — из ответа сервера); нетронутая отклонённая и после отправки остаётся отклонённой с причиной', async () => {
     const order = answered({ check: clean, createdBy: client.id, clientOrder: true })
-    order.rows = order.rows.map((row, i) => i === 0 ? { ...row, stage: 'rejected', stageNote: 'нет фото' } : row)
+    order.rows = order.rows.map((row, i) => i < 2 ? { ...row, stage: 'rejected', stageNote: 'нет фото' } : row)
     const { user } = await openFile(order, client)
-    expect(tableRow(2).querySelector('td.mk-stage')?.textContent).toBe('Отклонена')
+    const stages = () => [2, 3].map((row) => { const badge = tableRow(row).querySelector('td.mk-stage .badge'); return [badge?.textContent, badge?.getAttribute('data-tip')] })
+    const refused = ['Отклонена', 'Причина: нет фото']
+    expect(stages()).toEqual([refused, refused])
+
+    // Сервер снимает отклонение только у изменённой строки.
+    saveFile.mockImplementation(async (_id, _sheet, rows) => ({ rows: rows.map((row) => { if (row.sourceRow !== 2) return row; const { stage: _stage, stageNote: _note, ...rest } = row; return rest }) }))
+    await chooseOne(user, 'Пол', 2, 'Женский')
+    await waitFor(() => expect(stages()).toEqual([['Заполнена', null], refused]), { timeout: 2000 })
 
     await user.click(submitButton())
 
     expect(await screen.findByText(freeNotice)).toBeTruthy()
-    expect(tableRow(2).querySelector('td.mk-stage')?.textContent).toBe('На модерации')
+    expect(stages()).toEqual([['На модерации', null], refused])
     expect(file).toHaveBeenCalledTimes(1)
   })
 
@@ -9275,6 +9282,24 @@ describe('MarkingPage: заказ клиента и модерация', () => {
     expect(confirmSpy).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(returnFile).toHaveBeenCalledWith(12))
     await waitFor(() => expect(window.location.pathname).toBe('/marking'))
+  })
+
+  it('в заказе есть строка с отметкой «Коды нанесены» — «Вернуть … на доработку» недоступен, с причиной (сервер ответил бы 409)', async () => {
+    const data = answered({ sent: true, importerId: importer.id, importerName: 'Пётр' })
+    data.rows[0] = { ...data.rows[0], stage: 'received', marks: 2, applied: true }
+    await openFile(data, importer)
+    expect(peekMore(() => moreItem('Вернуть автору заказа на доработку').disabled)).toBe(true)
+    expect(moreNote('Вернуть автору заказа на доработку')).toBe('есть строки с отметкой «Коды нанесены»')
+  })
+
+  it('«Вернуть на доработку» сервер отклонил (409) — его текст на странице, перехода нет', async () => {
+    window.history.replaceState(null, '', '/marking/12')
+    const text = 'Строка 2 отмечена «Коды нанесены»: сначала отметку нужно снять'
+    returnFile.mockRejectedValue(Object.assign(new Error(text), { status: 409 }))
+    const { user } = await openFile(answered({ sent: true, importerId: importer.id, importerName: 'Пётр' }), importer)
+    await moreAction(user, 'Вернуть автору заказа на доработку')
+    expect((await screen.findByRole('alert')).textContent).toContain(text)
+    expect(window.location.pathname).toBe('/marking/12')
   })
 
   it('клиент: пока идёт отправка на модерацию, правка ячейки не меняет таблицу и не сохраняется', async () => {
@@ -10229,10 +10254,12 @@ describe('MarkingPage: «Наименование» и «Заполнить по
       expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · Наименование: текущий шаг · По правилу: впереди')
     })
 
-    it('наименования стоят, правило не применено — «Наименование» текущий, «По правилу» впереди', async () => {
+    it('наименования стоят, правило не применено — «Наименование» пройдено, текущий «По правилу», как и главная кнопка', async () => {
       await openFile(named(FULL, { rulesApplied: false }))
 
-      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · Наименование: текущий шаг · По правилу: впереди')
+      expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · Наименование: пройдено · По правилу: текущий шаг')
+      expect(pathNow()).toBe('По правилу · шаг 4 из 4')
+      expect(mainLabel()).toBe('Заполнить по правилу')
     })
 
     it('правило применено, остался вопрос правила — «Вопросы» и «Наименование» пройдены, «По правилу» текущий', async () => {
@@ -11141,7 +11168,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
 
       await pick('Отклонена…')
       expect(confirmSpy).toHaveBeenCalledTimes(1)
-      expect(dialog('Отклонить строк: 2').textContent).toContain('У строк 5 кодов. Коды сотрутся, новая выдача даст другие. Отметка «нанесены» снимется.')
+      expect(dialog('Отклонить строк: 2').textContent).toContain('У строк 5 кодов. Коды сотрутся, новая выдача даст другие.')
       // Отказ — тоже решение: заказ для клиента остаётся открытым.
       expect(dialog('Отклонить строк: 2').textContent).not.toContain('закроется')
       await user.click(within(dialog('Отклонить строк: 2')).getByRole('button', { name: 'Отмена' }))
@@ -11168,6 +11195,21 @@ describe('MarkingPage: статусы строк и коды маркировк�
       await openFile(staged(answered({ createdBy: 9, shippedRows: [3] }), { 3: { stage: 'processing', locked: true } }), client)
       const bin = screen.getByRole('button', { name: 'Удалить строку 2' }) as HTMLButtonElement
       expect([bin.disabled, bin.getAttribute('data-tip')]).toEqual([true, 'Коды строки уже отправлены'])
+    })
+
+    it('среди выбранных есть строка с кодами и отметкой «Коды нанесены» — статус (кроме «Получена») недоступен с причиной; без неё — можно', async () => {
+      const { user } = await openFile(staged(led({ clientOrder: true, clientId: 9 }), { 2: { stage: 'received', marks: 3 }, 3: { stage: 'received', marks: 2, applied: true } }))
+      const items = async () => {
+        await user.click(stageButton() as HTMLButtonElement)
+        const read = within(stageMenu() as HTMLElement).getAllByRole('menuitem').map((item) => [(item as HTMLButtonElement).disabled, item.querySelector('small')?.textContent ?? ''])
+        await user.click(stageButton() as HTMLButtonElement)
+        return read
+      }
+      const why = 'Строки с отметкой «Коды нанесены» не сменить: сначала отметку нужно снять'
+      await user.click(rowBox(1))
+      expect((await items()).map(([disabled]) => disabled)).toEqual([false, false, false, false])
+      await user.click(rowBox(2))
+      expect(await items()).toEqual([[true, why], [false, ''], [true, why], [true, why]])
     })
 
     it('модератор кнопки не видит (удалить может); импортер, который не ведёт заказ, — только просмотр', async () => {
@@ -11365,13 +11407,13 @@ describe('MarkingPage: статусы строк и коды маркировк�
         await user.click(rowBox(1))
         await user.click(stageButton() as HTMLButtonElement)
         await user.click(within(stageMenu() as HTMLElement).getByRole('menuitem', { name: 'Снять статус' }))
-        expect(within(dialog('Сменить статус и стереть 1 код?')).getByText('Коды сотрутся, новая выдача даст другие. Отметка «нанесены» снимется.')).toBeTruthy()
+        expect(within(dialog('Сменить статус и стереть 1 код?')).getByText('Коды сотрутся, новая выдача даст другие.')).toBeTruthy()
         await user.click(screen.getByRole('button', { name: 'Отмена' }))
 
         for (const n of [2, 3, 4]) await user.click(rowBox(n))
         await user.click(stageButton() as HTMLButtonElement)
         await user.click(within(stageMenu() as HTMLElement).getByRole('menuitem', { name: 'Снять статус' }))
-        expect(within(dialog('Сменить статус и стереть 4 кода?')).getByText('Коды сотрутся, новая выдача даст другие. Отметка «нанесены» снимется. Других кодов в заказе нет: он закроется для клиента, пока у каждой строки снова не будет маркировки или отказа.')).toBeTruthy()
+        expect(within(dialog('Сменить статус и стереть 4 кода?')).getByText('Коды сотрутся, новая выдача даст другие. Других кодов в заказе нет: он закроется для клиента, пока у каждой строки снова не будет маркировки или отказа.')).toBeTruthy()
       })
 
       it('строки без кодов не в счёт: стёрты коды единственной строки с кодами — заказ закроется', async () => {
@@ -12092,10 +12134,9 @@ describe('MarkingPage: статусы строк и коды маркировк�
       const barButton = (name: string | RegExp) => within(bar()).getByRole('button', { name }) as HTMLButtonElement
       const APPLY = /^Нанести коды · /, SEND = /^Отправить логистике · /
 
-      it('только чтение и есть коды — галочки в «№» (та же ширина, mk-pick) у владельца и у сотрудника; без кодов — нет', async () => {
-        for (const actor of [client, supplier, importer]) {
-          // Импортер не ведёт заказ — только чтение.
-          await openFile(owned({}, actor === importer ? { importerId: 11, importerName: 'Другой' } : {}), actor)
+      it('только чтение и есть коды — галочки в «№» (та же ширина, mk-pick) у владельца; без кодов — нет', async () => {
+        for (const actor of [client, supplier]) {
+          await openFile(owned(), actor)
           expect([1, 2, 3, 4].map((n) => rowBox(n).checked)).toEqual([false, false, false, false])
           expect(headBox()).toBeTruthy()
           expect(grid().classList.contains('mk-pick')).toBe(true)
@@ -12107,7 +12148,7 @@ describe('MarkingPage: статусы строк и коды маркировк�
         expect(grid().classList.contains('mk-pick')).toBe(false)
       })
 
-      it('строка отмечена — кнопки шапки про неё: владелец — «Скачать коды» и шаг её кодов; сотрудник только смотрит — «Скачать коды»; сотрудник правит — ещё «Статус» и «Удалить»', async () => {
+      it('строка отмечена — кнопки шапки про неё: владелец — «Скачать коды» и шаг её кодов; модератор — «Скачать коды» и «Удалить»; ведущий импортёр — ещё «Статус»', async () => {
         for (const actor of [client, supplier]) {
           await openFile(owned(), actor)
           fireEvent.click(rowBox(2))
@@ -12118,9 +12159,9 @@ describe('MarkingPage: статусы строк и коды маркировк�
           cleanup()
         }
 
-        await openFile(owned({}, { importerId: 11, importerName: 'Другой' }), importer)
+        await openFile(owned(), moderator)
         fireEvent.click(rowBox(2))
-        expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 1'])
+        expect(barItems()).toEqual(['Снять выбор', 'Удалить', 'Скачать коды · 1'])
         fireEvent.click(barButton('Снять выбор'))
         expect(pickBar()).toBeNull()
         expect(rowBox(2).checked).toBe(false)
@@ -12346,6 +12387,25 @@ describe('MarkingPage: статусы строк и коды маркировк�
         expect(within(path()).queryAllByRole('button')).toEqual([])
       })
 
+      it('все коды приняты клиентом — «Все коды у клиента» всем, кто видит шапку; часть ждёт приёмки или передана не клиенту заказа — как раньше', async () => {
+        const handed = { shipped: 2, accepted: 2, importer: 2, circulated: 2, handed: 2 }
+        const paths = (last: Partial<CodePath> = {}) => ({ codePath: { 2: handed, 3: handed, 4: handed, 5: { ...handed, ...last } } })
+        for (const actor of [client, importer, admin]) {
+          await openFile(ready({}, paths()), actor)
+          expect(pathNow()).toBe('Все коды у клиента')
+          cleanup()
+        }
+        // У отклонённой строки кодов нет — не в счёт.
+        await openFile(ready({ 5: { stage: 'rejected', marks: 0 } }, { codePath: { 2: handed, 3: handed, 4: handed } }), client)
+        expect(pathNow()).toBe('Все коды у клиента')
+        cleanup()
+        for (const last of [{ handed: 1, clientWaiting: 1 }, { recipient: 'ТОО Другой' }]) {
+          await openFile(ready({}, paths(last)), client)
+          expect(pathNow()).toBe('Всё отправлено логистике')
+          cleanup()
+        }
+      })
+
       it('хоть одна строка ещё без решения — путь подготовки, «Скачать коды» и кнопок шага нет', async () => {
         await openFile(ready({ 5: { stage: 'processing', marks: 0 } }), client)
         expect(pathStates()).toBe('Вопросы: пройдено · Проверка: пройдено · На модерацию: текущий шаг')
@@ -12362,8 +12422,8 @@ describe('MarkingPage: статусы строк и коды маркировк�
         expect(stepLabels()).toEqual(['Скопировать для сайта'])
       })
 
-      it('«Скачать коды» — ссылка на Excel всех строк с кодами (без отклонённых): у владельца, администратора, модератора и импортёра, который заказ только смотрит', async () => {
-        for (const [actor, extra] of [[client, {}], [supplier, {}], [admin, {}], [moderator, {}], [importer, { importerId: 11, importerName: 'Другой' }]] as const) {
+      it('«Скачать коды» — ссылка на Excel всех строк с кодами (без отклонённых): у владельца, администратора, модератора и импортёра, который заказ ведёт', async () => {
+        for (const [actor, extra] of [[client, {}], [supplier, {}], [admin, {}], [moderator, {}], [importer, {}]] as const) {
           await openFile(ready({}, extra), actor)
           expect(downloadAll()?.getAttribute('href')).toBe(ALL_CODES)
           expect(downloadAll()?.hasAttribute('download')).toBe(true)
@@ -13480,6 +13540,34 @@ describe('MarkingPage: удаление строк со статусом и ко
     expect([stageText(2), stageText(3)]).toEqual(['У импортёра', 'Введено в оборот 1/2'])
   })
 
+  it('подсказка статуса — накладные этапа и чужой держатель кодов; нет полей или они пустые — подсказки нет', async () => {
+    const at = { shipped: 2, accepted: 2, importer: 0, circulated: 0, handed: 0 }
+    const tip = async (path: Partial<CodePath>, marks = 2) => {
+      const data = led()
+      data.rows[1] = { ...data.rows[1], marks }
+      await openWithConfirm({ ...data, codePath: { 3: { ...at, ...path } } })
+      const cell = tableRow(3).querySelector('td.mk-stage'), badge = cell?.querySelector('.badge')
+      const read = [badge?.textContent, badge?.getAttribute('data-tip'), cell?.getAttribute('aria-description')]
+      cleanup()
+      return read
+    }
+    const both = (label: string, text: string) => [label, text, text]
+    // Едет к импортёру; у импортёра, который заказ не ведёт.
+    expect(await tip({ importerBills: '20588' })).toEqual(both('Принято логистикой', 'Накладная импортёру № 20588'))
+    expect(await tip({ importer: 2, importerBills: '20588, 20589', holder: 'Ли Импорт' })).toEqual(both('У импортёра', 'Накладные импортёру № 20588, 20589. У импортёра: Ли Импорт'))
+    // Ждёт клиента, у клиента: накладная — клиенту; у импортёра кодов не осталось — держателя нет.
+    const handed = { importer: 2, circulated: 2, importerBills: '20588', clientBills: '7178', holder: 'Ли Импорт' }
+    expect(await tip({ ...handed, clientWaiting: 2 })).toEqual(both('Передано клиенту', 'Передано клиенту, ждёт приёмки. Накладная клиенту № 7178'))
+    expect(await tip({ ...handed, handed: 2 })).toEqual(both('У клиента', 'Накладная клиенту № 7178'))
+    expect(await tip({ ...handed, handed: 1 })).toEqual(both('У клиента 1/2', 'Накладная клиенту № 7178. У импортёра: Ли Импорт'))
+    // Логисту накладные клиенту не приходят — у него остаётся номер его накладной импортёру.
+    expect((await tip({ importer: 2, circulated: 2, handed: 2, importerBills: '20588' }))[1]).toBe('Накладная импортёру № 20588')
+    // Имя другого получателя в плашке обрезается — в подсказке оно остаётся.
+    expect((await tip({ ...handed, handed: 2, recipient: 'ТОО Другой' }))[1]).toBe('Передано: ТОО Другой. Накладная клиенту № 7178')
+    expect(await tip({ importer: 2 })).toEqual(['У импортёра', null, null])
+    expect(await tip({ importer: 2, importerBills: '', clientBills: '', holder: '' })).toEqual(['У импортёра', null, null])
+  })
+
   it('строка со статусом: подтверждение предупреждает, что Ctrl+Z вернёт её без статуса; после отмены статус — из ответа сервера', async () => {
     const data = led()
     data.rows[1] = { ...data.rows[1], stage: 'processing', marks: undefined }
@@ -14057,7 +14145,8 @@ describe('MarkingPage: логистика (cargo)', () => {
       importerSend.mockResolvedValue({} as Awaited<ReturnType<typeof importerShipmentsApi.send>>)
 
       for (const n of [1, 3, 4]) fireEvent.click(rowBox(n))
-      expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 3', 'Отправить импортёру · 2'])
+      // Все коды строки 4 принял импортёр — их логисту сервер уже не отдаёт.
+      expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 2', 'Отправить импортёру · 2'])
       await user.click(within(bar()).getByRole('button', { name: 'Отправить импортёру · 2' }))
 
       const box = sendDialog()
@@ -14069,12 +14158,30 @@ describe('MarkingPage: логистика (cargo)', () => {
       expect(importerSend).toHaveBeenCalledWith(30, [{ fileId: 12, sourceRow: 2, count: 1 }, { fileId: 12, sourceRow: 4, count: 3 }], expect.any(String))
     })
 
-    it('отмечены только отправленные строки — кнопки «Отправить импортёру» нет', async () => {
+    it('отмечена только строка, коды которой принял импортёр, — ни «Скачать коды», ни «Отправить импортёру»', async () => {
       await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(toImporterButton(3).disabled).toBe(false))
 
       fireEvent.click(rowBox(4))
-      expect(barItems()).toEqual(['Снять выбор', 'Скачать коды · 1'])
+      expect(barItems()).toEqual(['Снять выбор'])
+    })
+
+    it('коды строки доступны, пока импортёр не принял их все: принял часть — «Скачать» и список есть, принял все — только число кодов', async () => {
+      await openFile(order({ 2: path(2), 3: path(2, 2), 4: path(3, 2), 5: path(4, 4, 4, 4) }), cargo)
+      await waitFor(() => expect(stageBadge(5).textContent).toBe('У клиента'))
+      const open = (sourceRow: number) => [opsLabels(sourceRow).some((label) => label?.startsWith('Скачать коды')), tableRow(sourceRow).querySelector('td.mk-marks button') !== null]
+      expect([2, 3, 4, 5].map(open)).toEqual([[true, true], [false, false], [true, true], [false, false]])
+      expect([3, 5].map((row) => tableRow(row).querySelector('td.mk-marks')?.textContent)).toEqual(['2 кода', '4 кода'])
+      expect(within(headActions()).getByRole('link', { name: 'Скачать коды' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,4')
+    })
+
+    it('импортёр принял все коды заказа — ни кнопок кодов, ни галочек строк', async () => {
+      stock.mockResolvedValue([])
+      await openFile(order({ 2: path(2, 2), 3: path(2, 2), 4: path(3, 3), 5: path(4, 4) }), cargo)
+      await waitFor(() => expect(stageBadge(5).textContent).toBe('У импортёра'))
+      expect(screen.queryByRole('link', { name: /^Скачать коды/ })).toBeNull()
+      expect(document.querySelector('td.mk-marks button')).toBeNull()
+      expect(within(grid()).queryAllByRole('checkbox')).toEqual([])
     })
   })
 
@@ -14082,13 +14189,13 @@ describe('MarkingPage: логистика (cargo)', () => {
     const headLabels = () => within(headActions()).queryAllByRole('button').map((button) => button.textContent)
     const sendAll = () => within(headActions()).getByRole('button', { name: /^Отправить импортёру · / }) as HTMLButtonElement
 
-    it('пути нет; «Скачать коды» и «Отправить импортёру · N» — строки, коды которых у него на складе; окно — на все такие строки', async () => {
+    it('пути нет; «Скачать коды» и «Отправить импортёру · N» — строки, коды которых ещё не принял импортёр, и у него на складе; окно — на все такие строки', async () => {
       shipments.mockResolvedValue([acceptedShipment])
       importerSend.mockResolvedValue({} as Awaited<ReturnType<typeof importerShipmentsApi.send>>)
       const { user } = await openFile(order(mixedPath), cargo)
       await waitFor(() => expect(headLabels()).toEqual(['Отправить импортёру · 2']))
       expect(screen.queryByRole('navigation', { name: 'Путь файла' })).toBeNull()
-      expect(within(headActions()).getByRole('link', { name: 'Скачать коды' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,3,4,5')
+      expect(within(headActions()).getByRole('link', { name: 'Скачать коды' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,3,4')
 
       await user.click(sendAll())
       expect(await within(sendDialog()).findByText('Отправятся строки 1, 3 (4 кода)')).toBeTruthy()
@@ -14474,6 +14581,17 @@ describe('MarkingPage: логистика (cargo)', () => {
         expect(lines(taken)).toEqual(['Кеды · A-1 · 36-40 · 4'])
       })
 
+      it('номера накладных импортёру — в карточках «Ждёт импортёра» и «Принято», без повторов; старый сервер их не отдаёт', async () => {
+        const time = () => importerCards().map((card) => card.querySelector('.mk-transfer-time')?.textContent)
+        stock.mockResolvedValue([{ ...stockRow(2, 0, 1), sentBills: '20588' }, { ...stockRow(4, 0, 3), sentBills: '20588, 20589' }, { ...stockRow(5, 0), accepted: 4, acceptedBills: '20101' }])
+        await openFile(order(mixedPath), cargo)
+        await waitFor(() => expect(time()).toEqual(['Отправлено импортёру · накладные № 20588, 20589', 'Принято импортёром · накладная № 20101']))
+        cleanup()
+        stock.mockResolvedValue([stockRow(4, 0, 3), { ...stockRow(5, 0), accepted: 4 }])
+        await openFile(order(mixedPath), cargo)
+        await waitFor(() => expect(time()).toEqual(['Отправлено импортёру', 'Принято импортёром']))
+      })
+
       it('причины возврата разные — у каждой строки своя; имени импортёра нет (старый сервер) — «Импортёр»', async () => {
         stock.mockResolvedValue([back(2, 'Брак', { importerName: undefined }), back(4, 'Импортёр удалён', { importerName: undefined, bySystem: true })])
         await openFile(order(mixedPath), cargo)
@@ -14682,6 +14800,52 @@ describe('MarkingPage: импортёр, у которого коды заказ
     expect(bar().getByRole('link', { name: 'Скачать коды · 1' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2')
     expect(bar().getAllByRole('button').map((one) => one.getAttribute('aria-label'))).toEqual(['Снять выбор'])
     noActions()
+  })
+
+  describe('импортёр, который заказ не ведёт: сами коды — только принятые им по накладным', () => {
+    const codeLinks = () => screen.queryAllByRole('link', { name: /^Скачать коды/ }).map((link) => link.getAttribute('href'))
+    const lists = () => [...document.querySelectorAll('td.mk-marks button')].map((one) => one.getAttribute('aria-label'))
+    // Коды у всех четырёх строк, маркировки открыты.
+    const full = (extra: Partial<MarkingFile>) => {
+      const data = { ...order(0), createdBy: 3, clientOrder: true, marksOpenedAt: '2026-12-14T10:00:00Z', ...extra }
+      return { ...data, rows: data.rows.map((one) => ({ ...one, stage: 'received' as const, marks: 10 })) }
+    }
+
+    it.each<[string, Partial<MarkingFile>]>([
+      ['ведёт другой', { importerId: 11, importerName: 'ТОО Другой' }],
+      ['создал другой импортёр', { createdBy: 11, clientOrder: false, importerId: null, importerName: '' }],
+      ['свободен', { importerId: null, importerName: '', free: true }],
+    ])('заказ %s, его кодов нет — ни «Скачать коды», ни списка кодов, ни галочек; число кодов видно', async (_, extra) => {
+      vi.mocked(importerStockApi.stock).mockResolvedValue([row(2, { fileId: 99, accepted: 10 })])
+      await openFile(full(extra), importer)
+      await loadedCodes()
+      expect([codeLinks(), lists(), within(grid()).queryAllByRole('checkbox')]).toEqual([[], [], []])
+      expect(tableRow(2).querySelector('td.mk-marks')?.textContent).toBe('10 кодов')
+      expect(marks).not.toHaveBeenCalled()
+    })
+
+    it('принял коды строк 2 и 4 — «Скачать коды» и список только у них, в шапке — только они, и у отмеченных тоже; до загрузки склада — ничего', async () => {
+      let answer: (rows: ImporterStockRow[]) => void = () => undefined
+      vi.mocked(importerStockApi.stock).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+      const { user } = await openFile(full({ importerId: 11, importerName: 'ТОО Другой' }), importer)
+      expect([codeLinks(), lists()]).toEqual([[], []])
+      await act(async () => answer([row(2, { accepted: 10 }), row(4, { handed: 10 })]))
+      expect(lists()).toEqual(['Коды маркировки строки 1: 10 кодов', 'Коды маркировки строки 3: 10 кодов'])
+      expect(codeLinks()).toEqual(['/api/marking/files/12/codes.xlsx?rows=2,4', '/api/marking/files/12/rows/2/codes.xlsx', '/api/marking/files/12/rows/4/codes.xlsx'])
+      await user.click(screen.getByRole('checkbox', { name: 'Выбрать все показанные строки' }))
+      expect(bar().getByRole('link', { name: 'Скачать коды · 2' }).getAttribute('href')).toBe('/api/marking/files/12/codes.xlsx?rows=2,4')
+    })
+
+    it('ведёт сам — коды всех строк, и пока заказ на доработке', async () => {
+      for (const extra of [{}, { sent: false, returnedAt: '2026-12-15T10:00:00Z' }]) {
+        vi.mocked(importerStockApi.stock).mockResolvedValue([])
+        await openFile(full(extra), importer)
+        await loadedCodes()
+        expect(codeLinks()).toHaveLength(5)
+        expect(lists()).toHaveLength(4)
+        cleanup()
+      }
+    })
   })
 
   it('клиент вернул все коды — «Вернул клиент»; старая накладная с другим заказом — предупреждение при отзыве', async () => {

@@ -139,7 +139,7 @@ pre, samp, body .jcontextmenu > div, body .jtooltip { font-family: inherit; }
 body { font-variant-numeric: tabular-nums; }
 h1, h2, h3, h4, h5, h6, p { margin-top: 0; }
 /* Числовые поля и даты — шрифтом чисел. Числовые места в стилях помечены font-family: var(--tf-num). */
-time, input:is([type="number"], [type="date"], [type="time"], [type="datetime-local"], [inputmode="decimal"], [inputmode="numeric"]) { font-family: var(--tf-num); }
+time, input:is([type="number"], [type="date"], [type="month"], [type="time"], [type="datetime-local"], [inputmode="decimal"], [inputmode="numeric"]) { font-family: var(--tf-num); }
 
 /* ── Элементы форм ──
    button:disabled и select:disabled — без префикса body (шаг 8): страницы задают cursor, opacity и фон кнопок
@@ -164,8 +164,8 @@ input, textarea, select {
 :is(input, textarea, select).sm { padding: 3px 8px; font-size: var(--fs-sm); }
 select.sm { padding-right: 32px; }
 /* Дата и время: встроенное поле Chrome выше строки 20px — высоту задаём явно. */
-input:is([type="date"], [type="time"], [type="datetime-local"]) { height: var(--h-md); }
-input:is([type="date"], [type="time"], [type="datetime-local"]).sm { height: var(--h-sm); }
+input:is([type="date"], [type="month"], [type="time"], [type="datetime-local"]) { height: var(--h-md); }
+input:is([type="date"], [type="month"], [type="time"], [type="datetime-local"]).sm { height: var(--h-sm); }
 /* Наведение — специфичность как у input (0,0,1): своё правило страницы для рамки остаётся сильнее. */
 input:where(:hover:not(:disabled, :focus)), textarea:where(:hover:not(:disabled, :focus)), select:where(:hover:not(:disabled, :focus)) { border-color: var(--tf-muted); }
 ::placeholder { color: var(--tf-faint); opacity: 1; }

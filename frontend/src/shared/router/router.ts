@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 // поэтому прямые ссылки и обновление страницы работают.
 //   /                        — главная: быстрые действия и последние сметы
 //   /estimates/goods[/id]    — сметы товаров (без номера — начальный экран новой сметы)
-//   /gloves                  — перчатки: файлы поставщика → смета и документы партии (кому открыты сметы)
+//   /gloves[/new|/id]        — перчатки: список партий, новая партия по файлам поставщика или сохранённая партия с ценами и документами (кому открыты сметы)
 //   /directory/products      — справочник товаров
 //   /directory/nomenclature  — полная номенклатура ТН ВЭД ЕАЭС (выгрузка TWS.BY)
 //   /directory/trademarks    — ТРОИС: таможенный реестр объектов интеллектуальной собственности КГД
@@ -17,6 +17,8 @@ import { useEffect, useRef, useState } from 'react'
 //   /marking[/id]            — маркировки: Excel поставщика → таблица для m-ark.asia: файлы или файл (клиенту свои, администратору все); у списка ?scope= — чьи заказы, ?step= — плашка «Ваш ход», ?place= — место в полосе «Где товар» логиста, ?q= и ?page= — поиск и страница
 //   /marking/acceptance      — «Приёмка» клиента: накладные от импортёра; ?id= — подробности, ?status= — вкладка, ?q= и ?page= — поиск и страница; логисту — только подробности накладной клиента (?id=), без него — /marking
 //   /marking/importer-shipments — «Приёмка» импортёра: накладные от логистики; ?id= — подробности, ?place= — место в полосе «Где товар» (?status= — только у клиента), ?q= и ?page= — поиск и страница (импортёр; администратору — только с ?importer=<id>: «Приёмка» этого отключённого импортёра)
+//   /marking/warehouse       — склад маркировок (только администратор): ?tab= — вкладка (totals|stuck|writeoffs|deleted|refusals), ?month= — месяц (YYYY-MM), ?by=importer — итоги по импортёрам, ?code= — поиск кода
+//   /marking/warehouse/deleted/:id — удалённый заказ маркировок, только чтение (только администратор)
 //   /ceramics[/base]         — подбор наименования и цены керамики (отдельно от смет)
 //   /util-fee                — калькулятор утильсбора
 //   /export-check            — сверка инвойса с экспортной декларацией КНР
@@ -26,7 +28,7 @@ import { useEffect, useRef, useState } from 'react'
 type Route =
   | { page: 'home' }
   | { page: 'goods'; estimateId: number | null }
-  | { page: 'gloves' }
+  | { page: 'gloves'; batch: number | 'new' | null }
   | { page: 'products' }
   | { page: 'nomenclature' }
   | { page: 'trademarks' }
@@ -40,6 +42,8 @@ type Route =
   | { page: 'marking'; fileId: number | null }
   | { page: 'acceptance' }
   | { page: 'importerShipments' }
+  | { page: 'markingWarehouse' }
+  | { page: 'markingDeleted'; deletedId: number }
   | { page: 'ceramics'; tab: 'match' | 'base' }
   | { page: 'utilFee' }
   | { page: 'exportCheck' }
@@ -70,6 +74,8 @@ export const paths = {
   home: '/',
   goods: (id?: number | null) => id ? `/estimates/goods/${id}` : '/estimates/goods',
   gloves: '/gloves',
+  glovesNew: '/gloves/new',
+  glovesBatch: (id: number) => `/gloves/${id}`,
   products: '/directory/products',
   nomenclature: '/directory/nomenclature',
   trademarks: '/directory/trademarks',
@@ -83,6 +89,8 @@ export const paths = {
   marking: (id?: number | null) => id ? `/marking/${id}` : '/marking',
   acceptance: (query: TransfersQuery = {}) => transfersPath('/marking/acceptance', query),
   importerShipments: (query: TransfersQuery = {}) => transfersPath('/marking/importer-shipments', query),
+  markingWarehouse: '/marking/warehouse',
+  markingDeleted: (id: number) => `/marking/warehouse/deleted/${id}`,
   ceramics: '/ceramics',
   ceramicsBase: '/ceramics/base',
   utilFee: '/util-fee',
@@ -103,7 +111,9 @@ export function parseRoute(pathname: string): Route | null {
   if (path === paths.home) return { page: 'home' }
   const estimate = /^\/estimates\/goods(?:\/(\d+))?$/.exec(path)
   if (estimate) return { page: 'goods', estimateId: estimate[1] ? Number(estimate[1]) : null }
-  if (path === paths.gloves) return { page: 'gloves' }
+  if (path === paths.glovesNew) return { page: 'gloves', batch: 'new' }
+  const glovesBatch = /^\/gloves(?:\/(\d+))?$/.exec(path)
+  if (glovesBatch) return { page: 'gloves', batch: glovesBatch[1] ? Number(glovesBatch[1]) : null }
   if (path === paths.products) return { page: 'products' }
   if (path === paths.nomenclature) return { page: 'nomenclature' }
   if (path === paths.trademarks) return { page: 'trademarks' }
@@ -116,6 +126,9 @@ export function parseRoute(pathname: string): Route | null {
   if (path === paths.markingRules) return { page: 'markingRules' }
   if (path === paths.acceptance()) return { page: 'acceptance' }
   if (path === paths.importerShipments()) return { page: 'importerShipments' }
+  if (path === paths.markingWarehouse) return { page: 'markingWarehouse' }
+  const deletedOrder = /^\/marking\/warehouse\/deleted\/(\d+)$/.exec(path)
+  if (deletedOrder) return { page: 'markingDeleted', deletedId: Number(deletedOrder[1]) }
   if (isOldImporterPath(path)) return { page: 'marking', fileId: null }
   const markingFile = /^\/marking(?:\/(\d+))?$/.exec(path)
   if (markingFile) return { page: 'marking', fileId: markingFile[1] ? Number(markingFile[1]) : null }

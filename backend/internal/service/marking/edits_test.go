@@ -48,7 +48,7 @@ func (r rowEditFiles) setCheckedRows(in *repository.MarkingFile) {
 	}
 }
 
-func (r rowEditFiles) SaveMarkingStages(_ context.Context, in *repository.MarkingFile, _ time.Time, _ []int, _ []repository.MarkingCode) error {
+func (r rowEditFiles) SaveMarkingStages(_ context.Context, in *repository.MarkingFile, _ time.Time, _ []int, _ []repository.MarkingCode, _ ...repository.MarkingWriteoff) error {
 	r.store(in)
 	return nil
 }

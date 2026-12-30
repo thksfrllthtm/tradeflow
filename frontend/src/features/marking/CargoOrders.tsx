@@ -20,7 +20,7 @@ import { PAGE_SIZE, Pager, Stages, createdText, stageTitle } from './MarkingList
 import { GroupHead, OpenCell, PlaceDetails, PlaceStrip, StepCell, toggled, usePlace } from './PlaceList'
 import { SendDialog } from './SendDialog'
 import { Shipment, shipmentsApi } from './shipmentsApi'
-import { rowsText } from './stock/stockModel'
+import { billNote, rowsText } from './stock/stockModel'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
 import './MarkingPage.css'
@@ -148,10 +148,13 @@ export function CargoOrders({ user, onLogout }: { user: User; onLogout: () => vo
                           <td className="mkl-file-col">
                             <Link className="mkl-name" href={href} data-tip={bills.tip} onClick={(event) => event.stopPropagation()}>{bills.text}</Link>
                             {order.senders.length > 0 && <span className="mkl-sub">от {order.senders.join(', ')}</span>}
-                            <span className="mkl-sub">{rowsText(order.rows)} · {createdText(order.createdAt, now)}</span>
+                            <span className="mkl-sub">{rowsText(order.rows)} · {createdText(order.sentAt, now)}</span>
                           </td>
                           <td className="mkl-codes-col">{formatRuNumber(order.codes)}</td>
-                          <td className="mkl-importer-col">{order.importers.length > 0 ? <span className="mkl-client">{order.importers.join(', ')}</span> : <span className="dir-none">—</span>}</td>
+                          <td className="mkl-importer-col">
+                            {order.importers.length > 0 ? <span className="mkl-client">{order.importers.join(', ')}</span> : <span className="dir-none">—</span>}
+                            {order.importerBills.length > 0 && <span className="mkl-sub">{billNote(order.importerBills.join(', '))}</span>}
+                          </td>
                           <Stages stages={cargoStages(stages)} details={cargoStageDetails(stages)} mine={action === 'take' ? [0] : action === 'send' ? [1] : undefined} />
                           <StepCell step={cargoStep(order, now)} />
                           <td className="mkl-accept-col" onClick={(event) => event.stopPropagation()}>

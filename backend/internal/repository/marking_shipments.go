@@ -122,6 +122,8 @@ type MarkingShipmentItem struct {
 	BySystem     bool       `json:"bySystem"`
 	Missing      int        `json:"missing,omitempty"`
 	MissingBoxes []string   `json:"missingBoxes,omitempty"`
+	// AddedAt — когда коды строки последний раз дослали в уже созданную накладную (AddMarkingShipmentItems); nil — не досылали.
+	AddedAt *time.Time `json:"addedAt,omitempty"`
 }
 
 // Waiting — строка передачи карго ждёт решения: sent или без статуса (передачу создал старый код до 000096, пока при
@@ -134,7 +136,7 @@ func (item MarkingShipmentItem) Waiting() bool {
 // входных позициях отбрасываются).
 func (item MarkingShipmentItem) Undecided() MarkingShipmentItem {
 	item.Status, item.Note, item.DecidedAt, item.BySystem = "", "", nil, false
-	item.Missing, item.MissingBoxes = 0, nil
+	item.Missing, item.MissingBoxes, item.AddedAt = 0, nil, nil
 	return item
 }
 
@@ -501,16 +503,17 @@ func (r *Repository) AddMarkingShipmentItems(ctx context.Context, id, clientID i
 		if err := shipMarkingCodes(tx, shipment.ID, clientID, items); err != nil {
 			return err
 		}
-		count := 0
+		count, now := 0, time.Now()
 		for _, item := range items {
 			count += item.Count
 			key := MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow}
 			if i, ok := index[key]; ok {
 				stored[i].Count += item.Count
+				stored[i].AddedAt = &now
 				continue
 			}
 			item = item.Undecided()
-			item.Status = MarkingShipmentSent
+			item.Status, item.AddedAt = MarkingShipmentSent, &now
 			index[key] = len(stored)
 			stored = append(stored, item)
 		}
@@ -519,7 +522,7 @@ func (r *Repository) AddMarkingShipmentItems(ctx context.Context, id, clientID i
 			return err
 		}
 		if err := tx.Model(&MarkingShipment{}).Where("id = ?", shipment.ID).
-			Updates(map[string]any{"items": JSON(encoded), "code_count": shipment.CodeCount + count, "changed_at": time.Now()}).Error; err != nil {
+			Updates(map[string]any{"items": JSON(encoded), "code_count": shipment.CodeCount + count, "changed_at": now}).Error; err != nil {
 			return fmt.Errorf("add marking shipment items: %w", err)
 		}
 		return nil
@@ -621,12 +624,12 @@ func (r *Repository) MarkingShipmentByKey(ctx context.Context, clientID int64, k
 	return shipment, err
 }
 
-// markingShipments — передачи с именами клиента и карго (имя или email); удалённого карго — имя, сохранённое при
-// удалении: cargo_id у него — администратор-наследник, чьё имя клиенту не показывается.
+// markingShipments — передачи с именами клиента и карго (имя или email); удалённых клиента и карго — имена, сохранённые при
+// удалении: client_id и cargo_id у них — администратор-наследник, чьё имя другой стороне не показывается.
 func (r *Repository) markingShipments(ctx context.Context) *gorm.DB {
 	return r.db.WithContext(ctx).Table("marking_shipments AS s").
 		Joins("JOIN users c ON c.id = s.client_id").Joins("JOIN users g ON g.id = s.cargo_id").
-		Select("s.*, COALESCE(NULLIF(c.name, ''), c.email) AS client_name, " +
+		Select("s.*, COALESCE(s.client_deleted_name, NULLIF(c.name, ''), c.email) AS client_name, " +
 			"CASE WHEN s.direct_id IS NOT NULL THEN '" + MarkingNoCargo + "' ELSE COALESCE(s.cargo_deleted_name, NULLIF(g.name, ''), g.email) END AS cargo_name, " +
 			"s.cargo_deleted_name IS NOT NULL AND s.direct_id IS NULL AS cargo_deleted")
 }
@@ -667,6 +670,12 @@ func (r *Repository) MarkingShipment(ctx context.Context, id int64) (MarkingShip
 // cargoCodes — условие на marking_codes: код в передаче логиста (параметр — cargo_id). Отклонённая строка обнуляет
 // shipment_id своих кодов, отправка импортёру его сохраняет: это коды, которые логист принял или ещё ждёт.
 const cargoCodes = "shipment_id IN (SELECT id FROM marking_shipments WHERE cargo_id = ?)"
+
+// markingHeldCodes — условие на marking_codes: коды, с которыми сейчас работает логист или импортёр (параметры — его id
+// дважды и MarkingShipmentAccepted; у сотрудника одна роль). Импортёр — коды накладных ему, ждущих приёмки и принятых
+// (отклонённая коды отпускает); логист — свои (cargoCodes), пока их не принял импортёр.
+const markingHeldCodes = "(importer_shipment_id IN (SELECT id FROM marking_importer_shipments WHERE importer_id = ?) OR " + cargoCodes +
+	" AND NOT EXISTS (SELECT 1 FROM marking_importer_shipments i WHERE i.id = importer_shipment_id AND i.status = ?))"
 
 // MarkingCargoShipments — передачи логиста cargoID, кроме отклонённых целиком (status rejected), по id: только id,
 // status и снимок строк items; fileID > 0 — только передачи со строками заказа fileID (items @>).
@@ -957,8 +966,9 @@ func (r *Repository) UndoMarkingShipmentRows(ctx context.Context, id, cargoID in
 			// Не Count − Missing: старый код (до 000097), решая другую строку при деплое, стёр бы Missing из снимка.
 			left := actual[MarkingShipmentRow{FileID: items[i].FileID, SourceRow: items[i].SourceRow}]
 			count -= items[i].Count - left
+			added := items[i].AddedAt // досылка остаётся досылкой: по ней «Склад» видит, что отклонённую строку отправили снова
 			items[i] = items[i].Undecided()
-			items[i].Status, items[i].Count = MarkingShipmentSent, left
+			items[i].Status, items[i].Count, items[i].AddedAt = MarkingShipmentSent, left, added
 		}
 		bySystem := slices.ContainsFunc(items, func(item MarkingShipmentItem) bool { return item.BySystem })
 		encoded, err := json.Marshal(items)
@@ -1032,7 +1042,9 @@ func (r *Repository) MarkingRowsShipped(ctx context.Context, fileID int64, rows 
 // оборот. Каждое следующее — часть предыдущего. Из введённых в оборот: ClientWaiting — переданы клиенту и ждут его
 // приёмки, Handed — у клиента (принял накладную или передано без неё, markingHanded). Recipient — имена получателей, которым
 // импортёр передал коды строки вместо клиента заказа (через «, »; логисту и поставщику сервис не отдаёт), OtherWaiting — сколько
-// из ClientWaiting ждут приёмки ими.
+// из ClientWaiting ждут приёмки ими. ImporterBills и ClientBills — номера накладных импортёру и клиенту, в которых сейчас коды
+// строки (через «, » по возрастанию), Holder — имена импортёров, принявших коды строки, но не ведущих заказ (не закреплены за
+// ним и не его автор; через «, »); кому что отдавать, решает сервис (ClientView).
 type MarkingRowCodePath struct {
 	Shipped       int `json:"shipped"`
 	Accepted      int `json:"accepted"`
@@ -1043,6 +1055,20 @@ type MarkingRowCodePath struct {
 
 	Recipient    string `json:"recipient,omitempty"`
 	OtherWaiting int    `json:"otherWaiting,omitempty"`
+
+	ImporterBills string `json:"importerBills,omitempty"`
+	ClientBills   string `json:"clientBills,omitempty"`
+	Holder        string `json:"holder,omitempty"`
+}
+
+// markingBillNumbers — номера накладных column (id) в группе через «, » по возрастанию — как числа, а не как текст; нет — "".
+// where — какие накладные в счёт ("" — все).
+func markingBillNumbers(column, where string) string {
+	filter := column + " IS NOT NULL"
+	if where != "" {
+		filter += " AND " + where
+	}
+	return "COALESCE(array_to_string(array_agg(DISTINCT " + column + " ORDER BY " + column + ") FILTER (WHERE " + filter + "), ', '), '')"
 }
 
 // markingHanded — условие «код у клиента» (c — marking_codes, k — его накладная клиенту, LEFT JOIN; параметр —
@@ -1066,7 +1092,7 @@ func (r *Repository) MarkingCodePaths(ctx context.Context, fileID, cargoID int64
 		SourceRow int
 		MarkingRowCodePath
 	}
-	where, args := "", []any{MarkingShipmentAccepted, MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted, MarkingShipmentSent, fileID}
+	where, args := "", []any{MarkingShipmentAccepted, MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted, MarkingShipmentSent, MarkingShipmentAccepted, fileID}
 	if cargoID > 0 {
 		where, args = " AND c."+cargoCodes, append(args, cargoID)
 	}
@@ -1077,7 +1103,10 @@ func (r *Repository) MarkingCodePaths(ctx context.Context, fileID, cargoID int64
 			COALESCE(sum(c.n) FILTER (WHERE k.status = ?), 0)::bigint AS client_waiting,
 			COALESCE(sum(c.n) FILTER (WHERE `+markingHanded+`), 0)::bigint AS handed,
 			COALESCE(string_agg(DISTINCT `+markingRecipientName+`, ', ') FILTER (WHERE `+markingOtherRecipient+`), '') AS recipient,
-			COALESCE(sum(c.n) FILTER (WHERE k.status = ? AND `+markingOtherRecipient+`), 0)::bigint AS other_waiting
+			COALESCE(sum(c.n) FILTER (WHERE k.status = ? AND `+markingOtherRecipient+`), 0)::bigint AS other_waiting,
+			`+markingBillNumbers("i.id", "")+` AS importer_bills, `+markingBillNumbers("k.id", "")+` AS client_bills,
+			COALESCE(string_agg(DISTINCT COALESCE(i.importer_deleted_name, `+markingImporterName("ki")+`), ', ')
+				FILTER (WHERE i.status = ? AND i.importer_id IS DISTINCT FROM f.assignee_id AND i.importer_id IS DISTINCT FROM f.created_by), '') AS holder
 		FROM (SELECT c.file_id, c.source_row, c.shipment_id, c.cargo_accepted, c.importer_shipment_id, c.circulation_id, c.handover_id, c.client_shipment_id, count(*) AS n
 			FROM marking_codes c WHERE c.file_id = ? AND c.shipment_id IS NOT NULL`+where+`
 			GROUP BY c.file_id, c.source_row, c.shipment_id, c.cargo_accepted, c.importer_shipment_id, c.circulation_id, c.handover_id, c.client_shipment_id) c
@@ -1085,6 +1114,7 @@ func (r *Repository) MarkingCodePaths(ctx context.Context, fileID, cargoID int64
 		LEFT JOIN marking_importer_shipments i ON i.id = c.importer_shipment_id
 		LEFT JOIN marking_client_shipments k ON k.id = c.client_shipment_id
 		LEFT JOIN users kc ON kc.id = k.client_id
+		LEFT JOIN users ki ON ki.id = i.importer_id
 		GROUP BY c.source_row`, args...).Scan(&rows).Error
 	paths := make(map[int]MarkingRowCodePath, len(rows))
 	for _, row := range rows {

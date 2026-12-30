@@ -579,8 +579,8 @@ func (f *shipmentsFixture) recallImporter(cargo int64, rows []MarkingShipmentRow
 
 // Возврат строк от импортёра: строка — из всех ждущих передач карго сразу (двум импортёрам), передача без позиций
 // удаляется, у оставшейся — без позиции, code_count меньше, changed_at; принятое импортёром и передача другого карго с
-// той же строкой не тронуты. Хоть у одной строки ждущих кодов нет (принята, не отправлена, чужая, уже возвращена) —
-// ErrMarkingShipmentDecided, ничего не изменено. Возвращённое можно отправить снова.
+// той же строкой не тронуты. Хоть у одной строки ждущих кодов нет — ничего не изменено: принята (хоть одним импортёром) —
+// ErrMarkingShipmentDecided, не отправлена этим карго — ErrMarkingShipmentRowMissing. Возвращённое можно отправить снова.
 func TestRecallMarkingImporterShipmentRows(t *testing.T) {
 	f := newShipmentsFixture(t)
 	repo, ctx := f.repo, f.ctx
@@ -601,7 +601,7 @@ func TestRecallMarkingImporterShipmentRows(t *testing.T) {
 	first := f.shipImporter(cargo.ID, importer.ID, item(a.ID, 5, 2), item(a.ID, 6, 1))
 	second := f.shipImporter(cargo.ID, importer2.ID, item(a.ID, 5, 1))
 	foreign := f.shipImporter(cargo2.ID, importer.ID, item(a.ID, 5, 1))
-	refused := func(name string, cargo int64, rows []MarkingShipmentRow, shipments ...int64) {
+	refused := func(name string, want error, cargo int64, rows []MarkingShipmentRow, shipments ...int64) {
 		t.Helper()
 		state := func() string {
 			out := f.codesState(a.ID, 5, 6, 7, 8)
@@ -611,17 +611,18 @@ func TestRecallMarkingImporterShipmentRows(t *testing.T) {
 			return out
 		}
 		before := state()
-		if err := f.guarded(func() error { return f.recallImporter(cargo, rows) }); !errors.Is(err, ErrMarkingShipmentDecided) {
+		if err := f.guarded(func() error { return f.recallImporter(cargo, rows) }); !errors.Is(err, want) {
 			t.Errorf("%s: %v", name, err)
 		}
 		if after := state(); after != before {
 			t.Errorf("%s: изменено\nбыло  %s\nстало %s", name, before, after)
 		}
 	}
-	refused("ждущая и принятая", cargo.ID, rowsOf(a.ID, 5, 7), decided, first, second, foreign)
-	refused("ждущая и не отправленная", cargo.ID, rowsOf(a.ID, 6, 8), decided, first, second, foreign)
-	refused("чужая строка", cargo2.ID, rowsOf(a.ID, 6), decided, first, second, foreign)
-	refused("своя и чужая", cargo2.ID, rowsOf(a.ID, 5, 6), decided, first, second, foreign)
+	refused("ждущая и принятая", ErrMarkingShipmentDecided, cargo.ID, rowsOf(a.ID, 5, 7), decided, first, second, foreign)
+	refused("ждущая и не отправленная", ErrMarkingShipmentRowMissing, cargo.ID, rowsOf(a.ID, 6, 8), decided, first, second, foreign)
+	refused("принятая и не отправленная", ErrMarkingShipmentDecided, cargo.ID, rowsOf(a.ID, 7, 8), decided, first, second, foreign)
+	refused("чужая строка", ErrMarkingShipmentRowMissing, cargo2.ID, rowsOf(a.ID, 6), decided, first, second, foreign)
+	refused("своя и чужая", ErrMarkingShipmentRowMissing, cargo2.ID, rowsOf(a.ID, 5, 6), decided, first, second, foreign)
 
 	kept, untouched := f.importerState(decided), f.importerState(foreign)
 	// Повтор строки — один раз, Count не сверяется.
@@ -630,7 +631,7 @@ func TestRecallMarkingImporterShipmentRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Затронутые — по порядку id, каждая со своим импортёром; опустевшая — Deleted; принятой и чужой нет.
-	if want := []MarkingRecalledShipment{{ID: first, ImporterID: importer.ID}, {ID: second, ImporterID: importer2.ID, Deleted: true}}; !slices.Equal(recalled, want) {
+	if want := []MarkingRecalledShipment{{ID: first, ImporterID: importer.ID, Count: 2}, {ID: second, ImporterID: importer2.ID, Count: 1, Deleted: true}}; !slices.Equal(recalled, want) {
 		t.Errorf("затронутые передачи: %+v, ждали %+v", recalled, want)
 	}
 	if got := f.toImporter(a.ID, 5); !slices.Equal(got, []int64{decided, 0, 0, 0, 0, foreign}) {
@@ -654,7 +655,7 @@ func TestRecallMarkingImporterShipmentRows(t *testing.T) {
 	if got := f.cargoStock(cargo.ID, a.ID); !maps.Equal(got, map[int][3]int{5: {4, 0, 1}, 6: {0, 1, 0}, 7: {0, 0, 1}, 8: {1, 0, 0}}) {
 		t.Errorf("склад карго: %v", got)
 	}
-	refused("уже возвращена", cargo.ID, rowsOf(a.ID, 5), decided, first, foreign)
+	refused("уже возвращена, другая часть принята", ErrMarkingShipmentDecided, cargo.ID, rowsOf(a.ID, 5), decided, first, foreign)
 
 	// Приёмка со старым количеством — отказ, с новым — проходит, changed_at не меняется; возвращённое уходит снова.
 	if err := f.guarded(func() error { return repo.AcceptMarkingImporterShipment(ctx, first, importer.ID, 3, nil, "") }); !errors.Is(err, ErrMarkingShipmentRowChanged) {

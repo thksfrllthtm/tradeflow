@@ -70,13 +70,28 @@ func glovesUpload(t *testing.T, files map[string][2]string) *http.Request {
 	return request
 }
 
-// Права: без входа 401, без раздела «Сметы» 403; импортёру с открытыми сметами раздел доступен.
+// Права: без входа 401, без раздела «Сметы» 403; импортёру с открытыми сметами раздел доступен. Базы нет: список партий
+// пуст, любая партия — 404.
 func TestGlovesAccess(t *testing.T) {
-	for _, path := range []string{"/api/gloves/parse", "/api/gloves/check", "/api/gloves/models", "/api/gloves/documents"} {
+	for _, route := range []struct {
+		method, path string
+		allowed      int // ответ тому, кому раздел открыт
+	}{
+		{http.MethodPost, "/api/gloves/parse", http.StatusBadRequest},
+		{http.MethodPost, "/api/gloves/parse-wagon", http.StatusBadRequest},
+		{http.MethodPost, "/api/gloves/check", http.StatusBadRequest},
+		{http.MethodPost, "/api/gloves/models", http.StatusBadRequest},
+		{http.MethodPost, "/api/gloves/documents", http.StatusBadRequest},
+		{http.MethodGet, "/api/gloves/batches", http.StatusOK},
+		{http.MethodGet, "/api/gloves/batches/1/files", http.StatusNotFound},
+		{http.MethodPut, "/api/gloves/batches/1/files", http.StatusNotFound},
+		{http.MethodGet, "/api/gloves/batches/1/files/detail", http.StatusNotFound},
+	} {
+		path := route.method + " " + route.path
 		send := func(role string, access repository.SectionAccess, signedIn bool) int {
 			server, _ := glovesServer(role)
 			server.auth = auth.NewAuthService(sessionUser{user: repository.User{ID: 1, Role: role, Access: access}}, time.Hour)
-			return serveMarking(server, signedIn, httptest.NewRequest(http.MethodPost, path, strings.NewReader("не JSON"))).Code
+			return serveMarking(server, signedIn, httptest.NewRequest(route.method, route.path, strings.NewReader("не JSON"))).Code
 		}
 		if code := send(repository.RoleAdmin, nil, false); code != http.StatusUnauthorized {
 			t.Errorf("без входа %s: %d", path, code)
@@ -86,10 +101,10 @@ func TestGlovesAccess(t *testing.T) {
 				t.Errorf("%s %s: %d", role, path, code)
 			}
 		}
-		if code := send(repository.RoleInvoicer, nil, true); code != http.StatusBadRequest {
+		if code := send(repository.RoleInvoicer, nil, true); code != route.allowed {
 			t.Errorf("инвойсер %s: %d", path, code)
 		}
-		if code := send(repository.RoleImporter, repository.SectionAccess{repository.SectionEstimates: true}, true); code != http.StatusBadRequest {
+		if code := send(repository.RoleImporter, repository.SectionAccess{repository.SectionEstimates: true}, true); code != route.allowed {
 			t.Errorf("импортёр со сметами %s: %d", path, code)
 		}
 	}

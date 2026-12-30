@@ -369,11 +369,12 @@ export type RowReject = { shipmentId: number; note: string; bySystem: boolean; m
 // «Передано клиенту, ждёт приёмки» — в подсказке: в плашке это три-четыре строки, а строки таблицы — одной высоты.
 // Переданы не клиенту заказа (path.recipient) — вместо «У клиента» и «Передано клиенту» — «Передано: имя получателя».
 // Правка после кодов (row.edit) важнее всего: «Просит правку», «На правке» (asker — смотрит владелец заказа: это его ход); отказ
-// в правке — обычный статус, причина в подсказке.
+// в правке — обычный статус, причина в подсказке. Отклонённая строка и с просьбой, и на правке остаётся отклонённой — причина в подсказке.
 // ponytail: строка, поделённая между клиентом заказа и другим получателем, подписана именем другого; понадобится — делить по числам с сервера
 export function rowStage(row: MarkingRow, sent: boolean, remarkRows?: ReadonlySet<number>, path?: CodePath, reject?: RowReject, asker = false): RowStage {
-  if (row.edit === 'asked') return { label: 'Просит правку', tone: 'warn', tip: asker ? 'Ждёт ответа импортёра' : undefined }
-  if (row.edit === 'open') return { label: 'На правке', tone: asker ? 'warn' : 'info' }
+  const why = row.stage === 'rejected' && row.stageNote ? `Причина отклонения: ${row.stageNote}` : undefined
+  if (row.edit === 'asked') return { label: 'Просит правку', tone: 'warn', tip: asker ? ['Ждёт ответа импортёра', why].filter(Boolean).join('. ') : why }
+  if (row.edit === 'open') return { label: 'На правке', tone: asker ? 'warn' : 'info', tip: why }
   if (row.edit === 'refused') {
     const stage = rowStage({ ...row, edit: undefined }, sent, remarkRows, path, reject)
     return { ...stage, tip: [stage.tip, `В правке отказано${row.editNote ? `: ${row.editNote}` : ''}`].filter(Boolean).join('. ') }

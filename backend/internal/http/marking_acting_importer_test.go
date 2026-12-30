@@ -394,7 +394,7 @@ func TestMarkingActingImporterHandOverNotice(t *testing.T) {
 	repo, id := actScene(t)
 	s := actAdmins(t, repo)
 	s.post("в оборот", 5, circulatePath+"?importer=3", withDetails(operationBody(id, "", bilJoin(bilItem(id, 6, 1)))), http.StatusCreated)
-	s.post("клиенту", 5, handOverPath+"?importer=3", withAct(repo, operationBody(id, "", bilJoin(bilItem(id, 5, 1)))), http.StatusCreated, bilSent(shipClient, 3))
+	s.post("клиенту", 5, handOverPath+"?importer=3", withAct(repo, operationBody(id, "", bilJoin(bilItem(id, 5, 1)))), http.StatusCreated, bilSentBy("petr@test", shipClient, 3, 1))
 }
 
 // Импортёра отключили, а на его складе коды — всем администраторам, и отключившему; заказы — отдельным уведомлением, одно от
@@ -427,7 +427,8 @@ func TestMarkingImporterStockNoticeHeld(t *testing.T) {
 }
 
 // Коды накладной клиенту вернулись импортёру 2: действующему — уведомление ему, об отключённом узнают все администраторы, и тот,
-// кто отключил клиента; удалён или уже не импортёр — никому. Клиент принял всё — на склад ничего не вернулось.
+// кто отключил клиента; удалён или уже не импортёр — никому. Клиент принял всё — на склад ничего не вернулось. Принятое, кто бы ни
+// был импортёром, — итог автору заказа.
 func TestMarkingImporterStockNoticeReturned(t *testing.T) {
 	for _, act := range []struct {
 		name                string
@@ -439,7 +440,7 @@ func TestMarkingImporterStockNoticeReturned(t *testing.T) {
 			func(s bilScene, _ int64, _ func(row, n int) string, want []notice) {
 				s.post("отклонить", shipStranger, clientShipmentPath(1, "reject"), `{"note":" брак "}`, http.StatusOK, want...)
 			}},
-		{"клиент принял с недостачей", "нет коробки", "client_bill_accepted", "Клиент принял накладную № 1 с недостачей", "Другой клиент",
+		{"клиент принял с недостачей", "нет коробки", "client_bill_accepted", "Клиент принял накладную № 1 с недостачей", "Другой клиент · нет коробки",
 			func(s bilScene, id int64, box func(row, n int) string, want []notice) {
 				body := fmt.Sprintf(`{"note":"нет коробки","missing":[{"fileId":%d,"sourceRow":5,"boxes":[%q]}]}`, id, box(5, 2))
 				s.post("недостача", shipStranger, clientShipmentPath(1, "accept"), body, http.StatusOK, want...)
@@ -478,6 +479,9 @@ func TestMarkingImporterStockNoticeReturned(t *testing.T) {
 				}
 				if state.admins && act.note != "" {
 					want = actStock("Коды вернулись на склад отключённого импортёра", "Иван · накладная № 1 · Другой клиент · "+act.note)
+				}
+				if act.kind == "client_bill_accepted" {
+					want = append(want, notice{shipClient, "order_delivered", "Клиент принял коды", "заказ.xlsx · Другой клиент", id, 0})
 				}
 				act.run(s, id, box, want)
 			})

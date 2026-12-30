@@ -18,7 +18,7 @@ import { RejectDialog, SHORT_TITLES } from './MarkingPage'
 import { MissingBoxesDialog } from './MissingBoxesDialog'
 import { Bill, BillRows, RowBoxes, ShipmentItem, ShipmentStatus, itemState } from './shipmentsApi'
 import { ShipmentBadge, partialLabel } from './stock/ShipmentBadge'
-import { codesText, itemCountText, missingText, rowsText, stockKey } from './stock/stockModel'
+import { billNote, codesText, itemCountText, missingText, rowsText, stockKey } from './stock/stockModel'
 import { navigate } from '@/shared/router/router'
 import '@/shared/styles/list-page.css'
 import './MarkingListPage.css'
@@ -33,7 +33,7 @@ export type DecisionSide = {
     boxes: (id: number) => Promise<RowBoxes[]>
     rows: (id: number) => Promise<BillRows>
     photoUrl: (id: number, fileId: number, sourceRow: number) => string
-    // Отменить приёмку — только у импортёра.
+    // Отменить приёмку; администратору за отключённого импортёра — нет.
     undo?: (id: number) => Promise<unknown>
   }
   back: string
@@ -76,7 +76,7 @@ export function focusLost() {
 const Count = ({ codes }: { codes: number }) => <span className="mk-bill-count">· {codesText(codes)}</span>
 
 // Решение получателя (импортёра или клиента) по накладной в шапке: «Приехало не всё» (окно коробок), «Отклонить» (с причиной)
-// и «Принять» (после подтверждения); у импортёра ещё «Отменить приёмку», пока можно (undoable), и шаги с принятыми кодами —
+// и «Принять» (после подтверждения), у принятой — «Отменить приёмку», пока можно (undoable); у импортёра ещё шаги с принятыми кодами —
 // «Ввести в оборот» (в окне с декларацией) и «Передать клиенту» (в окне с актом; stepLines — строки этих окон): со всеми
 // строками накладной, где шаг возможен, или только с отмеченными (picked — тогда перед кнопками плашка «Выбрано: …» с
 // крестиком unpick). Пока отметки есть, кнопки — только про отмеченные строки: шаг с ними уже не сделать (его сделали, пока
@@ -251,7 +251,7 @@ const SAVED_FIELDS = [{ key: 'article', title: 'Артикул' }, { key: 'name'
 // с отмеченными: галочки — у строк, с которыми шаг возможен, когда таких больше одной. Статус строки получателя — её шаг жёлтой
 // плашкой либо где её коды; под ним — чей клиент (коды переданы — кому) или что и почему клиент вернул.
 // kind — другая сторона («Логистика · 575»), back — адрес списка, decision — решение получателя (логисту — ничего: решает он
-// в «Маркировках»), clientBills — накладные клиенту отключённого импортёра (только администратору), children — сообщения
+// в «Маркировках»), clientBills — накладные клиенту этого импортёра (клиенту и логисту — пусто), children — сообщения
 // страницы под шапкой. Другая накладная — другой key.
 export function BillPage({ bill, kind, back, decision, clientBills, acting, act, error, setError, children }: {
   bill: DecisionBill; kind: string; back: string; decision?: DecisionSide; clientBills: ClientShipment[]; acting: Acting
@@ -265,10 +265,11 @@ export function BillPage({ bill, kind, back, decision, clientBills, acting, act,
   const state = progressState(progress)
   // Шаги импортёра с принятыми кодами, для которых в накладной есть коды.
   const moves = importer && status === 'accepted' ? rowSteps(progress) : []
-  // Ждущие накладные клиенту с кодами этой накладной; у переданных не по накладной — со строками, коды которых ждут клиента.
+  // Администратору за отключённого импортёра — ждущие накладные клиенту с кодами этой накладной; у переданных не по накладной —
+  // со строками, коды которых ждут клиента.
   const waitingRows = new Set(progress.filter((row) => row.clientWaiting > 0).map(stockKey))
-  const recallable = clientBills.filter((one) => one.status === 'sent'
-    && (one.importerShipmentId ? one.importerShipmentId === id : one.items.some((item) => waitingRows.has(stockKey(item)))))
+  const recallable = decision?.importerId ? clientBills.filter((one) => one.status === 'sent'
+    && (one.importerShipmentId ? one.importerShipmentId === id : one.items.some((item) => waitingRows.has(stockKey(item))))) : []
   // Строки заказа: поля, код коробки, превью фото. Не пришли — таблица из накладной, приёмка от них не зависит.
   const [data, setData] = useState<BillRows | null>(null)
   // Адрес фото в окне просмотра.
@@ -295,10 +296,13 @@ export function BillPage({ bill, kind, back, decision, clientBills, acting, act,
     const where = progressState(own)
     const fact = where ?? itemStage(item, bill, decision !== undefined)
     // Под статусом: что и почему вернул клиент; иначе — чей клиент, когда коды пора ему передать, или кому их
-    // передали (recipient — не обязательно клиент заказа; старый сервер его не присылает).
+    // передали (recipient — не обязательно клиент заказа; старый сервер его не присылает) и номера этих накладных клиенту.
     const returned = own.some((one) => one.returned)
-    const note = returned ? where?.tip ?? ''
-      : move === 'handover' || own.some((one) => one.clientWaiting + one.handed > 0) ? [...new Set(own.flatMap((one) => (move !== 'handover' && one.clientWaiting + one.handed > 0 && one.recipient) || one.clientName || []))].join(', ') : ''
+    const passed = own.some((one) => one.clientWaiting + one.handed > 0)
+    const billIds = passed ? clientBills.filter((one) => (!one.importerShipmentId || one.importerShipmentId === id)
+      && one.items.some((row) => stockKey(row) === key && itemState(row, one).status !== 'rejected')).map((one) => one.id) : []
+    const client = move === 'handover' || passed ? [...new Set(own.flatMap((one) => (move !== 'handover' && one.clientWaiting + one.handed > 0 && one.recipient) || one.clientName || []))].join(', ') : ''
+    const note = returned ? where?.tip ?? '' : [client, billIds.length > 0 && billNote(billIds.join(', '))].filter(Boolean).join(' · ')
     // Подсказка — о приёмке (что не приехало) и у строки с шагом; причина возврата видна под статусом и в ней не повторяется.
     const stage = { ...(move ? { label: TURNS[move], tone: 'warn' } : fact), tip: returned ? '' : fact.tip }
     return { item, key, row, move, stage, note, returned, value: (field: string) => saved[field] || row?.cells[field] || '' }

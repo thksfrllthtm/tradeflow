@@ -19,7 +19,7 @@ vi.mock('./importerShipmentsApi', () => ({ importerShipmentsApi: { shipments: vi
 vi.mock('./importerStockApi', () => ({ importerStockApi: { circulate: vi.fn(), circulateByKey: vi.fn(), handOver: vi.fn(), handOverByKey: vi.fn() } }))
 vi.mock('./markingApi', () => ({ markingApi: { clients: vi.fn() } }))
 vi.mock('@/features/employees/employeesApi', () => ({ employeesApi: { list: vi.fn() } }))
-vi.mock('./clientShipmentsApi', () => ({ clientShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), reject: vi.fn(), recall: vi.fn() } }))
+vi.mock('./clientShipmentsApi', () => ({ clientShipmentsApi: { shipments: vi.fn(), boxes: vi.fn(), rows: vi.fn(), photoUrl: vi.fn(), accept: vi.fn(), undo: vi.fn(), reject: vi.fn(), recall: vi.fn() } }))
 vi.mock('./shipmentsApi', async (importOriginal) => ({ ...await importOriginal<typeof import('./shipmentsApi')>(), shipmentsApi: { shipments: vi.fn() } }))
 vi.mock('@/shared/components/AppHeader/AppHeader', () => ({ AppHeader: () => null }))
 
@@ -62,6 +62,7 @@ beforeEach(() => {
   shipments.mockResolvedValue(list())
   billRows.mockResolvedValue({ fields: [], rows: [] })
   vi.mocked(clientShipmentsApi.rows).mockResolvedValue({ fields: [], rows: [] })
+  vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([])
   vi.mocked(markingApi.clients).mockResolvedValue([])
 })
 afterEach(() => { cleanup(); vi.useRealTimers() })
@@ -1194,6 +1195,35 @@ describe('Приёмка импортёра: оборот и передача н
     ])
   })
 
+  describe('номер накладной клиенту — под статусом переданной строки', () => {
+    const toClient = (id: number, sourceRow: number, extra: Partial<ClientShipment> = {}): ClientShipment => ({
+      id, status: 'sent', note: '', rejectedBySystem: false, importerId: 9, importerName: 'ТОО Импорт', importerDeleted: false, clientId: 5, clientName: 'ИП Сёмин', clientDeleted: false,
+      codeCount: 10, createdAt: '2026-12-20T08:05:00', decidedAt: null, items: [item(5, sourceRow, 10)], ...extra,
+    })
+    const own = () => inWork(25, [part(1, { clientWaiting: 10 }), part(2, { handed: 10 }), part(3, { circulated: 10 }), part(4, { handed: 10 })],
+      { items: [1, 2, 3, 4].map((n) => item(5, n, 10)), codeCount: 40 })
+    const notes = () => [1, 2, 3, 4].map((n) => rowNote(n)[0])
+
+    it('ждущей и принятой; отклонённая, другой накладной логистики и другой строки — не в счёт; кнопок отзыва у импортёра нет', async () => {
+      vi.mocked(clientShipmentsApi.shipments).mockResolvedValue([
+        toClient(7178, 1, { importerShipmentId: 25 }), toClient(7179, 2, { status: 'accepted' }), toClient(7180, 2, { status: 'accepted', importerShipmentId: 25 }),
+        toClient(7181, 1, { status: 'rejected', importerShipmentId: 25 }), toClient(7182, 4, { importerShipmentId: 24 }), toClient(7183, 3, { importerShipmentId: 25 }),
+      ])
+      await at(own())
+      expect(vi.mocked(clientShipmentsApi.shipments).mock.calls).toEqual([[undefined]])
+      expect(notes()).toEqual(['ИП Сёмин · накладная № 7178', 'ИП Сёмин · накладные № 7179, 7180', 'ИП Сёмин', 'ИП Сёмин'])
+      expect(within(details()).queryByRole('button', { name: /^Отозвать/ })).toBeNull()
+    })
+
+    it('накладные клиенту не загрузились — «Приёмка» работает без номеров, ошибки нет', async () => {
+      vi.mocked(clientShipmentsApi.shipments).mockRejectedValue(new Error('Сеть недоступна'))
+      await at(own())
+      await act(async () => {})
+      expect(notes()).toEqual(['ИП Сёмин', 'ИП Сёмин', 'ИП Сёмин', 'ИП Сёмин'])
+      expect(screen.queryByText('Сеть недоступна')).toBeNull()
+    })
+  })
+
   describe('шаг с отмеченными строками', () => {
     // Три строки: две не введены в оборот, третья уже введена.
     const three = (progress: BillProgress[]) => inWork(30, progress, { codeCount: 200, items: [item(5, 1, 120), item(5, 2, 60), item(5, 3, 20)] })
@@ -1764,12 +1794,12 @@ describe('Приёмка отключённого импортёра: админ
       expect(screen.queryByText('Сеть недоступна')).toBeNull()
     })
 
-    it('у самого импортёра накладные клиенту «Приёмка» не запрашивает, кнопки отзыва нет', async () => {
+    it('у самого импортёра накладные клиенту запрашиваются без id, кнопки отзыва нет', async () => {
       clientBills.mockResolvedValue([toClient(41)])
       importerShipments.mockResolvedValue([waiting()])
       await openAt(`${LIST}?id=25`)
       await act(async () => {})
-      expect(clientBills).not.toHaveBeenCalled()
+      expect(clientBills.mock.calls).toEqual([[undefined]])
       expectButtons([])
     })
   })
@@ -1886,10 +1916,28 @@ describe('Приёмка клиента', () => {
     expect(await accepted()).toBeTruthy()
   })
 
-  it('у принятой кнопок нет: приёмку отменяет только импортёр', async () => {
-    api.shipments.mockResolvedValue(billList().map((one) => ({ ...one, undoable: true })))
-    await openClient('/marking/acceptance?id=14')
-    expect(within(details()).queryByRole('button')).toBeNull()
+  it('«Отменить приёмку» — у принятой с undoable: после подтверждения накладная снова ждёт решения', async () => {
+    api.shipments.mockResolvedValue(billList().map((one) => one.id === 14 ? { ...one, undoable: true } : one))
+    api.undo.mockResolvedValue({} as ClientShipment)
+    const actor = await openClient('/marking/acceptance?id=14')
+    await actor.click(within(details()).getByRole('button', { name: 'Отменить приёмку' }))
+    const box = within(screen.getByRole('dialog', { name: 'Отменить приёмку накладной № 14?' }))
+    api.shipments.mockResolvedValue(billList().map((one) => one.id === 14 ? { ...one, status: 'sent', decidedAt: null } : one))
+    await actor.click(box.getByRole('button', { name: 'Отменить приёмку' }))
+    expect(api.undo.mock.calls).toEqual([[14]])
+    expect(await within(details()).findByRole('button', { name: 'Принять · 60 кодов' })).toBeTruthy()
+    expect(undo).not.toHaveBeenCalled()
+  })
+
+  it('отменить приёмку нельзя (409) — сообщение сервера; undoable нет — кнопки нет', async () => {
+    api.shipments.mockResolvedValue(billList().map((one) => one.id === 14 ? { ...one, undoable: true } : one))
+    api.undo.mockRejectedValue(Object.assign(new Error('Приёмку уже не отменить'), { status: 409 }))
+    const actor = await openClient('/marking/acceptance?id=14')
+    api.shipments.mockResolvedValue(billList())
+    await actor.click(within(details()).getByRole('button', { name: 'Отменить приёмку' }))
+    await actor.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Отменить приёмку' }))
+    expect(await screen.findByText('Приёмку уже не отменить')).toBeTruthy()
+    await waitFor(() => expect(within(details()).queryByRole('button', { name: 'Отменить приёмку' })).toBeNull())
   })
 
   it('«Отклонить» с причиной — reject, коды вернулись импортёру', async () => {

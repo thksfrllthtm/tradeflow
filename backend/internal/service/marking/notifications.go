@@ -5,11 +5,13 @@ package marking
 // действий, после успешной записи; события заказа — notifications_orders.go, накладных — notifications_bills.go.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
@@ -29,6 +31,8 @@ type NotificationRepository interface {
 	MarkingNotifications(ctx context.Context, userID, before int64, limit int) ([]repository.MarkingNotification, error)
 	MarkingNotificationsUnread(ctx context.Context, userID int64) (int, error)
 	ReadMarkingNotifications(ctx context.Context, userID int64, ids []int64) error
+	ReadMarkingBillNotifications(ctx context.Context, userID int64, kinds []string, billID int64) error
+	ReadMarkingFileNotifications(ctx context.Context, userID int64, kind string, fileID int64) error
 	DeleteMarkingNotifications(ctx context.Context, kind string, billID int64) error
 }
 
@@ -44,18 +48,24 @@ const (
 	NoticeRowsAsked            = "rows_asked"
 	NoticeImporterBill         = "importer_bill"
 	NoticeImporterBillRecalled = "importer_bill_recalled"
+	NoticeImporterBillOther    = "importer_bill_other" // коды заказа, который он ведёт, логистика отправила другому импортёру
 	NoticeClientBillAccepted   = "client_bill_accepted"
 	NoticeClientBillRejected   = "client_bill_rejected"
+	NoticeClientBillUndone     = "client_bill_undone"
 
 	// Владельцу заказа (клиент, поставщик или сотрудник, создавший заказ) и клиенту заказа сотрудника.
-	NoticeOrderTaken    = "order_taken"    // импортёр взял заказ в работу
-	NoticeOrderReleased = "order_released" // импортёр отказался, администратор снял импортёра
-	NoticeOrderImporter = "order_importer" // администратор закрепил заказ за импортёром
-	NoticeOrderReturned = "order_returned" // заказ вернули на доработку (и импортёру, если вернул администратор)
-	NoticeRowsRejected  = "rows_rejected"
-	NoticeMarksReady    = "marks_ready"
-	NoticeEditDecided   = "edit_decided" // ответ на просьбу изменить строку
-	NoticeRowsDecided   = "rows_decided" // ответ на просьбу добавить строки
+	NoticeOrderTaken     = "order_taken"    // импортёр взял заказ в работу
+	NoticeOrderReleased  = "order_released" // импортёр отказался, администратор снял импортёра
+	NoticeOrderImporter  = "order_importer" // администратор закрепил заказ за импортёром
+	NoticeOrderReturned  = "order_returned" // заказ вернули на доработку (и импортёру, если вернул администратор)
+	NoticeRowsRejected   = "rows_rejected"
+	NoticeMarksReady     = "marks_ready"
+	NoticeMarksRevoked   = "marks_revoked"   // коды строк, уже открытые владельцу, стёрты
+	NoticeOrderClient    = "order_client"    // клиента заказа сменил не автор
+	NoticeOrderDeleted   = "order_deleted"   // и импортёру, который вёл заказ
+	NoticeOrderDelivered = "order_delivered" // автору, который сам не клиент: коды у клиента
+	NoticeEditDecided    = "edit_decided"    // ответ на просьбу изменить строку
+	NoticeRowsDecided    = "rows_decided"    // ответ на просьбу добавить строки
 
 	// Накладная клиента (поставщика) логистике: логисту — что с ней сделал отправитель, отправителю — решение логиста.
 	NoticeCargoBillSent     = "cargo_bill_sent"
@@ -183,6 +193,19 @@ func (s *Service) joinNotice(ctx context.Context, actorID int64, roles []string,
 	return joined
 }
 
+// readBill — сотрудник userID (0 — некому) закончил с накладной billID, или её больше нет: его непрочитанные задания о ней (виды
+// kinds) прочитаны, и колокольчик их не считает. Сбой — в журнал: действие уже выполнено.
+func (s *Service) readBill(ctx context.Context, userID, billID int64, kinds ...string) {
+	if s.Notifications == nil || userID == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+	defer cancel()
+	if err := s.Notifications.ReadMarkingBillNotifications(ctx, userID, kinds, billID); err != nil {
+		log.Printf("marking notifications %v: bill %d not read: %v", kinds, billID, err)
+	}
+}
+
 // notifyAdmins — уведомление n всем действующим администраторам, кроме того, кто сам это сделал (actorID и WithActor).
 func (s *Service) notifyAdmins(ctx context.Context, actorID int64, n repository.MarkingNotification) {
 	if s.Notifications == nil {
@@ -245,13 +268,19 @@ func (s *Service) NotifyImporterGone(ctx context.Context, userID int64, name str
 		Title: fmt.Sprintf("Заказы без импортёра: %d", count), Detail: detail})
 }
 
+// noticeDetail — вторая строка уведомления: непустые parts через « · ».
+func noticeDetail(parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), " · ")
+}
+
+// codesDetail — вторая строка «имя · кодов: N»: чья накладная и сколько в ней кодов.
+func codesDetail(name string, codes int) string {
+	return noticeDetail(name, fmt.Sprintf("кодов: %d", codes))
+}
+
 // orderNotice — уведомление kind о заказе file: вторая строка — имя файла и клиент заказа, если указан.
 func orderNotice(kind, title string, file repository.MarkingFile) repository.MarkingNotification {
-	detail := file.Name
-	if file.ClientName != "" {
-		detail += " · " + file.ClientName
-	}
-	return repository.MarkingNotification{Kind: kind, Title: title, Detail: detail, FileID: &file.ID}
+	return repository.MarkingNotification{Kind: kind, Title: title, Detail: noticeDetail(file.Name, file.ClientName), FileID: &file.ID}
 }
 
 // noticeOrder — заказ id, прочитанный только ради уведомления; ok false — уведомления выключены или он не прочитан (причина —
@@ -361,7 +390,21 @@ func (s *Service) notifyReleased(ctx context.Context, before repository.MarkingF
 // orderInWork — заказу file ещё нужен импортёр: есть строка без маркировки и без отказа либо просьба автора без ответа.
 // То же условие, что у заказов без импортёра (repository.MarkingImporterOrders).
 func orderInWork(file repository.MarkingFile) bool {
-	return file.ReceivedCount+file.RejectedCount < file.RowCount || file.RowsAsked > 0 || file.EditAskedCount > 0
+	return undecidedRows(file) || file.RowsAsked > 0 || file.EditAskedCount > 0
+}
+
+// undecidedRows — в заказе file есть строка без маркировки и без отказа.
+func undecidedRows(file repository.MarkingFile) bool {
+	return file.ReceivedCount+file.RejectedCount < file.RowCount
+}
+
+// notifyNeeded — запись добавила в свободный заказ before (каким он был до неё; after — его счётчики после) строки без решения,
+// а до неё решение было у каждой: импортёр снова нужен — узнают все импортёры, как о любом свободном заказе. Просьба автора до
+// записи не в счёт: о ней узнали администраторы (notifyLead), а не импортёры.
+func (s *Service) notifyNeeded(ctx context.Context, before, after repository.MarkingFile) {
+	if _, free := orderImporter(before); free && !undecidedRows(before) && undecidedRows(after) {
+		s.notifyFree(ctx, 0, before)
+	}
 }
 
 // notifyAssigned — администратор закрепил заказ before (каким он был до записи) за импортёром userID: узнают он и прежний
@@ -375,14 +418,24 @@ func (s *Service) notifyAssigned(ctx context.Context, before repository.MarkingF
 	s.notify(ctx, 0, toImporter, unassignedNotice(before), previous)
 }
 
-// notifyRecalled — карго cargoID отозвало строки накладных recalled: импортёру каждой — своё; накладной без строк больше нет,
-// и ссылки на неё — тоже.
+// notifyRecalled — карго cargoID отозвало строки накладных recalled: импортёру каждой — своё, во второй строке — логист и сколько
+// кодов отозвано; накладной без строк больше нет, и ссылки на неё — тоже, а прежнее «отправила накладную» прочитано.
 func (s *Service) notifyRecalled(ctx context.Context, cargoID int64, recalled []repository.MarkingRecalledShipment) {
+	if s.Notifications == nil {
+		return
+	}
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
+	defer cancel()
+	cargo, err := s.files.UserByID(readCtx, cargoID)
+	if err != nil {
+		log.Printf("marking notification %s: cargo %d not read: %v", NoticeImporterBillRecalled, cargoID, err)
+	}
 	for _, shipment := range recalled {
 		n := repository.MarkingNotification{Kind: NoticeImporterBillRecalled, BillID: &shipment.ID,
-			Title: fmt.Sprintf("Логистика отозвала строки накладной № %d", shipment.ID)}
+			Title: fmt.Sprintf("Логистика отозвала строки накладной № %d", shipment.ID), Detail: codesDetail(cmp.Or(cargo.Name, cargo.Email), shipment.Count)}
 		if shipment.Deleted {
 			n.Title, n.BillID = fmt.Sprintf("Логистика отозвала накладную № %d", shipment.ID), nil
+			s.readBill(ctx, shipment.ImporterID, shipment.ID, NoticeImporterBill)
 		}
 		s.notify(ctx, cargoID, toImporter, n, shipment.ImporterID)
 	}

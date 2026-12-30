@@ -30,7 +30,7 @@ const (
 	markingMaxPhotoBytes = 10 << 20
 )
 
-// markingError — ошибка пользователя 400, действие не для этого сотрудника 403, нет файла 404, лист сменили или запись удалила бы коды, переданные карго
+// markingError — ошибка пользователя 400, действие не для этого сотрудника 403, нет файла или своих кодов строки 404, лист сменили или запись удалила бы коды, переданные карго
 // (смена статуса строки, удаление строки или заказа, смена листа), — 409, остальное — 500. Списки значений:
 // поле не список и неверное значение — 400, нет среди добавленных — 404, встроенное, дубль, значение в правиле,
 // потолок добавленных — 409.
@@ -57,7 +57,7 @@ func markingError(c *gin.Context, err error) {
 		badRequest(c, err.Error(), "field")
 	case errors.Is(err, marking.ErrOptionValue):
 		badRequest(c, err.Error(), "value")
-	case errors.Is(err, marking.ErrOptionNotFound):
+	case errors.Is(err, marking.ErrOptionNotFound), errors.Is(err, marking.ErrRowNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"message": err.Error()}})
 	case errors.Is(err, marking.ErrOptionBuiltin), errors.Is(err, marking.ErrOptionExists), errors.Is(err, marking.ErrOptionInRule),
 		errors.Is(err, marking.ErrOptionLast), errors.Is(err, marking.ErrOptionLimit):
@@ -84,6 +84,10 @@ func markingView(c *gin.Context, code int, view *marking.FileView) {
 
 // markingCargoRowsKey — свои строки логиста в заказе ([]int по возрастанию; ставит requireMarkingFile).
 const markingCargoRowsKey = "markingCargoRows"
+
+// markingHolderKey — логист или импортёр (int64), которому отдаются только коды, с которыми он работает (ставит
+// requireMarkingCodes); нет — 0: ограничения нет.
+const markingHolderKey = "markingHolder"
 
 // markingCargo — запрос логиста к заказу: его id и его строки (requireMarkingFile); не логист — 0 и nil.
 func markingCargo(c *gin.Context) (int64, []int) {
@@ -443,8 +447,8 @@ func (s *Server) setMarkingStages(c *gin.Context) {
 	markingView(c, http.StatusOK, view)
 }
 
-// askMarkingRowEdit — владелец просит изменить строку :row с кодами в своём отправленном заказе; ответ — файл. Строки нет —
-// 400, чужой заказ — 404, просить нельзя (коды не получены, нанесены или отправлены, просьба уже есть) — 409.
+// askMarkingRowEdit — владелец просит изменить строку :row с кодами или отклонённую в своём отправленном заказе; ответ — файл.
+// Строки нет — 400, чужой заказ — 404, просить нельзя (коды не получены, отправлены или нанесены, просьба уже есть) — 409.
 func (s *Server) askMarkingRowEdit(c *gin.Context) {
 	id, row, ok := markingRowRef(c)
 	if !ok {
@@ -626,7 +630,8 @@ func (s *Server) setMarkingRowPhoto(c *gin.Context) {
 }
 
 // markingRowCodes — коды маркировки строки :row: {"codes":["01…",…]}; нет кодов или клиенту они ещё не открыты — пустой
-// массив. Логисту — только его коды его строки (строка не его — 404).
+// массив. Логисту и импортёру, который заказ не ведёт, — только коды, с которыми он работает (requireMarkingCodes), нет их у
+// строки — 404.
 func (s *Server) markingRowCodes(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -637,11 +642,7 @@ func (s *Server) markingRowCodes(c *gin.Context) {
 		badRequest(c, "Неверный номер строки", "row")
 		return
 	}
-	if !markingCargoRow(c, row) {
-		return
-	}
-	cargoID, _ := markingCargo(c)
-	codes, err := s.marking.MarkCodes(c.Request.Context(), id, row, markingClient(c), cargoID)
+	codes, err := s.marking.MarkCodes(c.Request.Context(), id, row, markingClient(c), c.GetInt64(markingHolderKey))
 	if err != nil {
 		markingError(c, err)
 		return
@@ -712,21 +713,21 @@ func (s *Server) setMarkingApplied(c *gin.Context, id int64, rows []int) {
 }
 
 // markingRowCodesXLSX — коды строки :row файлом Excel (marking.Service.RowCodesXLSX: «<артикул>.xlsx», без него — «<код коробки>.xlsx» или
-// «строка-<row>.xlsx»); нет кодов или клиенту они ещё не открыты — 404 «Кодов нет». Логисту — только его коды его строки
-// (строка не его — 404 «Строка не найдена»).
+// «строка-<row>.xlsx»); нет кодов или клиенту они ещё не открыты — 404 «Кодов нет». Логисту и импортёру, который заказ не
+// ведёт, — только коды, с которыми он работает (нет их у строки — 404 «Строка не найдена»).
 func (s *Server) markingRowCodesXLSX(c *gin.Context) {
 	id, row, ok := markingRowRef(c)
-	if !ok || !markingCargoRow(c, row) {
+	if !ok {
 		return
 	}
-	cargoID, _ := markingCargo(c)
-	body, name, err := s.marking.RowCodesXLSX(c.Request.Context(), id, row, markingClient(c), cargoID)
+	body, name, err := s.marking.RowCodesXLSX(c.Request.Context(), id, row, markingClient(c), c.GetInt64(markingHolderKey))
 	sendCodesXLSX(c, body, name, fmt.Sprintf("codes-%d.xlsx", row), err)
 }
 
 // markingRowsCodesXLSX — коды строк ?rows=2,5,7 одним файлом Excel, имя — по артикулам, без них «коды-<id>.xlsx» (marking.Service.RowsCodesXLSX);
 // rows нет или не по формату — 400; кодов нет ни у одной строки или клиенту они ещё не открыты — 404 «Кодов нет».
-// Логисту — только его коды; хоть одна строка в rows не его — 404 «Строка не найдена».
+// Логисту и импортёру, который заказ не ведёт, — только коды, с которыми он работает; хоть у одной строки в rows их нет — 404
+// «Строка не найдена».
 func (s *Server) markingRowsCodesXLSX(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -743,13 +744,7 @@ func (s *Server) markingRowsCodesXLSX(c *gin.Context) {
 			rows = append(rows, row)
 		}
 	}
-	for _, row := range rows {
-		if !markingCargoRow(c, row) {
-			return
-		}
-	}
-	cargoID, _ := markingCargo(c)
-	body, name, err := s.marking.RowsCodesXLSX(c.Request.Context(), id, rows, markingClient(c), cargoID)
+	body, name, err := s.marking.RowsCodesXLSX(c.Request.Context(), id, rows, markingClient(c), c.GetInt64(markingHolderKey))
 	sendCodesXLSX(c, body, name, fmt.Sprintf("codes-%d.xlsx", id), err)
 }
 
@@ -787,7 +782,7 @@ func (s *Server) submitMarkingFile(c *gin.Context) {
 }
 
 // returnMarkingFile — импортер или администратор возвращает заказ с модерации на доработку: 204; заказ не на
-// модерации или его коды уже у логистики — 409.
+// модерации, его коды уже у логистики или есть строка с отметкой «Коды нанесены» — 409.
 func (s *Server) returnMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -800,7 +795,7 @@ func (s *Server) returnMarkingFile(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// takeMarkingFile — импортер берёт свободный заказ в работу: 204; заказ уже взят или не на модерации — 409.
+// takeMarkingFile — импортер берёт свободный заказ в работу: 204; заказ уже взят или не на модерации — 409, не виден ему — 404.
 func (s *Server) takeMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)
 	if !ok {
@@ -827,7 +822,7 @@ func (s *Server) withdrawMarkingFile(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// releaseMarkingFile — снять закрепление: импортер — своё (чужое — 403, ни разу не отправленный заказ — 404),
+// releaseMarkingFile — снять закрепление: импортер — своё (чужое — 403, не видный ему или ни разу не отправленный заказ — 404),
 // администратор — любое (файл ещё обрабатывается — 409): 204.
 func (s *Server) releaseMarkingFile(c *gin.Context) {
 	id, ok := nctID(c)

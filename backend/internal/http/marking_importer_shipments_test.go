@@ -51,10 +51,10 @@ func (r *markingRepository) MarkingCargoStock(_ context.Context, cargoID int64) 
 			row.AtCargo++
 		case r.importerShipments[id-1].Status == repository.MarkingShipmentSent:
 			row.Sent++
-			row.SentTo = r.addImporter(row.SentTo, id)
+			row.SentTo, row.SentBills = r.addImporter(row.SentTo, id), addBill(row.SentBills, id)
 		case r.importerShipments[id-1].Status == repository.MarkingShipmentAccepted:
 			row.Accepted++
-			row.AcceptedBy = r.addImporter(row.AcceptedBy, id)
+			row.AcceptedBy, row.AcceptedBills = r.addImporter(row.AcceptedBy, id), addBill(row.AcceptedBills, id)
 		}
 	}
 	rows := []repository.MarkingCargoStockRow{}
@@ -73,6 +73,21 @@ func (r *markingRepository) addImporter(names string, id int64) string {
 	list := append(strings.Split(names, ", "), shipment.ImporterName)
 	slices.Sort(list)
 	return strings.TrimPrefix(strings.Join(slices.Compact(list), ", "), ", ")
+}
+
+// addBill — bills и номер накладной id через «, », без повторов, по возрастанию; id 0 — без изменений.
+func addBill(bills string, id int64) string {
+	if id == 0 {
+		return bills
+	}
+	list := []int64{id}
+	for text := range strings.SplitSeq(bills, ", ") {
+		if n, err := strconv.ParseInt(text, 10, 64); err == nil {
+			list = append(list, n)
+		}
+	}
+	slices.Sort(list)
+	return strings.Trim(strings.ReplaceAll(fmt.Sprint(slices.Compact(list)), " ", ", "), "[]")
 }
 
 // MarkingImporters — как SQL репозитория: действующие импортёры по имени (или email).
@@ -353,16 +368,30 @@ func (r *markingRepository) RecallMarkingImporterShipmentRows(_ context.Context,
 			}
 		}
 	}
-	for _, key := range shipmentRowKeys(rows) {
-		if !found[key] {
+	missing := slices.DeleteFunc(slices.Clone(shipmentRowKeys(rows)), func(key repository.MarkingShipmentRow) bool { return found[key] })
+	for _, shipment := range r.importerShipments {
+		if len(missing) == 0 || shipment.CargoID != cargoID {
+			continue
+		}
+		var items []repository.MarkingShipmentItem
+		if err := json.Unmarshal(shipment.Items, &items); err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(items, func(item repository.MarkingShipmentItem) bool {
+			return slices.Contains(missing, repository.MarkingShipmentRow{FileID: item.FileID, SourceRow: item.SourceRow})
+		}) {
 			return nil, repository.ErrMarkingShipmentDecided
 		}
+	}
+	if len(missing) > 0 {
+		return nil, repository.ErrMarkingShipmentRowMissing
 	}
 	now := time.Now()
 	var out []repository.MarkingRecalledShipment
 	for _, id := range slices.Sorted(maps.Keys(changed)) {
 		items := changed[id]
 		stored := &r.importerShipments[id-1]
+		before := stored.CodeCount
 		items = slices.DeleteFunc(items, func(item repository.MarkingShipmentItem) bool {
 			if recalled(item) {
 				stored.CodeCount -= item.Count
@@ -375,7 +404,7 @@ func (r *markingRepository) RecallMarkingImporterShipmentRows(_ context.Context,
 				delete(r.importerShipped, code.Code)
 			}
 		}
-		out = append(out, repository.MarkingRecalledShipment{ID: id, ImporterID: stored.ImporterID, Deleted: len(items) == 0})
+		out = append(out, repository.MarkingRecalledShipment{ID: id, ImporterID: stored.ImporterID, Count: before - stored.CodeCount, Deleted: len(items) == 0})
 		if len(items) == 0 {
 			*stored = repository.MarkingImporterShipment{Items: repository.JSON("[]")}
 			continue
@@ -525,7 +554,9 @@ func cargoStock(t *testing.T, repo *markingRepository, cargo int64) map[int][3]i
 	}
 	out := map[int][3]int{}
 	for _, raw := range body.Rows {
-		if keys := jsonKeys(t, raw); !slices.Equal(keys, cargoStockKeys) {
+		// Номера накладных — только если они есть (TestMarkingBillNumbersHTTP).
+		keys := slices.DeleteFunc(jsonKeys(t, raw), func(key string) bool { return key == "sentBills" || key == "acceptedBills" })
+		if !slices.Equal(keys, cargoStockKeys) {
 			t.Errorf("ключи строки склада карго %v", keys)
 		}
 		var row repository.MarkingCargoStockRow
@@ -839,7 +870,7 @@ func TestMarkingImporterShipmentMissingHTTP(t *testing.T) {
 		code             int
 		message          string
 	}{
-		{"возврат, уже вернул", recallPath, rows(6), cargo, http.StatusConflict, "обновите страницу"},
+		{"возврат, уже вернул", recallPath, rows(6), cargo, http.StatusConflict, "Эти коды импортёру не отправлены"},
 		{"возврат, пусто", recallPath, `{"rows":[]}`, cargo, http.StatusBadRequest, "Выберите строки"},
 		{"возврат, без тела", recallPath, "", cargo, http.StatusBadRequest, "Не удалось прочитать строки"},
 		{"приёмка, старое количество", importerShipmentPath(first, "accept"), `{"count":10}`, importer, http.StatusConflict, "Логистика изменила передачу"},

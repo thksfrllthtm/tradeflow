@@ -195,13 +195,20 @@ type waybillFiles struct {
 	FileRepository
 	shipments []repository.MarkingShipment
 	codes     map[int64][]repository.MarkingCode
+	accepted  []string // приняты импортёром: логисту их MarkingRowsCodes не отдаёт
 }
 
-func (r *waybillFiles) MarkingRowsCodes(_ context.Context, fileID int64, _ []int, _ int64) (map[int][]string, error) {
+func (r *waybillFiles) MarkingRowsCodes(_ context.Context, fileID int64, _ []int, holderID int64) (map[int][]string, error) {
 	if fileID != 1 {
 		return nil, nil
 	}
-	return map[int][]string{5: {"C5-1", "C5-2", "C5-3", "C5-4", "C5-5", "C5-6"}, 6: {"C6-1"}, 7: {"C7-1", "C7-2", "C7-3", "C7-4"}}, nil
+	codes := map[int][]string{5: {"C5-1", "C5-2", "C5-3", "C5-4", "C5-5", "C5-6"}, 6: {"C6-1"}, 7: {"C7-1", "C7-2", "C7-3", "C7-4"}}
+	if holderID != 0 {
+		for row := range codes {
+			codes[row] = slices.DeleteFunc(codes[row], func(code string) bool { return slices.Contains(r.accepted, code) })
+		}
+	}
+	return codes, nil
 }
 
 func (r *waybillFiles) MarkingShipment(_ context.Context, id int64) (repository.MarkingShipment, error) {
@@ -391,6 +398,38 @@ func TestShipmentWaybillXLSX(t *testing.T) {
 		if body, name, err := s.ShipmentWaybillXLSX(t.Context(), tc.id, tc.user); !errors.Is(err, repository.ErrNotFound) || body != nil || name != "" {
 			t.Errorf("%s: %d байт, %q, %v", tc.name, len(body), name, err)
 		}
+	}
+	// Коды, которые импортёр уже принял, логистике в лист «Коды» не идут, отправителю — все; не осталось ни одного — листа нет.
+	for _, tc := range []struct {
+		name     string
+		accepted []string
+		user     int64
+		want     []string
+	}{
+		{"логистика, часть принята", []string{"C5-2"}, 6, []string{"C5-3", "C6-1"}},
+		{"логистика, приняты все", []string{"C5-2", "C5-3", "C6-1"}, 6, nil},
+		{"отправитель", []string{"C5-2", "C5-3", "C6-1"}, 1, []string{"C5-2", "C5-3", "C6-1"}},
+	} {
+		files.accepted = tc.accepted
+		body, _, err := s.ShipmentWaybillXLSX(t.Context(), 1, tc.user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		book, err := excelize.OpenReader(bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		if slices.Contains(book.GetSheetList(), "Коды") {
+			lines, _ := book.GetRows("Коды")
+			for _, line := range lines[1:] {
+				got = append(got, line[3])
+			}
+		}
+		if count, _ := book.GetCellValue("Накладная", "D9"); !slices.Equal(got, tc.want) || count != "2" {
+			t.Errorf("%s: коды %v, ждали %v; коробок %q", tc.name, got, tc.want, count)
+		}
+		book.Close()
 	}
 }
 

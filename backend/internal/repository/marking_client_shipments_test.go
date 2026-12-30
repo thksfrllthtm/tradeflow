@@ -892,6 +892,146 @@ func TestDeleteUserMarkingClientShipments(t *testing.T) {
 	}
 }
 
+// Отмена приёмки клиентом: накладная снова ждёт (sent, decided_at NULL), коды в ней — снова «ждут клиента» во всех счётчиках,
+// как до приёмки; её можно принять, отклонить и отозвать. Отказ, ничего не изменено (undoable — то же условие): чужая и нет —
+// ErrNotFound, ждёт, отклонена или уже отменена — ErrMarkingShipmentNotAccepted, с недостачей — ErrMarkingShipmentPartial,
+// импортёр сменил роль или удалён — ErrMarkingImporterGone, клиент отключён — ErrNotFound; импортёр отключён — можно.
+func TestUndoMarkingClientShipment(t *testing.T) {
+	f := newShipmentsFixture(t)
+	repo, ctx := f.repo, f.ctx
+	heir, client, stranger := f.user("heir", "", RoleAdmin).ID, f.user("client", "", RoleClient).ID, f.user("stranger", "", RoleClient).ID
+	cargo, importer := f.user("cargo", "", RoleCargo).ID, f.user("importer", "", RoleImporter).ID
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := f.clientOrder(client, client, cargo, importer, map[int]int{5: 3, 6: 2})
+	refused := func(name string, id, client int64, want error) {
+		t.Helper()
+		if want != ErrNotFound && f.clientShipment(id).Undoable {
+			t.Errorf("%s: undoable", name)
+		}
+		before := f.clientState(id, a.ID, 5, 6)
+		if err := f.guarded(func() error { return repo.UndoMarkingClientShipment(ctx, id, client) }); !errors.Is(err, want) {
+			t.Errorf("%s: %v, ждали %v", name, err, want)
+		}
+		if after := f.clientState(id, a.ID, 5, 6); after != before {
+			t.Errorf("%s: изменено\nбыло  %s\nстало %s", name, before, after)
+		}
+	}
+	// counts — путь кодов строки 5, ход работы заказа и склад импортёра: всё, что приёмка меняет.
+	counts := func() string {
+		t.Helper()
+		progress, err := repo.MarkingRowsProgress(ctx, []int64{a.ID}, 0)
+		must(err)
+		return fmt.Sprintf("%+v %+v %v", f.codePaths(a.ID)[5], progress[a.ID], f.handedStock(importer, a.ID))
+	}
+
+	s := f.handOver(importer, item(a.ID, 5, 3))
+	refused("ждёт", s, client, ErrMarkingShipmentNotAccepted)
+	waiting := counts()
+	if path := f.codePaths(a.ID)[5]; path.ClientWaiting != 3 || path.Handed != 0 {
+		t.Fatalf("ждут: %+v", path)
+	}
+	must(repo.AcceptMarkingClientShipment(ctx, s, client, 0, nil, ""))
+	accepted := counts()
+	if path := f.codePaths(a.ID)[5]; path.ClientWaiting != 0 || path.Handed != 3 || accepted == waiting {
+		t.Fatalf("приняты: %+v", path)
+	}
+	refused("чужая", s, stranger, ErrNotFound)
+	refused("импортёр", s, importer, ErrNotFound)
+	if err := repo.UndoMarkingClientShipment(ctx, 1<<60, client); !errors.Is(err, ErrNotFound) {
+		t.Errorf("нет такой: %v", err)
+	}
+	if list, err := repo.MarkingClientShipments(ctx, client, false); err != nil || len(list) != 1 || !list[0].Undoable {
+		t.Errorf("принятая в списке: %+v, %v", list, err)
+	}
+	must(repo.UndoMarkingClientShipment(ctx, s, client))
+	if got := f.clientShipment(s); got.Status != MarkingShipmentSent || got.DecidedAt != nil || got.CodeCount != 3 || got.Undoable || !slices.Equal(f.toClient(a.ID, 5), []int64{s, s, s}) {
+		t.Errorf("отменена: %+v, коды %v", got, f.toClient(a.ID, 5))
+	}
+	if got := counts(); got != waiting {
+		t.Errorf("счётчики после отмены\nбыло  %s\nстало %s", waiting, got)
+	}
+	refused("повтор", s, client, ErrMarkingShipmentNotAccepted)
+	must(repo.AcceptMarkingClientShipment(ctx, s, client, 3, nil, ""))
+	if got := counts(); got != accepted {
+		t.Errorf("счётчики после новой приёмки\nбыло  %s\nстало %s", accepted, got)
+	}
+
+	set := func(id int64, sql string) {
+		t.Helper()
+		must(repo.db.Exec(`UPDATE users SET `+sql+` WHERE id = ?`, id).Error)
+	}
+	set(importer, "disabled_at = now()")
+	if !f.clientShipment(s).Undoable {
+		t.Error("импортёр отключён: отменить можно")
+	}
+	set(importer, "disabled_at = NULL, role = 'invoicer'")
+	refused("импортёр сменил роль", s, client, ErrMarkingImporterGone)
+	set(importer, "role = 'importer'")
+	set(client, "disabled_at = now()")
+	refused("клиент отключён", s, client, ErrNotFound)
+	set(client, "disabled_at = NULL")
+
+	part := f.handOver(importer, item(a.ID, 6, 2))
+	must(repo.AcceptMarkingClientShipment(ctx, part, client, 0, []MarkingShipmentMissing{{FileID: a.ID, SourceRow: 6, Boxes: []string{"1"}, Codes: a.codes[6][:1]}}, "нет коробки"))
+	refused("с недостачей", part, client, ErrMarkingShipmentPartial)
+	back := f.handOver(importer, item(a.ID, 6, 1))
+	must(repo.RejectMarkingClientShipment(ctx, back, client, 0, "брак"))
+	refused("отклонена", back, client, ErrMarkingShipmentNotAccepted)
+	last := f.handOver(importer, item(a.ID, 6, 1))
+	must(repo.AcceptMarkingClientShipment(ctx, last, client, 0, nil, ""))
+	must(repo.UndoMarkingClientShipment(ctx, last, client))
+	must(repo.RecallMarkingClientShipment(ctx, last, importer)) // после отмены накладную снова можно отозвать
+	must(repo.AcceptMarkingClientShipment(ctx, f.handOver(importer, item(a.ID, 6, 1)), client, 0, nil, ""))
+	_, err := repo.DeleteUser(ctx, importer, heir)
+	must(err)
+	refused("импортёр удалён", s, client, ErrMarkingImporterGone)
+}
+
+// Отмена приёмки одновременно с отключением клиента, удалением импортёра и второй отменой — без взаимной блокировки: у
+// отключённого клиента ждущих накладных не остаётся, у удалённого импортёра — тоже.
+func TestUndoMarkingClientShipmentConcurrent(t *testing.T) {
+	f := newCommittedShipmentsFixture(t)
+	f.cleanClientShipments()
+	heir, cargo := f.user("heir", "", RoleAdmin), f.user("cargo", "", RoleCargo)
+	for i := range 30 {
+		client, importer := f.user(fmt.Sprintf("client%d", i), "", RoleClient), f.user(fmt.Sprintf("importer%d", i), "", RoleImporter)
+		o := f.clientOrder(client.ID, client.ID, cargo.ID, importer.ID, map[int]int{5: 2})
+		s := f.handOver(importer.ID, item(o.ID, 5, 2))
+		if err := f.repo.AcceptMarkingClientShipment(f.ctx, s, client.ID, 0, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		undo := func() error { return f.repo.UndoMarkingClientShipment(f.ctx, s, client.ID) }
+		var held *MarkingCodesHeldError
+		switch i % 3 {
+		case 0:
+			errs := together(t, undo, undo)
+			if (errs[0] == nil) == (errs[1] == nil) || !errors.Is(errors.Join(errs...), ErrMarkingShipmentNotAccepted) || f.clientShipment(s).Status != MarkingShipmentSent {
+				t.Fatalf("две отмены: %v", errs)
+			}
+		case 1:
+			errs := together(t, undo, func() error {
+				_, err := f.repo.UpdateUser(f.ctx, client.ID, map[string]any{"disabled_at": time.Now()})
+				return err
+			})
+			if got := f.clientShipment(s); errs[1] != nil || !(errs[0] == nil && got.Status == MarkingShipmentRejected && got.RejectedBySystem ||
+				errors.Is(errs[0], ErrNotFound) && got.Status == MarkingShipmentAccepted) {
+				t.Fatalf("отмена и отключение клиента: %v, %+v", errs, got)
+			}
+		default:
+			errs := together(t, undo, func() error { _, err := f.repo.DeleteUser(f.ctx, importer.ID, heir.ID); return err })
+			if got := f.clientShipment(s); !(errs[0] == nil && errors.As(errs[1], &held) && got.Status == MarkingShipmentSent && !got.ImporterDeleted ||
+				errs[1] == nil && errors.Is(errs[0], ErrMarkingImporterGone) && got.Status == MarkingShipmentAccepted) {
+				t.Fatalf("отмена и удаление импортёра: %v, %+v", errs, got)
+			}
+		}
+	}
+}
+
 // Одновременно импортёр отзывает накладную, а клиент её принимает или отклоняет: проходит ровно одно.
 func TestRecallMarkingClientShipmentConcurrentDecision(t *testing.T) {
 	f := newCommittedShipmentsFixture(t)

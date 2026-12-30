@@ -320,12 +320,11 @@ describe('CargoOrders: таблица', () => {
     expect(screen.queryByRole('button', { name: /Создать заказ|Удалить/ })).toBeNull()
   })
 
-  it('клиент — из заказа (нет — «—»), отправитель — у накладной; заголовок — накладные, под ним отправитель, строки и дата заказа', async () => {
+  it('клиент — из заказа (нет — «—»), отправитель — у накладной; заголовок — накладные, под ним отправитель, строки и дата верхней накладной', async () => {
     await openAll()
     expect(['№ 86, № 83', '№ 81', '№ 84'].map((name) => cell(name, 'client').textContent)).toEqual(['ИП Сёмин', '—', 'Ким'])
-    expect(subs('№ 86, № 83')).toEqual(['от KNR', '3 строки · 10.12, 09:15'])
-    expect(subs('№ 85')).toEqual(['2 строки · 10.12, 09:15'])
-    // Заказа нет — дата накладной.
+    expect(subs('№ 86, № 83')).toEqual(['от KNR', '3 строки · 16.12, 08:05'])
+    expect(subs('№ 85')).toEqual(['2 строки · 15.12, 08:05'])
     expect(subs('№ 84')).toEqual(['от KNR', '1 строка · 14.12, 08:05'])
   })
 
@@ -337,6 +336,16 @@ describe('CargoOrders: таблица', () => {
     stock.mockResolvedValue([at(5, 1, { atCargo: 1000, sent: 200, sentTo: 'ТОО Импорт' }), at(5, 2, { accepted: 34, acceptedBy: 'Ли Импорт' })])
     await open()
     expect([cell('№ 85', 'codes').textContent, cell('№ 85', 'importer').textContent]).toEqual(['1 234', 'ТОО Импорт, Ли Импорт'])
+  })
+
+  it('под импортёром — номера накладных ему: и ждущие, и принятые; заказ находится по такому номеру', async () => {
+    stock.mockResolvedValue([at(5, 1, { sent: 30, sentTo: 'ТОО Импорт', sentBills: '20588' }), at(5, 2, { accepted: 20, acceptedBy: 'Ли Импорт', acceptedBills: '20101' }), at(3, 1, { sent: 15, sentTo: 'ТОО Импорт', sentBills: '20588' }), at(4, 3, { atCargo: 10 })])
+    const actor = await open()
+    const importerSubs = (name: string) => [...cell(name, 'importer').querySelectorAll('.mkl-sub')].map((one) => one.textContent)
+    expect(['№ 85', '№ 82', '№ 86, № 83'].map(importerSubs)).toEqual([['накладные № 20588, 20101'], ['накладная № 20588'], []])
+
+    await actor.type(screen.getByRole('searchbox'), '20101')
+    await waitFor(() => expect(names()).toEqual(['№ 85']))
   })
 
   it('«На этом шаге» — сколько дней стоит (от 3 — заметно) и что с заказом; у клиента и отклонённого дней нет', async () => {

@@ -606,7 +606,10 @@ func TestMarkingShippedRowsConflict(t *testing.T) {
 	conflict("удаление строки 5", http.MethodPut, markingPath(id), without(5), "Строка 5 файла: коды уже выданы")
 	conflict("удаление заказа", http.MethodDelete, markingPath(id), "", marking.ShippedRowsMessage)
 
-	// Строка 6 без переданных кодов: статус меняется, коды удаляются; повторная выдача строке 5 её коды не трогает.
+	// Строка 6 без переданных кодов: отметку сняли — статус меняется, коды удаляются; повторная выдача строке 5 её коды не
+	// трогает.
+	client := as(repo, 1, repository.RoleClient)
+	decodeMarks(t, setApplied(client, id, 6, false))
 	decodeFile(t, stagesPut(admin, id, `{"rows":[6],"stage":""}`), http.StatusOK)
 	decodeFile(t, stagesPut(admin, id, `{"rows":[5],"stage":"received"}`), http.StatusOK)
 	if len(rowCodes(t, admin, id, 6)) != 0 || len(rowCodes(t, admin, id, 5)) != 6 {
@@ -615,6 +618,7 @@ func TestMarkingShippedRowsConflict(t *testing.T) {
 
 	decodeShipment(t, markingSend(as(repo, shipCargo, repository.RoleCargo), http.MethodPost, shipmentPath(1, "reject"), `{"note":"брак"}`), http.StatusOK)
 	conflict("удаление строки после отклонения", http.MethodPut, markingPath(id), without(5), "Строка 5 файла: коды уже выданы")
+	decodeMarks(t, setApplied(client, id, 5, false))
 	decodeFile(t, stagesPut(admin, id, `{"rows":[5],"stage":""}`), http.StatusOK)
 	if response := markingSend(admin, http.MethodPut, markingPath(id), without(5)); response.Code != http.StatusOK {
 		t.Fatalf("удаление строки без статуса: %d %s", response.Code, response.Body.String())
@@ -891,6 +895,10 @@ func TestMarkingShippedCountsHTTP(t *testing.T) {
 		}
 		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.CodePath == nil {
 			t.Fatalf("codePath: %v %s", err, response.Body.String())
+		}
+		for row, path := range body.CodePath { // здесь — только числа; номера накладных — TestMarkingBillNumbersHTTP
+			path.ImporterBills, path.ClientBills, path.Holder = "", "", ""
+			body.CodePath[row] = path
 		}
 		return body.CodePath
 	}

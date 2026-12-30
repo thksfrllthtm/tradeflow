@@ -16,7 +16,7 @@ export type MarkingCell = { source: string; value: string; status: MarkingStatus
 // сервер берёт сохранённые. applied — владелец отметил, что коды строки нанесены на товар (вся строка; нет — false).
 // locked — у строки уже есть выданные коды (клиенту — и когда их число от него скрыто): строка закрыта — менять её
 // значения и удалять её сервер не даёт (409).
-// edit — правка строки после выдачи кодов: 'asked' — владелец заказа просит импортёра разрешить изменить строку (коды ещё
+// edit — правка строки после выдачи кодов или отклонения: 'asked' — владелец заказа просит импортёра разрешить изменить строку (коды ещё
 // целы), 'open' — строка открыта владельцу (разрешили, либо её добавили по разрешению): он правит её и в отправленном
 // заказе, пока не отправит на модерацию; 'refused' — импортёр отказал, причина — editNote. added — строку добавили
 // вручную: в Excel её нет, фото к ней загружают отдельно (uploadRowPhoto). Эти поля сохранение таблицы тоже не меняет.
@@ -49,8 +49,9 @@ export type MarkingAssignee = { importerId: number | null; importerName: string;
 // Сколько кодов строки дошло до каждого шага: отправлено логистике, принято логистикой, принято импортёром, введено
 // в оборот (вместе с переданными дальше), у клиента; clientWaiting — передано клиенту и ждёт его приёмки (нет — 0). Коды строки
 // переданы не клиенту заказа: recipient — имена таких получателей, otherWaiting — сколько кодов из clientWaiting ждёт приёмки у
-// них; нет — полей нет.
-export type CodePath = { shipped: number; accepted: number; importer: number; circulated: number; handed: number; clientWaiting?: number; recipient?: string; otherWaiting?: number }
+// них; нет — полей нет. Номера накладных через «, »: importerBills — импортёру, clientBills — клиенту; holder — имя импортёра, который
+// принял коды строки, но заказ не ведёт. Сервер отдаёт их только тем, кому можно, остальным полей нет.
+export type CodePath = { shipped: number; accepted: number; importer: number; circulated: number; handed: number; clientWaiting?: number; recipient?: string; otherWaiting?: number; importerBills?: string; clientBills?: string; holder?: string }
 // Файл на сервере: таблица (ai — итог ИИ при разборе, до первой проверки), последняя проверка (null — не
 // проверяли; remarks — только неразобранные), хранится ли исходный Excel (без него лист не сменить),
 // sent — заказ отправлен на модерацию (клиенту-владельцу — только чтение, пока импортер не вернёт); createdBy — id

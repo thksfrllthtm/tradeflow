@@ -1,0 +1,52 @@
+/* «Склад маркировок»: вид — список «Маркировок» (MarkingListPage.css, .mkl-*), здесь — только чего там нет. */
+
+/* Плашки «где коды сейчас» — полоса мест логиста (.mkl-places), но не кнопки: под курсором не меняются. */
+.mkw-places { overflow: hidden; }
+.mkw-places .mkl-place:hover:not(:disabled) { background: var(--tf-card); }
+
+/* Вкладки слева, справа — выбор вкладки: разрез итогов, подпись, месяц. */
+.mkw-toolbar { flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; }
+.mkw-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--tf-text-2); font-size: var(--fs-md); }
+.mkw-tools b { color: var(--tf-text); font-family: var(--tf-num); font-weight: 600; }
+.mkw-month { width: 180px; margin: 0; }
+
+/* Таблицы: ширины столбцов — в <col>; длинное переносится по словам. Селекторы — сильнее .mkl-table и .dir-table. */
+.mkw-table.mkl-table { min-width: 1100px; }
+.mkw-table.mkw-totals { min-width: 1180px; }
+.mkw-table th { white-space: normal; }
+.mkw-table td { overflow-wrap: break-word; }
+.mkw-table.mkw-still tbody tr { cursor: default; }
+.mkw-table.mkw-low td { height: var(--row-list); }
+.mkw-table .mkw-num { text-align: right; }
+.mkw-table td:is(.mkw-num, .mkw-date) { font-family: var(--tf-num); }
+.mkw-num .mkl-sub { font-family: var(--tf-font); font-weight: 400; }
+.mkw-name, .mkw-table .mkw-strong { font-weight: 600; }
+.mkw-table td.dir-none { color: var(--tf-muted); }
+.mkw-table .mkw-written { color: var(--tf-warn-text); font-weight: 600; }
+.mkw-table .mkw-pay { background: var(--tf-ok-bg); color: var(--tf-ok); font-weight: 600; }
+.mkw-table tfoot td { border-top: 1px solid var(--tf-border-strong); border-bottom: 0; background: var(--xl-head); font-weight: 600; }
+/* Заказ — зелёной ссылкой: строка его не открывает, а рядом стоят накладные без ссылки. */
+.mkw-table .mkl-name, .mkw-link { color: var(--tf-green); text-decoration: none; }
+.mkw-table .mkl-name:hover, .mkw-link:hover { text-decoration: underline; }
+
+/* Удалённый заказ: полей столько, сколько было заполнено, — ширина по содержимому, много — прокрутка внутри таблицы. */
+.mkw-table.mkw-order { min-width: 100%; table-layout: auto; }
+
+/* Раскрытое списание: что изменилось и старые коды. */
+.mkw-caption { margin: 0; color: var(--tf-text); font-size: var(--fs-sm); font-weight: 600; }
+.mkw-details { display: grid; gap: 24px; cursor: default; }
+.mkw-details.split { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+.mkw-details .mkw-caption { margin-bottom: 6px; }
+.mkw-details p { margin: 0 0 4px; color: var(--tf-text-2); }
+.mkw-payer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 10px 0; color: var(--tf-text-2); }
+.mkw-table.mkl-grouped .mkl-lines .mkw-changed td:not(:first-child) { background: var(--tf-warn-bg); font-weight: 600; }
+
+/* Факты: у кода — подпись над значением, у удалённого заказа (.inline) — в строку. */
+.mkw-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 24px; margin: 0; }
+.mkw-facts dt { color: var(--tf-muted); font-size: var(--fs-xs); }
+.mkw-facts dd { margin: 0; font-size: var(--fs-md); font-weight: 600; overflow-wrap: anywhere; }
+.mkw-facts.inline { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.mkw-facts.inline > div { display: flex; gap: 6px; }
+.mkw-facts.inline dt { font-size: var(--fs-md); }
+.mkw-code { font-family: var(--tf-mono); }
+.mkw-note { color: var(--tf-text-2); font-weight: 400; }

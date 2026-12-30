@@ -233,15 +233,117 @@ describe('просьба изменить строку с кодами', () => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
 
-    it('изменить без просьбы — снять статус строки; отправленную нельзя, нанесённую можно', async () => {
+    it('просьба по строке, которую владелец успел отметить нанесённой: разрешить нельзя (сервер ответил бы 409), отказать можно', async () => {
+      await open(actor, sentFile([row(2, { ...codes, edit: 'asked', applied: true }), row(3, codes)]))
+      expect(button('Разрешить изменить строку 1').disabled).toBe(true)
+      expect(button('Разрешить изменить строку 1').dataset.tip).toBe('Коды строки нанесены: сначала отметку нужно снять')
+      expect(button('Отказать в правке строки 1').disabled).toBe(false)
+    })
+
+    it('изменить без просьбы — снять статус строки; отправленную и нанесённую нельзя', async () => {
       const user = await open(actor, sentFile([row(2, codes), row(3, { ...codes, applied: true }), row(4, codes)], { shippedRows: [4] }))
-      expect([1, 2, 3].map((n) => button(`Изменить строку ${n}`).disabled)).toEqual([false, false, true])
-      expect(button('Изменить строку 3').dataset.tip).toBe('Коды строки уже отправлены')
+      expect([1, 2, 3].map((n) => button(`Изменить строку ${n}`).disabled)).toEqual([false, true, true])
+      expect([2, 3].map((n) => button(`Изменить строку ${n}`).dataset.tip)).toEqual(['Коды строки нанесены: сначала отметку нужно снять', 'Коды строки уже отправлены'])
       api.setStages.mockResolvedValue(sentFile([row(2), row(3, codes), row(4, codes)], { shippedRows: [4] }))
       await user.click(button('Изменить строку 1'))
       await waitFor(() => expect(editButtons(1)).toEqual([]))
       expect(confirmSpy).toHaveBeenCalledWith('Изменить строку?')
       expect(api.setStages.mock.calls).toEqual([[12, { rows: [2], stage: '' }]])
+    })
+  })
+
+  describe('отклонённая строка: кодов нет, статус и причина — до отправки исправленной', () => {
+    const rejected = { stage: 'rejected', stageNote: 'нет фото', locked: true } as const
+    const opened = { ...rejected, locked: false, edit: 'open' } as const
+    // Строка 3 файла отклонена, у строки 2 — открытые коды.
+    const order = (extra: Partial<MarkingRow> = {}, file: Partial<MarkingFile> = {}) => sentFile([row(2, codes), row(3, { ...rejected, ...extra })], { marksOpenedAt: '2026-12-21T10:00:00Z', ...file })
+    // Подтверждение — своим окном: виден его текст.
+    async function openWithDialogs(actor: User, result: MarkingFile) {
+      api.file.mockResolvedValue(result)
+      const user = userEvent.setup()
+      render(<ConfirmProvider><MarkingPage user={actor} fileId={12} onLogout={() => undefined} /></ConfirmProvider>)
+      await screen.findByRole('grid')
+      return user
+    }
+    const tip = (n: number) => stage(n).getAttribute('aria-description')
+
+    it.each(owners)('просит %s: в вопросе о стирании кодов ни слова; отозвать можно', async (_, owner) => {
+      const user = await openWithDialogs(owner, order())
+      expect([1, 2].map(editButtons)).toEqual([['Попросить изменить строку 1'], ['Попросить изменить строку 2']])
+      await user.click(button('Попросить изменить строку 2'))
+      const box = screen.getByRole('dialog', { name: 'Попросить импортёра разрешить изменить строку?' })
+      expect(box.textContent).toContain('После разрешения исправьте её и отправьте на модерацию.')
+      expect(box.textContent).not.toMatch(/код/i)
+      api.askRowEdit.mockResolvedValue(order({ edit: 'asked' }))
+      await user.click(within(box).getByRole('button', { name: 'Попросить' }))
+      await waitFor(() => expect(stage(2).textContent).toBe('Просит правку'))
+      expect(api.askRowEdit.mock.calls).toEqual([[12, 3]])
+      expect(tip(2)).toBe('Ждёт ответа импортёра. Причина отклонения: нет фото')
+      expect(editButtons(2)).toEqual(['Отменить просьбу изменить строку 2'])
+    })
+
+    it('строку уже открыли (409) — текст сервера на странице', async () => {
+      const user = await open(client, order())
+      api.askRowEdit.mockRejectedValue(new Error('Строка уже открыта для правки'))
+      await user.click(button('Попросить изменить строку 2'))
+      expect(await screen.findByText('Строка уже открыта для правки')).toBeTruthy()
+    })
+
+    it('клиент чужого заказа (создал сотрудник) о правке отклонённой не просит', async () => {
+      await open(client, order({}, { createdBy: 7, clientOrder: false }))
+      expect([1, 2].map(editButtons)).toEqual([[], []])
+    })
+
+    describe.each(staff)('отвечает %s', (_, actor) => {
+      it('без просьбы кнопки «Изменить» нет: строка и так открыта ему', async () => {
+        await open(actor, order({ locked: false }))
+        expect(editButtons(2)).toEqual([])
+      })
+
+      it('разрешить — без слов о кодах; строка «На правке», причина отклонения в подсказке; закрыть — останется отклонённой', async () => {
+        const user = await openWithDialogs(actor, order({ locked: false, edit: 'asked' }))
+        expect(tip(2)).toBe('Причина отклонения: нет фото')
+        expect(editButtons(2)).toEqual(['Разрешить изменить строку 2', 'Отказать в правке строки 2'])
+        await user.click(button('Разрешить изменить строку 2'))
+        let box = screen.getByRole('dialog', { name: 'Разрешить изменить строку?' })
+        expect(box.textContent).toContain('Владелец исправит её и отправит на модерацию.')
+        expect(box.textContent).not.toMatch(/код/i)
+        api.decideRowEdit.mockResolvedValue(order(opened))
+        await user.click(within(box).getByRole('button', { name: 'Разрешить' }))
+        await waitFor(() => expect(stage(2).textContent).toBe('На правке'))
+        expect(tip(2)).toBe('Причина отклонения: нет фото')
+
+        await user.click(button('Закрыть правку строки 2'))
+        box = screen.getByRole('dialog', { name: 'Закрыть правку строки?' })
+        expect(box.textContent).toContain('Владелец больше не сможет её менять: строка останется отклонённой.')
+        api.closeRowEdit.mockResolvedValue(order({ locked: false }))
+        await user.click(within(box).getByRole('button', { name: 'Закрыть правку' }))
+        await waitFor(() => expect(stage(2).textContent).toBe('Отклонена'))
+      })
+
+      it('отказать — строка «Отклонена», в подсказке обе причины', async () => {
+        const user = await open(actor, order({ locked: false, edit: 'asked' }))
+        await user.click(button('Отказать в правке строки 2'))
+        const box = within(screen.getByRole('dialog', { name: 'Отказать в правке' }))
+        await user.type(box.getByLabelText('Причина'), 'поздно')
+        api.decideRowEdit.mockResolvedValue(order({ locked: false, edit: 'refused', editNote: 'поздно' }))
+        await user.click(box.getByRole('button', { name: 'Отказать' }))
+        await waitFor(() => expect(stage(2).textContent).toBe('Отклонена'))
+        expect(api.decideRowEdit.mock.calls).toEqual([[12, 3, false, 'поздно']])
+        expect(tip(2)).toBe('Причина: нет фото. В правке отказано: поздно')
+      })
+    })
+
+    it('владелец правит открытую: ненанесённые коды других строк не прячут «Проверить» и «Отправить на модерацию»; после отправки — «На модерации»', async () => {
+      const user = await open(client, order(opened))
+      expect(stage(2).textContent).toBe('На правке')
+      expect(tip(2)).toBe('Причина отклонения: нет фото')
+      api.checkFile.mockResolvedValue(checked())
+      await user.click(button('Проверить'))
+      api.file.mockResolvedValue(sentFile([row(2, codes), row(3, { locked: true })], { marksOpenedAt: '2026-12-21T10:00:00Z' }))
+      await user.click(await screen.findByRole('button', { name: 'Отправить на модерацию' }))
+      await waitFor(() => expect(stage(2).textContent).toBe('На модерации'))
+      expect(api.submitFile).toHaveBeenCalledWith(12)
     })
   })
 
@@ -533,6 +635,17 @@ describe('фото добавленной строки', () => {
     expect(await screen.findByLabelText('Заменить фото строки 2')).toBeTruthy()
     expect(api.uploadRowPhoto.mock.calls).toEqual([[12, 3, photo]])
     expect(tr(2).querySelector('td.mk-photo img')?.getAttribute('src')).toBe('data:image/png;base64,AA')
+  })
+
+  it('заказ на доработке: новое фото снимает отклонение строки — статус приходит с сервера, несохранённая правка цела', async () => {
+    const back = (extra: Partial<MarkingRow>) => sentFile([row(2), row(3, { added: true, ...extra })], { sent: false, returnedAt: '2026-12-21T10:00:00Z' })
+    const user = await open(client, back({ stage: 'rejected', stageNote: 'плохое фото' }))
+    expect(stage(2).textContent).toBe('Отклонена')
+    // Ответ загрузки пустой: статусы строк — из файла, перечитанного после неё.
+    api.file.mockResolvedValue(back({}))
+    await user.upload(input(), picture())
+    await waitFor(() => expect(stage(2).textContent).not.toBe('Отклонена'))
+    expect(api.file).toHaveBeenCalledTimes(2)
   })
 
   it('сервер не принял — его текст, загрузить можно снова', async () => {

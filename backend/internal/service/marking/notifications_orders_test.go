@@ -103,7 +103,7 @@ func TestOrderNoticesReadFailure(t *testing.T) {
 // Коды выданы: маркировки уже были открыты — «готовы по строкам: N» владельцу и клиенту заказа сотрудника, кроме того, кто
 // выдал; открылись этой же записью — только «маркировки готовы»; закрыты и после записи или строк с новыми кодами нет — никому.
 func TestNotifyMoreMarks(t *testing.T) {
-	const first, more = "Маркировки готовы — можно наносить", "Готовы маркировки по строкам: 3"
+	const first, forStaff, more = "Маркировки готовы — можно наносить", "Маркировки готовы — клиент может наносить", "Готовы маркировки по строкам: 3"
 	for _, tc := range []struct {
 		name          string
 		role          string // роль владельца
@@ -112,7 +112,7 @@ func TestNotifyMoreMarks(t *testing.T) {
 		before, after bool // открыты до записи и после неё
 		rows          int
 		title         string
-		want          []int64
+		want          []int64 // автор-сотрудник (4) — с заголовком forStaff вместо first
 	}{
 		{"клиент", repository.RoleClient, 1, 1, 2, true, true, 3, more, []int64{1}},
 		{"поставщик: клиенту заказа — нет", repository.RoleSupplier, 1, 9, 2, true, true, 3, more, []int64{1}},
@@ -132,13 +132,18 @@ func TestNotifyMoreMarks(t *testing.T) {
 			order.MarksOpenedAt = new(time.Now())
 		}
 		notices := &noticeLog{opened: tc.after}
-		service, ctx := &Service{Notifications: notices}, WithActor(context.Background(), tc.actor)
+		files := &accessFiles{actFiles: actFiles{orders: map[int64]repository.MarkingAccess{7: {Owner: tc.owner, OwnerRole: tc.role}}}}
+		service, ctx := &Service{files: files, Notifications: notices}, WithActor(context.Background(), tc.actor)
 		service.notifyMarksReady(ctx, order) // как в SetStages
 		service.notifyMoreMarks(ctx, order, tc.rows)
 		var users []int64
 		for _, item := range notices.items {
 			users = append(users, item.UserID)
-			if item.Kind != "marks_ready" || item.Title != tc.title || item.Detail != "заказ.xlsx" || item.FileID == nil || *item.FileID != 7 || item.BillID != nil {
+			title := tc.title
+			if title == first && item.UserID == 4 {
+				title = forStaff
+			}
+			if item.Kind != "marks_ready" || item.Title != title || item.Detail != "заказ.xlsx" || item.FileID == nil || *item.FileID != 7 || item.BillID != nil {
 				t.Errorf("%s: %+v", tc.name, item)
 			}
 		}
@@ -147,6 +152,38 @@ func TestNotifyMoreMarks(t *testing.T) {
 		}
 	}
 	(&Service{}).notifyMoreMarks(context.Background(), repository.MarkingFile{MarksOpenedAt: new(time.Now())}, 1) // выключены — без паники
+}
+
+// Клиент заказа сотрудника без входа: о маркировках ему не пишут, а автору — «можно наносить», действует он. Вход — свежий: в
+// заказе, прочитанном раньше, клиента могли с тех пор сменить; не прочитан — как в заказе.
+func TestMarksClient(t *testing.T) {
+	const own, forStaff = "4 Маркировки готовы — можно наносить", "4 Маркировки готовы — клиент может наносить"
+	broken := errors.New("БД недоступна")
+	for _, tc := range []struct {
+		name       string
+		was, fresh bool // клиент без входа: в прочитанном заказе и сейчас
+		err        error
+		want       []string
+	}{
+		{"входит", false, false, nil, []string{forStaff, "9 Маркировки готовы — можно наносить"}},
+		{"без входа", true, true, nil, []string{own}},
+		{"сменили на клиента без входа", false, true, nil, []string{own}},
+		{"сменили на клиента со входом", true, false, nil, []string{forStaff, "9 Маркировки готовы — можно наносить"}},
+		{"не прочитан, был без входа", true, false, broken, []string{own}},
+		{"не прочитан, входил", false, true, broken, []string{forStaff, "9 Маркировки готовы — можно наносить"}},
+	} {
+		files := &accessFiles{actFiles: actFiles{orders: map[int64]repository.MarkingAccess{7: {Owner: 4, OwnerRole: repository.RoleModerator, ClientNoLogin: tc.fresh}}}, err: tc.err}
+		notices := &noticeLog{opened: true}
+		(&Service{files: files, Notifications: notices}).notifyMarksReady(context.Background(), repository.MarkingFile{ID: 7, Name: "заказ.xlsx",
+			CreatedBy: new(int64(4)), CreatedByRole: repository.RoleModerator, ClientID: new(int64(9)), ClientNoLogin: tc.was})
+		var got []string
+		for _, item := range notices.items {
+			got = append(got, fmt.Sprint(item.UserID, " ", item.Title))
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, ждали %q", tc.name, got, tc.want)
+		}
+	}
 }
 
 // Закрепление снято: остальным импортёрам «свободный заказ» — только если заказу ещё нужен импортёр: есть строка без решения

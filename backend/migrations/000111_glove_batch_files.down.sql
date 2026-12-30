@@ -1,0 +1,2 @@
+ALTER TABLE glove_models DISABLE ROW LEVEL SECURITY;
+DROP TABLE IF EXISTS glove_batch_files;

@@ -127,6 +127,7 @@ func (s *Service) CreateImporterShipment(ctx context.Context, cargoID, importerI
 	s.notify(ctx, cargoID, toImporter, repository.MarkingNotification{Kind: NoticeImporterBill, BillID: &id,
 		Title:  fmt.Sprintf("Логистика отправила накладную № %d", id),
 		Detail: fmt.Sprintf("%s · кодов: %d", shipment.CargoName, shipment.CodeCount)}, importerID)
+	s.notifyOtherImporter(ctx, shipment, items)
 	return shipment, true, nil
 }
 
@@ -218,7 +219,8 @@ func (s *Service) AcceptImporterShipment(ctx context.Context, id, importerID int
 		if len(missing) > 0 {
 			title += " — с недостачей"
 		}
-		s.notifyImporterDecision(ctx, importerID, NoticeImporterBillAccepted, title, "", shipment)
+		s.readBill(ctx, importerID, id, NoticeImporterBill)
+		s.notifyImporterDecision(ctx, importerID, NoticeImporterBillAccepted, title, note, shipment)
 	}
 	return shipment, err
 }
@@ -472,10 +474,12 @@ func (s *Service) RecallImporterRows(ctx context.Context, cargoID int64, rows []
 		return err
 	}
 	recalled, err := s.files.RecallMarkingImporterShipmentRows(ctx, cargoID, rows)
-	if errors.Is(err, repository.ErrMarkingShipmentDecided) {
+	switch {
+	case errors.Is(err, repository.ErrMarkingShipmentDecided):
 		return &ConflictError{Message: "Импортёр уже принял или отклонил эту передачу: обновите страницу"}
-	}
-	if err != nil {
+	case errors.Is(err, repository.ErrMarkingShipmentRowMissing):
+		return &ConflictError{Message: "Эти коды импортёру не отправлены"}
+	case err != nil:
 		return err
 	}
 	s.notifyRecalled(ctx, cargoID, recalled)
@@ -495,6 +499,7 @@ func (s *Service) RejectImporterShipment(ctx context.Context, id, importerID int
 	shipment, err := s.files.MarkingImporterShipment(ctx, id)
 	shipment = importerShipmentView(shipment)
 	if err == nil {
+		s.readBill(ctx, importerID, id, NoticeImporterBill)
 		s.notifyImporterDecision(ctx, importerID, NoticeImporterBillRejected, "Импортёр отклонил накладную № %d", note, shipment)
 	}
 	return shipment, err

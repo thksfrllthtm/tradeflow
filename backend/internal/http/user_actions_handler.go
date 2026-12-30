@@ -48,7 +48,8 @@ var actionLabels = map[string]string{
 	"DELETE /api/goods-estimates/:id":      "Удаление сметы",
 	"PATCH /api/goods-estimates/:id/draft": "Сохранение сметы",
 
-	"POST /api/gloves/models": "Сохранение моделей в справочник перчаток",
+	"POST /api/gloves/models":           "Сохранение моделей в справочник перчаток",
+	"PUT /api/gloves/batches/:id/files": "Сохранение исходных файлов партии перчаток",
 
 	"POST /api/code-decisions":            "Добавление в базу решений",
 	"POST /api/code-decisions/import":     "Загрузка базы решений",
@@ -160,7 +161,9 @@ var actionLabels = map[string]string{
 	"POST /api/marking/importer-stock/hand-over":      "Передача кодов маркировки клиенту",
 	"POST /api/marking/client-shipments/:id/accept":   "Приёмка передачи кодов маркировки от импортёра",
 	"POST /api/marking/client-shipments/:id/reject":   "Отклонение передачи кодов маркировки от импортёра",
+	"POST /api/marking/client-shipments/:id/undo":     "Отмена приёмки передачи кодов маркировки от импортёра",
 	"POST /api/marking/client-shipments/:id/recall":   "Отзыв передачи кодов маркировки клиенту",
+	"PATCH /api/marking/warehouse/writeoffs/:id":      "Кто платит за списанные коды маркировки",
 }
 
 // notRecorded — POST без изменений данных (расчёты, проверки, поиск, выгрузки) и регистрация (на проде закрыта).
@@ -180,6 +183,7 @@ var notRecorded = map[string]bool{
 	"POST /api/goods/calculate":            true,
 	"POST /api/goods/export":               true,
 	"POST /api/gloves/parse":               true,
+	"POST /api/gloves/parse-wagon":         true,
 	"POST /api/gloves/check":               true,
 	"POST /api/gloves/documents":           true,
 	"POST /api/export-check":               true,

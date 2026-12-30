@@ -4,9 +4,10 @@ package marking
 // в отправленном заказе — просит (AskRows), а импортёр добавляет их открытыми для правки или отказывает (DecideRows). Фото у
 // такой строки загруженное (SetRowPhoto): в Excel её нет.
 //
-// Правка строки отправленного заказа: владелец (клиент или поставщик) просит изменить строку с кодами, импортёр, который
-// ведёт заказ, или администратор разрешает (коды строки удаляются, строка открыта владельцу) или отказывает. Открытую
-// строку владелец меняет (SaveFile), проверяет (CheckFile) и снова отправляет на модерацию (Submit).
+// Правка строки отправленного заказа: владелец (клиент или поставщик) просит изменить строку с кодами или отклонённую,
+// импортёр, который ведёт заказ, или администратор разрешает (коды строки удаляются, строка открыта владельцу) или
+// отказывает. Открытую строку владелец меняет (SaveFile), проверяет (CheckFile) и снова отправляет на модерацию (Submit);
+// отклонённая до этой отправки остаётся отклонённой: причину владелец видит, пока исправляет.
 
 import (
 	"bytes"
@@ -24,6 +25,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/east-trans-logistic/import-calculator/backend/internal/repository"
@@ -36,7 +38,8 @@ var errEditShipped = &ConflictError{Message: "Коды строки уже от�
 
 // AskRowEdit — владелец кодов userID (MarkingFile.HolderID) просит изменить строку sourceRow своего отправленного заказа id.
 // Заказа нет или он чужой — repository.ErrNotFound, строки нет — ошибка проверки. Заказ создал не клиент или поставщик, не
-// отправлен, коды строки не получены, нанесены или отправлены, просьба уже есть, заказ изменился с чтения — ConflictError.
+// отправлен, строка не отклонена и её коды не получены, отправлены или нанесены, просьба уже есть или строка уже открыта, заказ
+// изменился с чтения — ConflictError.
 func (s *Service) AskRowEdit(ctx context.Context, id, userID int64, sourceRow int) (*FileView, error) {
 	file, table, row, err := s.ownRow(ctx, id, userID, sourceRow)
 	if err != nil {
@@ -45,24 +48,30 @@ func (s *Service) AskRowEdit(ctx context.Context, id, userID int64, sourceRow in
 	switch {
 	case !repository.OrderAuthorRole(file.CreatedByRole) || file.SentCount == 0:
 		return nil, &ConflictError{Message: "Просить об изменении строки можно в своём отправленном заказе"}
-	case row.Stage != StageReceived || file.MarksOpenedAt == nil:
+	case row.Stage != StageRejected && (row.Stage != StageReceived || file.MarksOpenedAt == nil):
 		return nil, &ConflictError{Message: "Коды строки ещё не получены"}
-	case row.Applied:
-		return nil, &ConflictError{Message: "Сначала снимите отметку «Коды нанесены»"}
 	}
 	shipped, err := s.files.MarkingRowsShipped(ctx, id, []int{sourceRow})
 	switch {
 	case err != nil:
 		return nil, err
-	case shipped:
+	case shipped: // раньше отметки: у отправленной строки её не снять
 		return nil, errEditShipped
+	case row.Applied:
+		return nil, &ConflictError{Message: "Сначала снимите отметку «Коды нанесены»"}
+	case row.Edit == EditOpen: // отклонённая, открытая владельцу
+		return nil, &ConflictError{Message: "Строка уже открыта для правки"}
 	case row.Edit == EditAsked:
 		return nil, &ConflictError{Message: "Просьба уже отправлена"}
 	}
-	row.Edit, row.EditNote = EditAsked, ""
-	view, err := s.saveRowEdit(ctx, file, table, nil)
+	row.Edit, row.EditNote, row.EditAt = EditAsked, "", new(time.Now()) // ответ и отзыв время снимут (setRows)
+	view, err := s.saveRowEdit(ctx, file, table, nil, nil)
 	if err == nil {
-		s.notifyLead(ctx, userID, orderNotice(NoticeEditAsked, "Просят изменить строку", file), file)
+		// Номер — порядковый, как на странице заказа, а не номер строки файла (SourceRow).
+		number := 1 + slices.IndexFunc(table, func(row Row) bool { return row.SourceRow == sourceRow })
+		n := orderNotice(NoticeEditAsked, fmt.Sprintf("Просят изменить строку %d", number), file)
+		n.Detail = noticeDetail(n.Detail, strings.TrimSpace(row.Cells[nameField].Value))
+		s.notifyLead(ctx, userID, n, file)
 	}
 	return view, err
 }
@@ -78,11 +87,12 @@ func (s *Service) CancelRowEdit(ctx context.Context, id, userID int64, sourceRow
 		return nil, &ConflictError{Message: "Просьбы по этой строке нет"}
 	}
 	row.Edit, row.EditNote = "", ""
-	return s.saveRowEdit(ctx, file, table, nil)
+	return s.saveRowEdit(ctx, file, table, nil, nil)
 }
 
 // DecideRowEdit — ответ на просьбу изменить строку sourceRow заказа id; кто отвечает, проверяет вызывающий. allow — коды
-// строки удаляются (номер коробки остаётся, как при снятии статуса), строка открыта владельцу; иначе — отказ с причиной
+// строки удаляются (номер коробки остаётся, как при снятии статуса), строка открыта владельцу, отклонённая — со статусом и
+// причиной отклонения (их снимет отправка, submitOpen); иначе — отказ с причиной
 // note (обязательна). Открытую строку надо проверить заново (dropPrints). Просьбы нет, коды уже нанесены или отправлены,
 // заказ изменился с чтения — ConflictError.
 func (s *Service) DecideRowEdit(ctx context.Context, id int64, sourceRow int, allow bool, note string) (*FileView, error) {
@@ -101,9 +111,21 @@ func (s *Service) DecideRowEdit(ctx context.Context, id int64, sourceRow int, al
 		if row.Applied {
 			return nil, &ConflictError{Message: "Коды строки уже нанесены: разрешить правку нельзя"}
 		}
-		row.Stage, row.StageNote, row.Marks, row.Applied = "", "", 0, false
+		var written []repository.MarkingWriteoff
+		if row.Marks > 0 {
+			i := slices.IndexFunc(table, func(row Row) bool { return row.SourceRow == sourceRow })
+			event, err := rowWriteoff(ctx, id, table, i, repository.MarkingWriteoffEdit)
+			if err != nil {
+				return nil, err
+			}
+			written = append(written, event)
+		}
+		if row.Stage != StageRejected {
+			row.Stage, row.StageNote = "", ""
+		}
+		row.Marks, row.Applied = 0, false
 		row.Edit, row.EditNote = EditOpen, ""
-		view, err := s.saveRowEdit(ctx, file, table, []int{sourceRow})
+		view, err := s.saveRowEdit(ctx, file, table, []int{sourceRow}, written)
 		if err == nil {
 			s.notifyOwner(ctx, ownerNotice(NoticeEditDecided, "Вам разрешили изменить строку", file), file)
 		}
@@ -113,7 +135,7 @@ func (s *Service) DecideRowEdit(ctx context.Context, id int64, sourceRow int, al
 		return nil, err
 	}
 	row.Edit, row.EditNote = EditRefused, note
-	view, err := s.saveRowEdit(ctx, file, table, nil)
+	view, err := s.saveRowEdit(ctx, file, table, nil, nil)
 	if err == nil {
 		n := ownerNotice(NoticeEditDecided, "В изменении строки отказано", file)
 		n.Detail = file.Name + " · " + note
@@ -123,10 +145,10 @@ func (s *Service) DecideRowEdit(ctx context.Context, id int64, sourceRow int, al
 }
 
 // CloseRowEdit — забрать разрешение на правку строки sourceRow заказа id (владелец её бросил); кто забирает, проверяет
-// вызывающий. Строка снова обычная строка заказа без решения и владельцу закрыта — как после его отправки (submitOpen), но
-// без его проверки: проверит сотрудник (отпечатки стёрты при открытии — проверка ему покажется устаревшей; у проверки
-// старого образца, без отпечатков полей сайта, — нет: stale их не различает). Строка не на правке или заказ изменился с
-// чтения — ConflictError.
+// вызывающий. Строка снова обычная строка заказа без решения (отклонённая — как была, отклонена) и владельцу закрыта — как
+// после его отправки (submitOpen). Значения остаются как есть, проверяет их сотрудник (решение владельца продукта, 2026-12-26):
+// ему проверка устарела, а владельцу, если заказ вернут на доработку, перепроверять строку, которую у него забрали, не нужно,
+// пока он её не изменит (keepPrints). Строка не на правке или заказ изменился с чтения — ConflictError.
 func (s *Service) CloseRowEdit(ctx context.Context, id int64, sourceRow int) (*FileView, error) {
 	file, err := s.files.MarkingFile(ctx, id)
 	if err != nil {
@@ -140,7 +162,33 @@ func (s *Service) CloseRowEdit(ctx context.Context, id int64, sourceRow int) (*F
 		return nil, &ConflictError{Message: "Строка не на правке: возможно, её уже отправили"}
 	}
 	row.Edit, row.EditNote = "", ""
-	return s.saveRowEdit(ctx, file, table, nil)
+	if err := keepPrints(&file, sourceRow); err != nil {
+		return nil, err
+	}
+	return s.saveRowEdit(ctx, file, table, nil, nil)
+}
+
+// keepPrints — строка number заказа file после закрытия правки: её отпечаток полей сайта помечается closedMark (без записи).
+// Значения владельца остались как есть и проверку не проходили: сотруднику проверка устарела (шаг «Проверка» снова его),
+// владельцу — нет, пока он строку не изменит (ownStale). Строку, которую владелец успел проверить сам, не трогает. Проверки не
+// было или она старого образца, без отпечатков полей сайта, — ничего: с одним таким отпечатком изменёнными считались бы все
+// остальные строки (stale).
+func keepPrints(file *repository.MarkingFile, number int) error {
+	prints, err := checkPrints(file.CheckedRows)
+	if err != nil || !hasSitePrints(prints) {
+		return err
+	}
+	_, row, err := tableRow(*file, number)
+	if err != nil {
+		return err
+	}
+	key, print := "s"+strconv.Itoa(number), sitePrint(*row)
+	if saved, ok := prints[key]; ok && (saved == "*" || saved == print) {
+		return nil
+	}
+	prints[key] = closedMark + print
+	file.CheckedRows, err = json.Marshal(prints)
+	return err
 }
 
 // refusalNote — причина отказа без пробелов по краям; пустая или длиннее maxStageNote — ошибка проверки.
@@ -169,13 +217,18 @@ func (s *Service) AddRow(ctx context.Context, id int64, client bool) (*FileView,
 	if client && file.SentCount > 0 {
 		return nil, errOnModeration
 	}
+	before := file
 	if err := s.appendRows(ctx, &file, 1, ""); err != nil {
 		return nil, err
 	}
-	return s.savedRows(ctx, id, s.files.SaveMarkingTable(ctx, &file, false, false))
+	view, err := s.savedRows(ctx, id, s.files.SaveMarkingTable(ctx, &file, false, false))
+	if err == nil {
+		s.notifyNeeded(ctx, before, file)
+	}
+	return view, err
 }
 
-// AskRows — автор заказа userID (клиент или поставщик; HolderID здесь пуст, пока маркировки не открыты) просит добавить count
+// AskRows — автор заказа userID (клиент или поставщик) просит добавить count
 // строк (1–maxAskedRows) в свой отправленный заказ id. Заказ не его или не отправлен, просьба уже есть, заказ изменился с
 // чтения — ConflictError; число не то или строк станет больше MaxRows — ошибка проверки.
 func (s *Service) AskRows(ctx context.Context, id, userID int64, count int) (*FileView, error) {
@@ -229,6 +282,7 @@ func (s *Service) DecideRows(ctx context.Context, id int64, allow bool, note str
 	if file.RowsAsked == 0 {
 		return nil, &ConflictError{Message: "Просьбы о новых строках нет: возможно, её отозвали"}
 	}
+	before := file
 	if allow {
 		note, err = "", s.appendRows(ctx, &file, file.RowsAsked, EditOpen)
 	} else {
@@ -245,6 +299,7 @@ func (s *Service) DecideRows(ctx context.Context, id int64, allow bool, note str
 			n.Title, n.Detail = "В добавлении строк отказано", file.Name+" · "+note
 		}
 		s.notifyOwner(ctx, n, file)
+		s.notifyNeeded(ctx, before, file)
 	}
 	return view, err
 }
@@ -360,6 +415,9 @@ func (s *Service) SetRowPhoto(ctx context.Context, id int64, sourceRow int, data
 			}
 		}
 		row.Photo = key
+		if onRework(file) && row.Stage == StageRejected { // новое фото — тоже исправление, как правка ячеек (saveFile)
+			unreject(row)
+		}
 		updatedAt := file.UpdatedAt
 		if err := setRows(&file, table); err != nil {
 			return err
@@ -587,8 +645,8 @@ func tableRow(file repository.MarkingFile, sourceRow int) ([]Row, *Row, error) {
 }
 
 // saveRowEdit — записать таблицу table заказа file, только если он не менялся с чтения, удалить коды строк removed и отпечатки
-// их проверки (dropPrints).
-func (s *Service) saveRowEdit(ctx context.Context, file repository.MarkingFile, table []Row, removed []int) (*FileView, error) {
+// их проверки (dropPrints), записать списания written этих кодов.
+func (s *Service) saveRowEdit(ctx context.Context, file repository.MarkingFile, table []Row, removed []int, written []repository.MarkingWriteoff) (*FileView, error) {
 	updatedAt := file.UpdatedAt
 	if err := setRows(&file, table); err != nil {
 		return nil, err
@@ -605,7 +663,7 @@ func (s *Service) saveRowEdit(ctx context.Context, file repository.MarkingFile, 
 			return nil, err
 		}
 	}
-	err := s.files.SaveMarkingStages(ctx, &file, updatedAt, removed, nil)
+	err := s.files.SaveMarkingStages(ctx, &file, updatedAt, removed, nil, written...)
 	switch {
 	case errors.Is(err, repository.ErrMarkingChanged):
 		return nil, &ConflictError{Message: "Таблица изменилась, повторите"}

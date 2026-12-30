@@ -62,6 +62,7 @@ type CheckResponse struct {
 	Stale   bool     `json:"stale"`
 
 	openStale bool // Stale только по строкам, открытым владельцу для правки (ClientView)
+	ownStale  bool // Stale для владельца заказа: закрытая сотрудником правка не в счёт (ownStale, ClientView)
 }
 
 type sourceValue struct {

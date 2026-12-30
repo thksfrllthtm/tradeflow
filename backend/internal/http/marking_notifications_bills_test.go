@@ -246,7 +246,7 @@ func TestBilNoticesSender(t *testing.T) {
 		s.post(tc.name+", принял всё", shipCargo, shipmentPath(bill, "accept"), "", http.StatusOK,
 			want("cargo_bill_accepted", "Логистика приняла коды по накладной № 1", "")...)
 		s.post(tc.name+", отменил", shipCargo, shipmentPath(bill, "undo"), rows, http.StatusOK,
-			want("cargo_bill_undone", "Логистика отменила приёмку по накладной № 1", "")...)
+			want("cargo_bill_undone", "Логистика отменила приёмку по накладной № 1", "Карго Восток · строк: 2")...)
 		s.post(tc.name+", отклонил строку", shipCargo, shipmentPath(bill, "reject"), `{"note":" брак ",`+bilList("rows", bilRow(id, 5))[1:], http.StatusOK,
 			want("cargo_bill_rejected", "Логистика отклонила коды по накладной № 1", "брак")...)
 		s.post(tc.name+", принял строку", shipCargo, shipmentPath(bill, "accept"), bilList("rows", bilRow(id, 6)), http.StatusOK,
@@ -254,8 +254,8 @@ func TestBilNoticesSender(t *testing.T) {
 	}
 }
 
-// Приёмка логистом с недостачей — отправителю с пометкой, без причины, а отказ остальных строк сразу после неё — в том же
-// уведомлении; отказы (не его накладная, не та роль, нет причины, уже
+// Приёмка логистом с недостачей — отправителю с пометкой и причиной, а отказ остальных строк сразу после неё — в том же
+// уведомлении, с обеими причинами; отказы (не его накладная, не та роль, нет причины, уже
 // решено, коды уже у импортёра) — никому.
 func TestBilNoticesSenderMissingAndRefused(t *testing.T) {
 	repo, id, box := boxOrder(t)
@@ -278,12 +278,12 @@ func TestBilNoticesSenderMissingAndRefused(t *testing.T) {
 	s.post("накладной нет", shipCargo, shipmentPath(99, "accept"), "", http.StatusNotFound)
 
 	s.post("недостача", shipCargo, accept, missing("нет коробки", 4), http.StatusOK,
-		notice{shipClient, "cargo_bill_accepted", "Логистика приняла коды по накладной № 1 — с недостачей", "", id, bill})
+		notice{shipClient, "cargo_bill_accepted", "Логистика приняла коды по накладной № 1 — с недостачей", "нет коробки", id, bill})
 	s.post("строка уже решена", shipCargo, accept, five, http.StatusConflict)
 	s.post("чужая, отменить", shipCargo2, undo, five, http.StatusNotFound)
 	s.post("остальное", shipCargo, reject, `{"note":"мокрые"}`, http.StatusOK) // второй шаг того же окна — меняет прежнее
 	// Недостача в принятой строке остаётся в объединённом заголовке: прежнее «— с недостачей» он заменил.
-	mixed := bilMixed(shipClient, id, bill, "мокрые")
+	mixed := bilMixed(shipClient, id, bill, "Недостача: нет коробки · отказ: мокрые")
 	mixed.title = "Логистика приняла часть кодов по накладной № 1 с недостачей, часть отклонила"
 	s.bill("остальное", shipClient, bill, mixed)
 	s.post("накладная решена", shipCargo, accept, "", http.StatusConflict)
@@ -302,8 +302,8 @@ func bilAccepted(user, file, bill int64) notice {
 func bilRejected(user, file, bill int64, note string) notice {
 	return notice{user, "cargo_bill_rejected", fmt.Sprintf("Логистика отклонила коды по накладной № %d", bill), note, file, bill}
 }
-func bilUndone(user, file, bill int64) notice {
-	return notice{user, "cargo_bill_undone", fmt.Sprintf("Логистика отменила приёмку по накладной № %d", bill), "", file, bill}
+func bilUndone(user, file, bill int64) notice { // одна строка
+	return notice{user, "cargo_bill_undone", fmt.Sprintf("Логистика отменила приёмку по накладной № %d", bill), "Карго Восток · строк: 1", file, bill}
 }
 
 // bilEach — уведомление make каждому из users.
@@ -462,7 +462,7 @@ func TestBilNoticesTwoOrders(t *testing.T) {
 		return notice{user, "cargo_bill_accepted", "Логистика приняла коды по накладной № 1", "", file, 1}
 	}
 	undone := func(user, file int64) notice {
-		return notice{user, "cargo_bill_undone", "Логистика отменила приёмку по накладной № 1", "", file, 1}
+		return notice{user, "cargo_bill_undone", "Логистика отменила приёмку по накладной № 1", "Карго Восток · строк: 2", file, 1}
 	}
 	s.post("строка заказа клиента", shipCargo, shipmentPath(1, "accept"), bilList("rows", bilRow(own, 5)), http.StatusOK, accepted(shipClient, own))
 	// Первое решение — час назад: часы Windows могут дать двум решениям подряд одно время.
@@ -480,10 +480,10 @@ func TestBilNoticesTwoOrders(t *testing.T) {
 
 	bill := shipToImporter(t, s.repo, own, shipImporter, bilJoin(bilItem(staff, 5, 1), bilItem(own, 5, 1)))
 	s.post("импортёр принял", shipImporter, importerShipmentPath(bill, "accept"), "", http.StatusOK,
-		notice{shipCargo, "importer_bill_accepted", "Импортёр принял накладную № 1", "", staff, bill})
+		notice{shipCargo, "importer_bill_accepted", "Импортёр принял накладную № 1", "Иван · кодов: 2", staff, bill})
 }
 
-// Решение импортёра по накладной логиста — только этому логисту: принял, отменил, отклонил с причиной, принял с недостачей;
+// Решение импортёра по накладной логиста — только этому логисту: принял, отменил, отклонил с причиной, принял с недостачей и её причиной;
 // отказы — никому; логист отключён, сменил роль или удалён (накладная — у наследника) — никому.
 func TestBilNoticesImporterDecision(t *testing.T) {
 	repo, id, box := boxOrder(t)
@@ -502,11 +502,11 @@ func TestBilNoticesImporterDecision(t *testing.T) {
 	s.post("другое количество", shipImporter, accept, `{"count":9}`, http.StatusConflict)
 	s.post("без причины", shipImporter, reject, `{"note":" "}`, http.StatusBadRequest)
 	s.post("отмена непринятой", shipImporter, undo, "", http.StatusConflict)
-	s.post("принял", shipImporter, accept, "", http.StatusOK, to("importer_bill_accepted", "Импортёр принял накладную № 1", "", first))
+	s.post("принял", shipImporter, accept, "", http.StatusOK, to("importer_bill_accepted", "Импортёр принял накладную № 1", "Иван · кодов: 2", first))
 	s.post("принял ещё раз", shipImporter, accept, "", http.StatusConflict)
 	s.post("отклонил принятую", shipImporter, reject, `{"note":"поздно"}`, http.StatusConflict)
 	s.post("чужая, отменить", shipImporter2, undo, "", http.StatusNotFound)
-	s.post("отменил", shipImporter, undo, "", http.StatusOK, to("importer_bill_undone", "Импортёр отменил приёмку накладной № 1", "", first))
+	s.post("отменил", shipImporter, undo, "", http.StatusOK, to("importer_bill_undone", "Импортёр отменил приёмку накладной № 1", "Иван · кодов: 2", first))
 	s.post("отклонил", shipImporter, reject, `{"note":" не то "}`, http.StatusOK, to("importer_bill_rejected", "Импортёр отклонил накладную № 1", "не то", first))
 
 	second := shipToImporter(t, repo, id, shipImporter, bilJoin(bilItem(id, 5, 4)))
@@ -515,7 +515,7 @@ func TestBilNoticesImporterDecision(t *testing.T) {
 	}
 	s.post("недостача без причины", shipImporter, importerShipmentPath(second, "accept"), missing(""), http.StatusBadRequest)
 	s.post("недостача", shipImporter, importerShipmentPath(second, "accept"), missing("нет коробки"), http.StatusOK,
-		to("importer_bill_accepted", "Импортёр принял накладную № 2 — с недостачей", "", second))
+		to("importer_bill_accepted", "Импортёр принял накладную № 2 — с недостачей", "нет коробки", second))
 	s.post("отмена недостачи", shipImporter, importerShipmentPath(second, "undo"), "", http.StatusConflict)
 
 	cargo := repo.users[shipCargo]
@@ -550,8 +550,9 @@ func bilCirculated(t *testing.T) (s bilScene, own, staff int64) {
 }
 
 // bilSent, bilRecalled — уведомления клиенту о накладной от импортёра: без имени заказа и ссылки на него.
-func bilSent(user, bill int64) notice {
-	return notice{user, "client_bill_sent", fmt.Sprintf("Импортёр передал коды — примите накладную № %d", bill), "", 0, bill}
+func bilSent(user, bill int64, codes int) notice { return bilSentBy("Иван", user, bill, codes) }
+func bilSentBy(importer string, user, bill int64, codes int) notice {
+	return notice{user, "client_bill_sent", fmt.Sprintf("Импортёр передал коды — примите накладную № %d", bill), fmt.Sprintf("%s · кодов: %d", importer, codes), 0, bill}
 }
 func bilRecalled(user, bill int64) notice {
 	return notice{user, "client_bill_recalled", fmt.Sprintf("Импортёр отозвал накладную № %d", bill), "", 0, 0}
@@ -571,10 +572,10 @@ func TestBilNoticesHandOver(t *testing.T) {
 	s.post("клиент", shipClient, handOverPath, body("", bilItem(own, 5, 1)), http.StatusForbidden)
 
 	both := body("h1", bilItem(own, 5, 2), bilItem(staff, 5, 2))
-	s.post("двум клиентам", shipImporter, handOverPath, both, http.StatusCreated, bilSent(shipClient, 1), bilSent(shipStranger, 2))
+	s.post("двум клиентам", shipImporter, handOverPath, both, http.StatusCreated, bilSent(shipClient, 1, 2), bilSent(shipStranger, 2, 2))
 	s.post("повтор по ключу", shipImporter, handOverPath, both, http.StatusOK)
 	s.post("ключ, другое содержимое", shipImporter, handOverPath, body("h1", bilItem(own, 5, 1)), http.StatusConflict)
-	s.post("одному", shipImporter, handOverPath, body("", bilItem(staff, 5, 1)), http.StatusCreated, bilSent(shipStranger, 3))
+	s.post("одному", shipImporter, handOverPath, body("", bilItem(staff, 5, 1)), http.StatusCreated, bilSent(shipStranger, 3, 1))
 
 	s.post("отзыв, чужая", shipImporter2, clientShipmentPath(2, "recall"), "", http.StatusNotFound)
 	s.post("отзыв, клиент", shipStranger, clientShipmentPath(2, "recall"), "", http.StatusForbidden)
@@ -599,7 +600,7 @@ func TestBilNoticesHandOverRecipient(t *testing.T) {
 	s, own, _ := bilCirculated(t)
 	redirect := strings.TrimSuffix(operationBody(own, "", bilJoin(bilItem(own, 5, 1))), "}") +
 		`,"details":{"sellerBin":"123456789012","operationType":"Реализация","paperNumber":"","paperDate":"","buyers":[{"clientId":9,"orderClientId":1,"bin":"987654321001"}]}}`
-	s.post("другому покупателю", shipImporter, handOverPath, redirect, http.StatusCreated, bilSent(shipStranger, 1))
+	s.post("другому покупателю", shipImporter, handOverPath, redirect, http.StatusCreated, bilSent(shipStranger, 1, 1))
 
 	for name, change := range map[string]func(*repository.User){"без входа": bilNoLogin, "отключён": bilDisable} {
 		s, _, staff := bilCirculated(t)
@@ -612,7 +613,7 @@ func TestBilNoticesHandOverRecipient(t *testing.T) {
 	for name, change := range map[string]func(*repository.User){"отключён": bilDisable, "сменил роль": bilInvoicer} {
 		s, _, staff := bilCirculated(t)
 		s.post("передача", shipImporter, handOverPath, withAct(s.repo, operationBody(staff, "", bilJoin(bilItem(staff, 5, 1)))), http.StatusCreated,
-			bilSent(shipStranger, 1))
+			bilSent(shipStranger, 1, 1))
 		s.user(shipStranger, change)
 		s.post("отзыв, клиент "+name, shipImporter, clientShipmentPath(1, "recall"), "", http.StatusNoContent)
 	}

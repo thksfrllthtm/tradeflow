@@ -91,6 +91,13 @@ func (r *noticeLog) MarkingNotificationsUnread(context.Context, int64) (int, err
 
 func (r *noticeLog) ReadMarkingNotifications(context.Context, int64, []int64) error { return r.err }
 
+func (r *noticeLog) ReadMarkingBillNotifications(context.Context, int64, []string, int64) error {
+	return r.err
+}
+func (r *noticeLog) ReadMarkingFileNotifications(context.Context, int64, string, int64) error {
+	return r.err
+}
+
 func (r *noticeLog) DeleteMarkingNotifications(ctx context.Context, kind string, billID int64) error {
 	r.ctxErr = ctx.Err()
 	if r.err == nil {
